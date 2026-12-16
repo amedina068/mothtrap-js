@@ -1,0 +1,151 @@
+# @rustybar/browser
+
+The rustybar SDK for browsers. It sends errors, messages and breadcrumbs from a web page to a self-hosted [rustybar](https://github.com/amedina068/rustybar) instance.
+
+For a Vue 3 app, use [`@rustybar/vue`](../vue). It uses this package.
+
+## Support
+
+| SDK | Protocol | Oldest rustybar |
+|---|---|---|
+| 0.1.0 | 1.0 | v0.4.0 |
+
+The SDK works in the browsers that have `fetch` and `Promise`: Chrome, Edge, Firefox and Safari of the last 5 years. The default entry is about 7 KiB with gzip.
+
+## Install
+
+```sh
+npm install @rustybar/browser
+```
+
+Or load the IIFE build with a `<script>` tag. It defines the global `Rustybar`:
+
+```html
+<script src="https://unpkg.com/@rustybar/browser@0.1.0/dist/rustybar.iife.js"></script>
+```
+
+## Quick start
+
+1. Open the project in rustybar. Open the Keys page.
+2. Copy the browser key (`rbp_...`). The browser key is public. It goes into the JavaScript bundle.
+3. Call `init` one time, before the other code of the app:
+
+```js
+import * as Rustybar from "@rustybar/browser";
+
+Rustybar.init({
+  url: "https://errors.example.com",
+  key: "rbp_...",
+  environment: "production",
+  release: "shop@2.4.0",
+});
+```
+
+Then the SDK sends each error that the page does not catch. To send an error that the app catches:
+
+```js
+try {
+  await checkout();
+} catch (error) {
+  Rustybar.captureException(error);
+}
+```
+
+CAUTION: Never put the server key (`rbs_...`) in the front end. A server key is a secret. The server refuses it from a browser page, and the SDK logs an error.
+
+## The API
+
+| Function | Effect |
+|---|---|
+| `init(options)` | Starts the SDK. Returns the client, or `undefined` on a server (SSR) or with `enabled: false`. A second call replaces the first client. |
+| `captureException(error, context?)` | Sends an error. Returns the event id, or `undefined` when the SDK dropped it. |
+| `captureMessage(text, level?, context?)` | Sends a message. The default level is `info`. |
+| `addBreadcrumb(breadcrumb)` | Adds a breadcrumb: `{ type, category, message, level, data }`. |
+| `setUser(user \| null)` | Sets the user: `{ id, email, username, name, data }`. |
+| `setTag(key, value)`, `setTags(tags)` | Sets tags. A tag key has at most 64 characters, a value at most 200. |
+| `setContext(name, object \| null)` | Sets a context, for example `setContext("order", { id: 7 })`. |
+| `setExtra(key, value)` | Sets free-form data. |
+| `setFingerprint(parts \| null)` | Sets the grouping override. `{{ default }}` means the default hash. |
+| `setTransaction(name \| null)` | Sets the transaction, for example the route name. |
+| `flush(timeoutMs?)` | Sends the queue now. Resolves `true` when nothing waits to send. |
+| `close(timeoutMs?)` | Sends the queue, then removes the handlers and the breadcrumb patches. |
+| `getClient()` | Returns the current client. |
+
+`context` of a capture can have `level`, `tags`, `extra`, `contexts`, `fingerprint` and `mechanism`. For `captureMessage`, it can also have `params`, the values of the `{placeholders}`:
+
+```js
+Rustybar.captureMessage("Order {order} failed", "error", { params: { order: 42 } });
+// message.formatted: "Order 42 failed"
+// message.template:  "Order {order} failed"
+```
+
+## Options
+
+| Option | Default | Effect |
+|---|---|---|
+| `url` | (required) | The base URL of the rustybar instance. |
+| `key` | (required) | The browser key of the project (`rbp_...`). |
+| `environment` | none | For example `production`. |
+| `release` | none | For example a git SHA or `shop@2.4.0`. |
+| `dist` | none | The build of the release. |
+| `sampleRate` | `1` | The share of events to send, from 0 to 1. |
+| `beforeSend` | none | `(event, hint) => event \| null`. Changes or drops each event. `hint.originalException` is the error. |
+| `beforeBreadcrumb` | none | `(breadcrumb) => breadcrumb \| null`. Changes or drops each breadcrumb. |
+| `ignoreErrors` | `[]` | Strings or patterns. The SDK drops an error when `"Type: message"` contains the string or matches the pattern. |
+| `allowUrls` | `[]` | Strings or patterns. When the list is not empty, the SDK sends only errors from a script URL that matches. |
+| `denyUrls` | `[]` | Strings or patterns. The SDK drops errors from a script URL that matches, for example `/extension:\/\//`. |
+| `maxBreadcrumbs` | `50` | The maximum is 100. |
+| `maxEventsPerPage` | `100` | The SDK sends no more events from this page after this count. |
+| `sendUserEmail` | `false` | Sends `user.email`. |
+| `sendUserName` | `false` | Sends `user.username` and `user.name`. |
+| `sendUserIp` | `false` | Asks the server to fill `user.ip_address` from the address of the request (`infer_ip`). |
+| `compress` | `false` | Compresses the body with gzip. The header `Content-Encoding` makes the browser send a preflight. |
+| `enabled` | `true` | `false` turns off all sends, for tests. |
+| `timeout` | `10000` | The time limit of one request, in milliseconds. |
+| `globalHandlers` | `true` | Installs the `error` and `unhandledrejection` handlers. |
+| `breadcrumbs` | all on | `{ console, fetch, xhr, navigation, clicks }`. `console` is `true`, `false` or a list of methods. The default list is `["warn", "error"]`. |
+| `scrub` | `true` | Replaces the values of sensitive keys (`password`, `token`, `secret`, `cookie`, `session` and more) with `[Filtered]` in extra, contexts and breadcrumb data. |
+
+## What the SDK sends
+
+- Errors that the page does not catch (`error` and `unhandledrejection`). The handlers of the app still run.
+- The cause chain of an error (`error.cause`), newest first, at most 10.
+- The stack frames, newest first, from the V8, SpiderMonkey and JavaScriptCore stack formats. `file` is the script URL with no query string, so `?v=` and `?t=` of the Vite dev server do not change it. The server removes the content hash of a bundle name, so `app-3f9c2a1b.js` and `app-9d8e7f6a.js` give the same issue.
+- Breadcrumbs: console warnings and errors, `fetch` and `XMLHttpRequest` (method, URL, status), navigation (`pushState`, `replaceState`, `popstate`) and clicks (a short CSS selector, never the text of an element or the value of an input).
+- The page URL with no query string, the `User-Agent` and the `Referer`.
+- The user id. The email, the names and the IP address only with the options above.
+
+## How the SDK sends
+
+- One `POST` to `/api/ingest/v1/batch?key=rbp_...&protocol=1.0` with `Content-Type: text/plain;charset=UTF-8` and `credentials: "omit"`. This is a "simple" request, so the browser sends no preflight.
+- The SDK collects events and sends them together: after 20 events, or 5 seconds after the first event, or when the page goes away.
+- When the page goes away (`pagehide`, or `visibilitychange` to hidden), the SDK sends with `keepalive`. The browser limits keepalive bodies to 64 KiB, so the SDK sends at most 60 KiB and drops the oldest events over that size.
+- After a network error or `408`, `500`, `502`, `503` or `504`, the SDK waits and sends the same batch again, at most 3 times. The wait is random, up to 1, 2 and then 4 seconds. A retry keeps the event ids, so the server stores each event one time.
+- After `429`, the SDK waits for `Retry-After`. Until then it drops new events. `Rustybar-Rate-Limits` can stop one item type for a time.
+- After `413`, the SDK splits the batch in two halves one time.
+- The SDK never throws into the app. It logs its own errors one time to the console, with the prefix `[rustybar]`.
+- An error that the page did not catch and that repeats inside one second counts as one event. `captureException` of the same error object two times sends it one time.
+
+## Server-side rendering
+
+The import does not touch `window` or `document`. On the server, `init` does nothing and returns `undefined`. The other functions do nothing.
+
+## Troubleshooting
+
+The SDK logs the error code of a refusal to the console. Each code has its fix:
+
+| Code | Cause | Fix |
+|---|---|---|
+| `missing_key`, `malformed_key` | The key is empty or has the wrong form. | Copy the browser key (`rbp_` and 32 hex characters) from the Keys page. |
+| `invalid_key` | The key is not known, or it was rotated. | Copy the current browser key from the Keys page. |
+| `key_disabled` | The key is disabled. | Turn on the key on the Keys page, or use another key. |
+| `server_key_in_browser` | The page uses the server key (`rbs_`). | Use the browser key. Rotate the server key, because it is now public. |
+| `origin_not_allowed` | The origin of the page is not in the list of the key. | Add the origin on the Keys page. |
+| `unknown_version` | The rustybar server is older than v0.4.0. | Upgrade rustybar. |
+| `rate_limited` | The project is over its rate limit. | The SDK waits and sends again. Raise the limit on the Keys page, or use `sampleRate`. |
+
+After a refusal of the key (`401`, `403`, `404` or `405`), the SDK sends nothing more on this page.
+
+## License
+
+MIT

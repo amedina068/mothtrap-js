@@ -1,0 +1,241 @@
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { retryAfterSeconds } from "../src/transport";
+import { makeClient } from "./helpers";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("the request", () => {
+  test("it is a simple request: text/plain, the key in the query, no credentials", async () => {
+    const { client, sent } = makeClient();
+    client.captureMessage("x");
+    await client.flush(1000);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].url).toBe(
+      "https://errors.example.com/api/ingest/v1/batch?key=rbp_fedcba9876543210fedcba9876543210&protocol=1.0",
+    );
+    expect(sent[0].init).toMatchObject({
+      method: "POST",
+      credentials: "omit",
+      mode: "cors",
+      headers: { "Content-Type": "text/plain;charset=UTF-8" },
+    });
+    expect(Object.keys(sent[0].init.headers as object)).toEqual(["Content-Type"]);
+  });
+
+  test("a trailing slash in the url is removed", async () => {
+    const { client, sent } = makeClient({ url: "https://errors.example.com/" });
+    client.captureMessage("x");
+    await client.flush(1000);
+    expect(sent[0].url).toMatch(/^https:\/\/errors\.example\.com\/api\/ingest\/v1\/batch\?/);
+  });
+
+  test("compress sends gzip with the Content-Encoding header", async () => {
+    const { client, sent } = makeClient({ compress: true });
+    client.captureMessage("x");
+    await client.flush(1000);
+    expect((sent[0].init.headers as Record<string, string>)["Content-Encoding"]).toBe("gzip");
+  });
+});
+
+describe("batching", () => {
+  test("captures wait 5 seconds, then go in one batch", async () => {
+    vi.useFakeTimers();
+    const { client, sent } = makeClient();
+    client.captureMessage("one");
+    client.captureMessage("two");
+    client.captureMessage("three");
+    expect(sent).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].batch.items).toHaveLength(3);
+  });
+
+  test("20 items send at once", async () => {
+    const { client, sent } = makeClient();
+    for (let n = 0; n < 20; n++) client.captureMessage(`m${n}`);
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0].batch.items).toHaveLength(20);
+  });
+
+  test("pagehide sends with keepalive and at most 60 KiB", async () => {
+    const { client, sent } = makeClient();
+    client.install();
+    for (let n = 0; n < 10; n++)
+      client.captureMessage(`m${n}`, "info", {
+        extra: {
+          a: "x".repeat(1000),
+          b: "y".repeat(1000),
+          c: "z".repeat(1000),
+          d: "w".repeat(1000),
+          e: "v".repeat(1000),
+          f: "u".repeat(1000),
+          g: "t".repeat(1000),
+          h: "s".repeat(1000),
+        },
+      });
+    window.dispatchEvent(new Event("pagehide"));
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0].init.keepalive).toBe(true);
+    const size = new TextEncoder().encode(sent[0].init.body as string).length;
+    expect(size).toBeLessThanOrEqual(60 * 1024);
+    const messages = sent[0].batch.items.map((item) => item.data.message?.formatted);
+    expect(messages.at(-1)).toBe("m9");
+    expect(messages.length).toBeLessThan(10);
+    await client.close(0);
+  });
+});
+
+describe("retries", () => {
+  test("a network error and a 5xx answer retry with the same ids, at most 3 times", async () => {
+    vi.useFakeTimers();
+    const { client, sent } = makeClient({}, [
+      new TypeError("offline"),
+      { status: 503 },
+      { status: 500 },
+      { status: 502 },
+    ]);
+    client.captureMessage("x");
+    void client.flush(0);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(sent).toHaveLength(4);
+    const ids = new Set(sent.map((s) => s.batch.items[0].id));
+    expect(ids.size).toBe(1);
+  });
+
+  test("the waits use full jitter: 1 s, then 2 s, then 4 s at most", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, "random").mockReturnValue(0.999);
+    const { client, sent } = makeClient({}, [{ status: 503 }, { status: 503 }, { status: 503 }]);
+    client.captureMessage("x");
+    void client.flush(0);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(sent).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(sent).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1990);
+    expect(sent).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(3995);
+    expect(sent).toHaveLength(4);
+  });
+
+  test("429 waits for Retry-After and drops new items meanwhile", async () => {
+    vi.useFakeTimers();
+    const { client, sent } = makeClient({}, [
+      {
+        status: 429,
+        headers: { "retry-after": "30", "rustybar-rate-limits": "30::key:rate_limited" },
+      },
+    ]);
+    client.captureMessage("first");
+    void client.flush(0);
+    await vi.advanceTimersByTimeAsync(10);
+    client.captureMessage("dropped");
+    expect(client.transport.dropped).toBe(1);
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(sent).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(sent).toHaveLength(2);
+    expect(sent[1].batch.items[0].id).toBe(sent[0].batch.items[0].id);
+  });
+
+  test("an unsupported type stops that type for the time of the entry", async () => {
+    const { client, sent } = makeClient({}, [
+      { status: 422, headers: { "rustybar-rate-limits": "86400:event:server:unsupported" } },
+    ]);
+    client.captureMessage("one");
+    await client.flush(1000);
+    client.captureMessage("two");
+    await client.flush(1000);
+    expect(sent).toHaveLength(1);
+    expect(client.transport.isBlocked("event")).toBe(true);
+    expect(client.transport.isBlocked("feedback")).toBe(false);
+  });
+
+  test("413 splits the batch one time", async () => {
+    const { client, sent } = makeClient({}, [
+      { status: 413, body: { error: { code: "body_too_large" } } },
+      { status: 202 },
+      { status: 413 },
+    ]);
+    for (const n of [1, 2, 3, 4]) client.captureMessage(`m${n}`);
+    await client.flush(1000);
+    expect(sent.map((s) => s.batch.items.length)).toEqual([4, 2, 2]);
+  });
+
+  test("202 and 422 are final", async () => {
+    const { client, sent } = makeClient({}, [{ status: 422 }]);
+    client.captureMessage("x");
+    await client.flush(1000);
+    expect(sent).toHaveLength(1);
+  });
+});
+
+describe("refusals", () => {
+  for (const [status, code] of [
+    [401, "missing_key"],
+    [403, "key_disabled"],
+    [403, "server_key_in_browser"],
+    [404, "unknown_version"],
+  ] as const) {
+    test(`${status} ${code} turns the client off and logs one error`, async () => {
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      const { client, sent } = makeClient({}, [{ status, body: { error: { code } } }]);
+      client.captureMessage("one");
+      await client.flush(1000);
+      client.captureMessage("two");
+      client.captureMessage("three");
+      await client.flush(1000);
+      expect(sent).toHaveLength(1);
+      expect(client.enabled).toBe(false);
+      expect(error).toHaveBeenCalledTimes(1);
+      expect(error.mock.calls[0][0]).toContain(code);
+    });
+  }
+
+  test("400 drops the batch and logs one error, then the client goes on", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { client, sent } = makeClient({}, [
+      { status: 400, body: { error: { code: "invalid_batch" } } },
+    ]);
+    client.captureMessage("one");
+    await client.flush(1000);
+    client.captureMessage("two");
+    await client.flush(1000);
+    expect(sent).toHaveLength(2);
+    expect(error).toHaveBeenCalledTimes(1);
+  });
+
+  test("an HTML answer is dropped", async () => {
+    const { client, sent } = makeClient({}, [{ status: 200, body: "<html>" }]);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    client.captureMessage("one");
+    expect(await client.flush(1000)).toBe(true);
+    expect(sent).toHaveLength(1);
+  });
+});
+
+describe("retryAfterSeconds", () => {
+  test("it reads seconds and an HTTP date", () => {
+    expect(retryAfterSeconds("12")).toBe(12);
+    expect(retryAfterSeconds(null)).toBeUndefined();
+    expect(retryAfterSeconds("soon")).toBeUndefined();
+    const date = new Date(Date.now() + 10_000).toUTCString();
+    expect(retryAfterSeconds(date)).toBeGreaterThan(8);
+  });
+});
+
+describe("close", () => {
+  test("a closed client does not send a scheduled retry", async () => {
+    vi.useFakeTimers();
+    const { client, sent } = makeClient({}, [{ status: 503 }]);
+    client.captureMessage("x");
+    void client.flush(0);
+    await vi.advanceTimersByTimeAsync(10);
+    await client.close(0);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(sent).toHaveLength(1);
+    expect(client.captureMessage("after")).toBeUndefined();
+  });
+});

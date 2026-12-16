@@ -1,0 +1,34 @@
+{
+  "name": "@rustybar/js",
+  "private": true,
+  "version": "0.1.0",
+  "description": "The npm workspaces of the rustybar JavaScript SDKs.",
+  "license": "MIT",
+  "type": "module",
+  "workspaces": [
+    "browser"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "npm run build --workspaces",
+    "test": "npm run test --workspaces",
+    "typecheck": "npm run typecheck --workspaces",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "size": "node scripts/size.mjs",
+    "check:package": "npm run check:package --workspaces"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
+    "@types/node": "^24.0.0",
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
+    "jsdom": "^31.3.0",
+    "publint": "^0.3.25",
+    "tsdown": "^0.23.10",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

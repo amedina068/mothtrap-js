@@ -1,0 +1,329 @@
+import { readFileSync } from "node:fs";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import * as Rustybar from "../src/index";
+import { SDK_VERSION } from "../src/version";
+import { KEYS, makeClient, sentEvents, thrown } from "./helpers";
+
+afterEach(async () => {
+  await Rustybar.close(0);
+});
+
+describe("captureException", () => {
+  test("it sends one valid event with the exception and the frames", async () => {
+    const { client, sent } = makeClient({ release: "shop@1.0.0", environment: "production" });
+    const id = client.captureException(thrown("Card declined"));
+    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    const [event] = await sentEvents(client, sent);
+    expect(sent[0].batch.items[0]).toMatchObject({ type: "event", id });
+    expect(event).toMatchObject({
+      level: "error",
+      platform: "javascript",
+      release: "shop@1.0.0",
+      environment: "production",
+      exceptions: [
+        { type: "Error", message: "Card declined", mechanism: { type: "generic", handled: true } },
+      ],
+      request: { url: "http://localhost:3000/" },
+      contexts: { runtime: { name: "browser" } },
+    });
+    expect(event.exceptions?.[0].frames?.length).toBeGreaterThan(0);
+    expect(event.request?.headers?.["User-Agent"]).toContain("jsdom");
+    expect(sent[0].batch.sdk).toEqual({
+      name: "rustybar.javascript.browser",
+      version: SDK_VERSION,
+      packages: [{ name: "npm:@rustybar/browser", version: SDK_VERSION }],
+    });
+  });
+
+  test("the version constant is the version of package.json", () => {
+    const pkg = JSON.parse(readFileSync(`${process.cwd()}/package.json`, "utf8"));
+    expect(SDK_VERSION).toBe(pkg.version);
+  });
+
+  test("the same error object is sent one time", async () => {
+    const { client, sent } = makeClient();
+    const error = thrown("twice");
+    expect(client.captureException(error)).toBeDefined();
+    expect(client.captureException(error)).toBeUndefined();
+    expect(await sentEvents(client, sent)).toHaveLength(1);
+  });
+
+  test("equal handled errors are all sent", async () => {
+    const { client, sent } = makeClient();
+    for (let n = 0; n < 10; n++) client.captureException(thrown("same"));
+    expect(await sentEvents(client, sent)).toHaveLength(10);
+  });
+
+  test("an unhandled error that repeats inside one second counts as one", async () => {
+    const { client, sent } = makeClient();
+    const raise = () => thrown("loop");
+    for (let n = 0; n < 5; n++)
+      client.captureException(raise(), { mechanism: { type: "onerror", handled: false } });
+    expect(await sentEvents(client, sent)).toHaveLength(1);
+  });
+
+  test("maxEventsPerPage stops a loop", async () => {
+    const { client, sent } = makeClient({ maxEventsPerPage: 3 });
+    for (let n = 0; n < 10; n++) client.captureException(thrown(`n${n}`));
+    expect(await sentEvents(client, sent)).toHaveLength(3);
+  });
+
+  test("ignoreErrors, allowUrls and denyUrls drop errors", async () => {
+    const { client, sent } = makeClient({ ignoreErrors: ["ResizeObserver", /^TypeError: x/] });
+    client.captureException(new Error("ResizeObserver loop limit exceeded"));
+    client.captureException(new TypeError("x is undefined"));
+    client.captureException(new Error("kept"));
+    expect((await sentEvents(client, sent)).map((e) => e.exceptions?.[0].message)).toEqual([
+      "kept",
+    ]);
+
+    const denied = makeClient({ denyUrls: [/extension:\/\//] });
+    const error = new Error("from extension");
+    error.stack = "Error: from extension\n    at x (chrome-extension://abc/content.js:1:1)";
+    denied.client.captureException(error);
+    expect(await sentEvents(denied.client, denied.sent)).toHaveLength(0);
+
+    const allowed = makeClient({ allowUrls: ["https://shop.example.com"] });
+    allowed.client.captureException(error);
+    expect(await sentEvents(allowed.client, allowed.sent)).toHaveLength(0);
+  });
+
+  test("sampleRate drops a share of the events", async () => {
+    const { client, sent } = makeClient({ sampleRate: 0.5 });
+    const random = vi.spyOn(Math, "random");
+    random.mockReturnValueOnce(0.7).mockReturnValueOnce(0.2);
+    client.captureException(new Error("dropped"));
+    client.captureException(new Error("kept"));
+    random.mockRestore();
+    expect((await sentEvents(client, sent)).map((e) => e.exceptions?.[0].message)).toEqual([
+      "kept",
+    ]);
+  });
+
+  test("beforeSend can change or drop an event", async () => {
+    const { client, sent } = makeClient({
+      beforeSend: (event, hint) => {
+        if ((hint.originalException as Error).message === "drop") return null;
+        event.tags = { changed: "yes" };
+        return event;
+      },
+    });
+    client.captureException(new Error("drop"));
+    client.captureException(new Error("keep"));
+    const events = await sentEvents(client, sent);
+    expect(events).toHaveLength(1);
+    expect(events[0].tags).toEqual({ changed: "yes" });
+  });
+
+  test("an SDK fault never reaches the app", () => {
+    const { client } = makeClient({
+      beforeSend: () => {
+        throw new Error("bug in beforeSend");
+      },
+    });
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(() => client.captureException(new Error("x"))).not.toThrow();
+    expect(client.captureException(new Error("y"))).toBeUndefined();
+    error.mockRestore();
+  });
+});
+
+describe("captureMessage", () => {
+  test("a template gives formatted, template and params", async () => {
+    const { client, sent } = makeClient();
+    client.captureMessage("Order {order} failed", "warning", { params: { order: 42 } });
+    const [event] = await sentEvents(client, sent);
+    expect(event.level).toBe("warning");
+    expect(event.message).toEqual({
+      formatted: "Order 42 failed",
+      template: "Order {order} failed",
+      params: [42],
+    });
+    expect(event.exceptions).toBeUndefined();
+  });
+
+  test("each level is valid", async () => {
+    const { client, sent } = makeClient();
+    for (const level of ["debug", "info", "warning", "error", "critical", "fatal"] as const) {
+      client.captureMessage(`a ${level}`, level);
+    }
+    expect((await sentEvents(client, sent)).map((e) => e.level)).toEqual([
+      "debug",
+      "info",
+      "warning",
+      "error",
+      "critical",
+      "fatal",
+    ]);
+  });
+
+  test("the default level is info", async () => {
+    const { client, sent } = makeClient();
+    client.captureMessage("hello");
+    expect((await sentEvents(client, sent))[0].message).toEqual({ formatted: "hello" });
+  });
+});
+
+describe("scope and user", () => {
+  test("by default the user has only the id", async () => {
+    const { client, sent } = makeClient();
+    client.setUser({ id: 42, email: "ana@example.com", name: "Ana", username: "ana" });
+    client.captureMessage("x");
+    expect((await sentEvents(client, sent))[0].user).toEqual({ id: 42 });
+  });
+
+  test("the privacy options add the email, the names and infer_ip", async () => {
+    const { client, sent } = makeClient({
+      sendUserEmail: true,
+      sendUserName: true,
+      sendUserIp: true,
+    });
+    client.setUser({ id: "u-1", email: "ana@example.com", name: "Ana", username: "ana" });
+    client.captureMessage("x");
+    expect((await sentEvents(client, sent))[0].user).toEqual({
+      id: "u-1",
+      email: "ana@example.com",
+      name: "Ana",
+      username: "ana",
+      infer_ip: true,
+    });
+  });
+
+  test("no user and no sendUserIp give no user object", async () => {
+    const { client, sent } = makeClient();
+    client.captureMessage("x");
+    expect((await sentEvents(client, sent))[0].user).toBeUndefined();
+  });
+
+  test("tags, contexts, extra, fingerprint and transaction", async () => {
+    const { client, sent } = makeClient();
+    client.setTag("tenant", "acme");
+    client.setTags({ ["x".repeat(65)]: "dropped", long: "v".repeat(300) });
+    client.setContext("order", { id: 7, password: "hunter2" });
+    client.setExtra("cart", { items: 3 });
+    client.setFingerprint(["checkout", "{{ default }}"]);
+    client.setTransaction("Checkout/Show");
+    client.captureException(new Error("x"), { tags: { step: "pay" }, extra: { more: 1 } });
+    const [event] = await sentEvents(client, sent);
+    expect(event.tags).toEqual({ tenant: "acme", long: `${"v".repeat(197)}...`, step: "pay" });
+    expect(event.contexts?.order).toEqual({ id: 7, password: "[Filtered]" });
+    expect(event.extra).toEqual({ cart: { items: 3 }, more: 1 });
+    expect(event.fingerprint).toEqual(["checkout", "{{ default }}"]);
+    expect(event.transaction).toBe("Checkout/Show");
+  });
+
+  test("breadcrumbs are oldest first, with a maximum", async () => {
+    const { client, sent } = makeClient({ maxBreadcrumbs: 2 });
+    client.addBreadcrumb({ message: "one" });
+    client.addBreadcrumb({ message: "two", category: "c", data: { token: "t" } });
+    client.addBreadcrumb({ message: "three" });
+    client.captureMessage("x");
+    const [event] = await sentEvents(client, sent);
+    expect(event.breadcrumbs?.map((b) => b.message)).toEqual(["two", "three"]);
+    expect(event.breadcrumbs?.[0].data).toEqual({ token: "[Filtered]" });
+    expect(event.breadcrumbs?.[0].timestamp).toMatch(/Z$/);
+  });
+
+  test("beforeBreadcrumb can drop a breadcrumb", async () => {
+    const { client, sent } = makeClient({
+      beforeBreadcrumb: (b) => (b.message === "secret" ? null : b),
+    });
+    client.addBreadcrumb({ message: "secret" });
+    client.addBreadcrumb({ message: "ok" });
+    client.captureMessage("x");
+    expect((await sentEvents(client, sent))[0].breadcrumbs?.map((b) => b.message)).toEqual(["ok"]);
+  });
+
+  test("a very large extra fits the event budget", async () => {
+    const { client, sent } = makeClient();
+    const deep: Record<string, unknown> = {};
+    let node = deep;
+    for (let n = 0; n < 20; n++) {
+      node.next = {};
+      node = node.next as Record<string, unknown>;
+    }
+    client.captureMessage("x", "info", {
+      extra: {
+        deep,
+        text: "y".repeat(100_000),
+        wide: Object.fromEntries(Array.from({ length: 1000 }, (_, n) => [n, n])),
+      },
+    });
+    const [event] = await sentEvents(client, sent);
+    expect((event.extra!.text as string).length).toBe(1024);
+    expect(Object.keys(event.extra?.wide as object)).toHaveLength(100);
+    expect(JSON.stringify(event).length).toBeLessThan(1024 * 1024);
+  });
+});
+
+describe("the global API", () => {
+  test("init installs the global handlers", async () => {
+    const fake = (await import("./helpers")).fakeFetch();
+    const client = Rustybar.init({
+      url: "https://errors.example.com",
+      key: KEYS.browser,
+      fetch: fake.fetch,
+    });
+    expect(Rustybar.getClient()).toBe(client);
+    const error = new Error("from onerror");
+    window.dispatchEvent(new ErrorEvent("error", { error, message: error.message }));
+    const reason = new Error("from a promise");
+    const rejection = new Event("unhandledrejection") as PromiseRejectionEvent;
+    Object.defineProperty(rejection, "reason", { value: reason });
+    window.dispatchEvent(rejection);
+    await Rustybar.flush(1000);
+    const events = fake.sent.flatMap((s) => s.batch.items.map((i) => i.data));
+    expect(events.map((e) => e.exceptions?.[0].mechanism)).toEqual([
+      { type: "onerror", handled: false },
+      { type: "onunhandledrejection", handled: false },
+    ]);
+  });
+
+  test("an error event with no error object gets a synthetic stack", async () => {
+    const fake = (await import("./helpers")).fakeFetch();
+    Rustybar.init({ url: "https://errors.example.com", key: KEYS.browser, fetch: fake.fetch });
+    window.dispatchEvent(
+      new ErrorEvent("error", {
+        message: "Script error.",
+        filename: "https://cdn.example/a.js",
+        lineno: 3,
+        colno: 9,
+      }),
+    );
+    await Rustybar.flush(1000);
+    const event = fake.sent[0].batch.items[0].data;
+    expect(event.exceptions?.[0].message).toBe("Script error.");
+    expect(event.exceptions?.[0].frames?.[0]).toMatchObject({
+      abs_path: "https://cdn.example/a.js",
+      line: 3,
+      column: 9,
+    });
+  });
+
+  test("the functions do nothing before init", () => {
+    expect(Rustybar.captureException(new Error("x"))).toBeUndefined();
+    expect(Rustybar.captureMessage("x")).toBeUndefined();
+    expect(() => {
+      Rustybar.addBreadcrumb({ message: "x" });
+      Rustybar.setUser({ id: 1 });
+      Rustybar.setTag("a", "b");
+      Rustybar.setTags({ a: "b" });
+      Rustybar.setContext("a", {});
+      Rustybar.setExtra("a", 1);
+      Rustybar.setFingerprint(["a"]);
+      Rustybar.setTransaction("a");
+    }).not.toThrow();
+  });
+
+  test("enabled false gives no client", () => {
+    expect(
+      Rustybar.init({ url: "https://errors.example.com", key: KEYS.browser, enabled: false }),
+    ).toBeUndefined();
+  });
+
+  test("a server key gives a warning", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    Rustybar.init({ url: "https://errors.example.com", key: KEYS.server });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("server key"));
+  });
+});
