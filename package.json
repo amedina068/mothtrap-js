@@ -6,7 +6,8 @@
   "license": "MIT",
   "type": "module",
   "workspaces": [
-    "browser"
+    "browser",
+    "vue"
   ],
   "engines": {
     "node": ">=22.12"

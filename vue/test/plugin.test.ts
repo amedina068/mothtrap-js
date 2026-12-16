@@ -1,0 +1,193 @@
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { createApp, defineComponent, h, type Plugin, version as vueVersion } from "vue";
+import { fakeFetch } from "../../browser/test/helpers";
+import {
+  captureMessage,
+  close,
+  componentName,
+  createRustybar,
+  getClient,
+  type VueOptions,
+} from "../src/index";
+import { SDK_VERSION } from "../src/version";
+
+const KEY = "rbp_fedcba9876543210fedcba9876543210";
+
+afterEach(async () => {
+  await close(0);
+});
+
+function setup(options: Partial<VueOptions> = {}) {
+  const fake = fakeFetch();
+  const plugin = createRustybar({
+    url: "https://errors.example.com",
+    key: KEY,
+    fetch: fake.fetch,
+    breadcrumbs: { console: false, fetch: false, xhr: false, navigation: false, clicks: false },
+    ...options,
+  });
+  return { plugin, sent: fake.sent };
+}
+
+async function events(sent: ReturnType<typeof setup>["sent"]) {
+  await getClient()?.flush(1000);
+  return sent.flatMap((request) => request.batch.items.map((item) => item.data));
+}
+
+function mount(
+  component: Parameters<typeof createApp>[0],
+  { global }: { global: { plugins: Plugin[] } },
+) {
+  const app = createApp(component);
+  for (const plugin of global.plugins) app.use(plugin);
+  const root = document.createElement("div");
+  document.body.append(root);
+  app.mount(root);
+  return root;
+}
+
+const CheckoutForm = defineComponent({
+  name: "CheckoutForm",
+  props: { orderId: Number, password: String },
+  setup() {
+    throw new Error("checkout failed");
+  },
+  render: () => h("form"),
+});
+
+const Page = defineComponent({
+  name: "CheckoutPage",
+  render: () => h(CheckoutForm, { orderId: 7, password: "hunter2" }),
+});
+
+describe("the error handler", () => {
+  test("an error in a component makes an event with the component context", async () => {
+    const { plugin, sent } = setup();
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    mount(Page, { global: { plugins: [plugin] } });
+    const [event] = await events(sent);
+    expect(event.exceptions?.[0]).toMatchObject({
+      type: "Error",
+      message: "checkout failed",
+      mechanism: { type: "vue.error_handler", handled: false },
+    });
+    expect(event.contexts?.framework).toEqual({
+      name: "vue",
+      version: vueVersion,
+      component: "CheckoutForm",
+      lifecycle: "setup function",
+      parents: ["CheckoutPage"],
+    });
+    expect(sent[0].batch.sdk).toEqual({
+      name: "rustybar.javascript.vue",
+      version: SDK_VERSION,
+      integrations: ["vue.error_handler"],
+      packages: [
+        { name: "npm:@rustybar/vue", version: SDK_VERSION },
+        { name: "npm:@rustybar/browser", version: "0.1.0" },
+      ],
+    });
+    expect(error).toHaveBeenCalledTimes(1);
+  });
+
+  test("the previous errorHandler of the app still runs, and the plugin does not log", async () => {
+    const { plugin, sent } = setup();
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const previous = vi.fn();
+    const app = createApp(Page);
+    app.config.errorHandler = previous;
+    app.use(plugin);
+    app.mount(document.createElement("div"));
+    expect(previous).toHaveBeenCalledTimes(1);
+    expect(previous.mock.calls[0][0]).toBeInstanceOf(Error);
+    expect(previous.mock.calls[0][2]).toBe("setup function");
+    expect(error).not.toHaveBeenCalled();
+    expect(await events(sent)).toHaveLength(1);
+    app.unmount();
+  });
+
+  test("logErrors false keeps the console quiet", async () => {
+    const { plugin, sent } = setup({ logErrors: false });
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    mount(Page, { global: { plugins: [plugin] } });
+    expect(error).not.toHaveBeenCalled();
+    expect(await events(sent)).toHaveLength(1);
+  });
+
+  test("props are off by default and on with attachProps", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const first = setup();
+    mount(Page, { global: { plugins: [first.plugin] } });
+    expect((await events(first.sent))[0].contexts?.framework).not.toHaveProperty("props");
+    await close(0);
+
+    const second = setup({ attachProps: true });
+    mount(Page, { global: { plugins: [second.plugin] } });
+    expect((await events(second.sent))[0].contexts?.framework?.props).toEqual({
+      orderId: 7,
+      password: "[Filtered]",
+    });
+  });
+
+  test("errors in a hook and in an event handler give their lifecycle", async () => {
+    const { plugin, sent } = setup();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const Button = defineComponent({
+      name: "PayButton",
+      mounted() {
+        throw new Error("mounted failed");
+      },
+      render() {
+        return h("button", {
+          onClick: () => {
+            throw new Error("click failed");
+          },
+        });
+      },
+    });
+    const root = mount(Button, { global: { plugins: [plugin] } });
+    root.querySelector("button")!.click();
+    const list = await events(sent);
+    expect(list.map((e) => e.exceptions?.[0].message)).toEqual(["mounted failed", "click failed"]);
+    expect(list.map((e) => e.contexts?.framework?.lifecycle)).toEqual([
+      "mounted hook",
+      "native event handler",
+    ]);
+  });
+
+  test("enabled false installs nothing", () => {
+    const { plugin } = setup({ enabled: false });
+    const app = createApp(Page);
+    app.use(plugin);
+    expect(app.config.errorHandler).toBeUndefined();
+    expect(getClient()).toBeUndefined();
+  });
+
+  test("the browser API is re-exported", async () => {
+    const { plugin, sent } = setup();
+    createApp(defineComponent({ render: () => h("p") })).use(plugin);
+    captureMessage("from the vue package");
+    expect((await events(sent))[0].message).toEqual({ formatted: "from the vue package" });
+  });
+});
+
+describe("componentName", () => {
+  test("it reads name, then __name, then the file name", () => {
+    const make = (options: Record<string, unknown>) =>
+      ({ $options: options, $root: null }) as never;
+    expect(componentName(make({ name: "A", __name: "B" }))).toBe("A");
+    expect(componentName(make({ __name: "B", __file: "/src/C.vue" }))).toBe("B");
+    expect(componentName(make({ __file: "/src/pages/Checkout.vue" }))).toBe("Checkout");
+    expect(componentName(make({}))).toBe("Anonymous");
+    expect(componentName(null)).toBe("Anonymous");
+    const root = { $options: {} } as { $options: object; $root?: unknown };
+    root.$root = root;
+    expect(componentName(root as never)).toBe("Root");
+  });
+});
+
+test("the version constant is the version of package.json", async () => {
+  const { readFileSync } = await import("node:fs");
+  const pkg = JSON.parse(readFileSync(`${process.cwd()}/package.json`, "utf8"));
+  expect(SDK_VERSION).toBe(pkg.version);
+});

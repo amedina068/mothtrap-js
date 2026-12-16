@@ -1,0 +1,137 @@
+# @rustybar/vue
+
+The rustybar SDK for Vue 3. It sends the errors of Vue components to a self-hosted [rustybar](https://github.com/amedina068/rustybar) instance. It uses [`@rustybar/browser`](../browser) for the transport, the global handlers and the breadcrumbs.
+
+## Support
+
+| SDK | Protocol | Oldest rustybar |
+|---|---|---|
+| 0.1.0 | 1.0 | v0.4.0 |
+
+- Vue 3.3 and later.
+- Inertia (`@inertiajs/vue3`) 1, 2 and 3, as an option.
+- Inertia SSR and Vue SSR: on the server, the plugin installs nothing.
+
+## Install
+
+```sh
+npm install @rustybar/browser @rustybar/vue
+```
+
+## Quick start with Inertia
+
+1. Open the project in rustybar. Open the Keys page.
+2. Copy the browser key (`rbp_...`).
+3. Add the values to `.env`:
+
+   ```dotenv
+   VITE_RUSTYBAR_URL="${RUSTYBAR_URL}"
+   VITE_RUSTYBAR_BROWSER_KEY=rbp_...
+   VITE_RUSTYBAR_RELEASE="${RUSTYBAR_RELEASE}"
+   ```
+
+4. In `resources/js/app.js` (or `app.ts`), install the plugin in `setup` of `createInertiaApp`:
+
+   ```js
+   import { createRustybar } from '@rustybar/vue'
+   import { instrumentInertia } from '@rustybar/vue/inertia'
+   import { router } from '@inertiajs/vue3'
+
+   // in setup({ el, App, props, plugin }):
+   const app = createApp({ render: () => h(App, props) }).use(plugin)
+   app.use(createRustybar({
+     url: import.meta.env.VITE_RUSTYBAR_URL,
+     key: import.meta.env.VITE_RUSTYBAR_BROWSER_KEY,
+     environment: import.meta.env.MODE,
+     release: import.meta.env.VITE_RUSTYBAR_RELEASE,
+   }))
+   instrumentInertia(router, {
+     user: (page) => (page.props.auth?.user ? { id: page.props.auth.user.id } : null),
+   })
+   app.mount(el)
+   ```
+
+The SSR entry (`resources/js/ssr.js`) needs no change. On the SSR server, the plugin installs nothing and sends nothing.
+
+CAUTION: Never put the server key (`rbs_...`) in a `VITE_` variable. Vite copies each `VITE_` variable into the public bundle. The server refuses a server key from a browser page.
+
+## Quick start without Inertia
+
+```js
+import { createApp } from 'vue'
+import { createRustybar } from '@rustybar/vue'
+import App from './App.vue'
+
+const app = createApp(App)
+app.use(createRustybar({ url: 'https://errors.example.com', key: 'rbp_...' }))
+app.mount('#app')
+```
+
+## The plugin
+
+`createRustybar(options)` returns a Vue plugin. `app.use` does these steps:
+
+1. It calls `init` of `@rustybar/browser` with the options. The SDK name is `rustybar.javascript.vue`.
+2. It sets `app.config.errorHandler`. The handler sends the error with `mechanism.type` `vue.error_handler` and `contexts.framework`:
+
+   ```json
+   {
+     "name": "vue",
+     "version": "3.5.13",
+     "component": "CheckoutForm",
+     "lifecycle": "mounted hook",
+     "parents": ["CheckoutPage"]
+   }
+   ```
+
+3. The handler then calls the `errorHandler` that the app had before. If the app had no handler, it logs the error to the console, as Vue does.
+
+In a production build of Vue, `lifecycle` is the short error code of Vue, for example `https://vuejs.org/error-reference/#runtime-1`.
+
+The component name comes from `name`, then from the name of `<script setup>`, then from the file name. A root component with no name is `Root`.
+
+## Options
+
+`createRustybar` takes each option of [`@rustybar/browser`](../browser#options), and these two:
+
+| Option | Default | Effect |
+|---|---|---|
+| `attachProps` | `false` | Sends the props of the component in `contexts.framework.props`. The values of sensitive keys become `[Filtered]`. |
+| `logErrors` | `true` | Logs the error to the console when the app had no `errorHandler`. |
+
+## The Inertia helper
+
+`instrumentInertia(router, options)` from `@rustybar/vue/inertia`:
+
+- adds a `navigation` breadcrumb (`inertia.navigate`) on each visit, with `from`, `to` (the path with no query string) and `component`.
+- sets the transaction to the page component, for example `Checkout/Show`.
+- sets the user from the page props with the `user` function. A page with no user clears the user.
+- adds an `error` breadcrumb when a visit gets a response that is not an Inertia response, or when a visit fails.
+
+| Option | Default | Effect |
+|---|---|---|
+| `user` | none | `(page) => ({ id }) \| null`. Returns the user of the page. |
+| `transaction` | `true` | Sets the transaction to the page component. |
+
+The helper returns a function that removes its listeners. On the SSR server, it does nothing.
+
+## The browser API
+
+The package exports the full API of `@rustybar/browser`: `captureException`, `captureMessage`, `addBreadcrumb`, `setUser`, `setTag`, `setContext`, `setExtra`, `setFingerprint`, `setTransaction`, `flush` and `close`.
+
+```js
+import { captureException } from '@rustybar/vue'
+```
+
+## Troubleshooting
+
+The SDK logs each refusal of the server to the console with the prefix `[rustybar]`. The [troubleshooting table of `@rustybar/browser`](../browser#troubleshooting) gives the fix for each error code.
+
+If no event arrives from a component error:
+
+1. Make sure that `app.use(createRustybar(...))` comes before `app.mount`.
+2. Make sure that no later code replaces `app.config.errorHandler`. Set your own handler before `app.use`. The plugin then calls it.
+
+## License
+
+MIT

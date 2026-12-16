@@ -1,0 +1,78 @@
+{
+  "name": "@rustybar/vue",
+  "version": "0.1.0",
+  "description": "The rustybar SDK for Vue 3: the error handler, the component context and an Inertia helper.",
+  "keywords": [
+    "rustybar",
+    "error-tracking",
+    "errors",
+    "vue",
+    "inertia",
+    "sdk"
+  ],
+  "license": "MIT",
+  "author": "Alejandro Medina (https://amedina.me)",
+  "homepage": "https://github.com/amedina068/rustybar-sdks/tree/main/js/vue#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/amedina068/rustybar-sdks.git",
+    "directory": "js/vue"
+  },
+  "bugs": "https://github.com/amedina068/rustybar-sdks/issues",
+  "type": "module",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./inertia": {
+      "import": {
+        "types": "./dist/inertia.d.ts",
+        "default": "./dist/inertia.js"
+      },
+      "require": {
+        "types": "./dist/inertia.d.cts",
+        "default": "./dist/inertia.cjs"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.cts",
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p test",
+    "check:package": "publint --strict"
+  },
+  "dependencies": {
+    "@rustybar/browser": "0.1.0"
+  },
+  "peerDependencies": {
+    "@inertiajs/vue3": ">=1.0.0",
+    "vue": "^3.3.0"
+  },
+  "peerDependenciesMeta": {
+    "@inertiajs/vue3": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@inertiajs/vue3": "^3.11.0",
+    "vue": "^3.5.47"
+  }
+}
