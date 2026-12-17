@@ -49,14 +49,14 @@ describe("automatic breadcrumbs", () => {
       navigation: false,
       clicks: false,
     });
-    await fetch(`${url}/__control/config`);
-    await fetch(`${url}/__control/nothing`, { method: "POST", body: "{}" }).catch(() => undefined);
+    await fetch(`${url}/__control/config`, { headers: { "rustybar-control": "1" } });
+    await fetch(`${url}/nothing`, { method: "POST", body: "{}" }).catch(() => undefined);
     await fetch("http://127.0.0.1:1/down").catch(() => undefined);
     client.captureMessage("x");
     const [event] = await sentEvents(client, sent);
     expect(event.breadcrumbs?.map((b) => [b.category, b.level, b.data])).toEqual([
       ["fetch", "info", { method: "GET", url: `${url}/__control/config`, status_code: 200 }],
-      ["fetch", "warning", { method: "POST", url: `${url}/__control/nothing`, status_code: 404 }],
+      ["fetch", "warning", { method: "POST", url: `${url}/nothing`, status_code: 404 }],
       ["fetch", "error", { method: "GET", url: "http://127.0.0.1:1/down" }],
     ]);
   });
@@ -85,7 +85,7 @@ describe("automatic breadcrumbs", () => {
     });
     await new Promise<void>((resolve) => {
       const request = new XMLHttpRequest();
-      request.open("get", `${url}/__control/config`);
+      request.open("get", `${url}/nothing`);
       request.addEventListener("loadend", () => setTimeout(resolve, 0));
       request.send();
     });
@@ -94,7 +94,7 @@ describe("automatic breadcrumbs", () => {
     expect(event.breadcrumbs?.[0]).toMatchObject({
       type: "http",
       category: "xhr",
-      data: { method: "GET", url: `${url}/__control/config`, status_code: 200 },
+      data: { method: "GET", url: `${url}/nothing`, status_code: 404 },
     });
   });
 
@@ -181,13 +181,13 @@ describe("the URLs of HTTP breadcrumbs (J1)", () => {
     const { client, sent } = installed({ ...only, fetch: false, xhr: true });
     await new Promise<void>((resolve) => {
       const request = new XMLHttpRequest();
-      request.open("GET", `${url}/__control/config?token=SECRET123#frag`);
+      request.open("GET", `${url}/nothing?token=SECRET123#frag`);
       request.addEventListener("loadend", () => setTimeout(resolve, 0));
       request.send();
     });
     client.captureMessage("x");
     const [event] = await sentEvents(client, sent);
-    expect(event.breadcrumbs?.[0]?.data?.url).toBe(`${url}/__control/config`);
+    expect(event.breadcrumbs?.[0]?.data?.url).toBe(`${url}/nothing`);
   });
 
   test("urlQuery: true keeps the query and filters sensitive parameters", async () => {
