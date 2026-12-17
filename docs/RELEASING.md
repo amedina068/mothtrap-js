@@ -50,6 +50,12 @@ The repo has no npm token. The publish job gets a short-lived token through OIDC
    3. `build` installs the dependencies with `--ignore-scripts`, builds and packs the two packages, and uploads the tarballs. It has read permission only.
    4. `publish` waits for the approval of the `npm` environment. Then it downloads the tarballs and runs `npm publish --provenance`. It runs only when `NPM_PUBLISH_READY` is `true`.
 9. Make a GitHub release for the tag. Copy the CHANGELOG sections into it.
+10. Add the SRI hash of the IIFE build to the GitHub release. The `<script>` snippet of the browser README tells users to get it there. Download the tarballs of the `build` job, then run:
+
+    ```sh
+    tar -xzf rustybar-browser-x.y.z.tgz package/dist/rustybar.iife.js
+    openssl dgst -sha384 -binary package/dist/rustybar.iife.js | openssl base64 -A
+    ```
 
 ## The protocol tag
 

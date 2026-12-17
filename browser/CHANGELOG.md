@@ -2,7 +2,7 @@
 
 All notable changes to `@rustybar/browser` are in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The package uses [Semantic Versioning](https://semver.org/).
 
-## [0.1.0] - Unreleased
+## [0.1.0] - 2026-12-17
 
 ### Added
 
@@ -27,5 +27,6 @@ All notable changes to `@rustybar/browser` are in this file. The format is based
 
 ### Fixed
 
+- The README gives the limit for each client address of rustybar v0.4.0 (`RUSTYBAR_BROWSER_RATE_LIMIT`). It marks the allowed origins and `origin_not_allowed` as rustybar v0.5. It names the SDK `rustybar.javascript.browser`. The `<script>` snippet has no example hash, and the README tells how to get the real hash.
 - A `Retry-After` of more than one hour waits one hour. Before, a value of more than 2^31-1 ms sent the retry at once.
 - On page hide, a keepalive request that the browser refuses later, for example when the keepalive quota is full, falls back to `navigator.sendBeacon`. Before, the SDK lost the events.

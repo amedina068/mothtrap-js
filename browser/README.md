@@ -23,15 +23,19 @@ Or load the IIFE build with a `<script>` tag. It defines the global `Rustybar`:
 ```html
 <script
   src="https://unpkg.com/@rustybar/browser@0.1.0/dist/rustybar.iife.js"
-  integrity="sha384-..."
+  integrity="sha384-HASH"
   crossorigin="anonymous"
 ></script>
 ```
 
-A script from a CDN runs with the rights of your page. Pin the exact version, and add the `integrity` attribute (Subresource Integrity). Then the browser refuses a file that changed. To get the hash of a version, run this command on the file of that version:
+A script from a CDN runs with the rights of your page. Pin the exact version, and add the `integrity` attribute (Subresource Integrity). Then the browser refuses a file that changed. Replace `HASH` with the hash of `dist/rustybar.iife.js` of the version that you pin. This README gives no hash, because the hash is known only after the release build.
+
+The GitHub release of each version gives the hash. To get the hash yourself, get the file from npm and hash it:
 
 ```sh
-openssl dgst -sha384 -binary rustybar.iife.js | openssl base64 -A
+npm pack @rustybar/browser@0.1.0
+tar -xzf rustybar-browser-0.1.0.tgz package/dist/rustybar.iife.js
+openssl dgst -sha384 -binary package/dist/rustybar.iife.js | openssl base64 -A
 ```
 
 It is better to serve the file from your own origin. Copy `dist/rustybar.iife.js` of the package into your public folder, or import the package in your bundle.
@@ -65,11 +69,12 @@ try {
 
 The browser key is public by design. Each visitor of your page can read it. Thus someone can use the key to send fake errors, create fake issues and fill the rate limit of the key. To limit this abuse:
 
-- On the Keys page, set the list of allowed origins of the browser key.
-- Keep the rate limit of the key low.
+- Keep the rate limit of the key low. To set it, click Edit on the key on the Keys page.
 - If someone abuses the key, rotate it.
 
-A limit for each client address comes with a later rustybar server.
+rustybar v0.4.0 and later also limits each client address that sends with a browser key. The default is 100 events each minute for each address. An IPv6 address counts with its /64 network. The administrator of the server changes this limit with `RUSTYBAR_BROWSER_RATE_LIMIT`.
+
+Coming in rustybar v0.5: a list of allowed origins for each browser key, on the Keys page. rustybar v0.4 has no such list and accepts a browser key from each origin.
 
 CAUTION: Never put the server key (`rbs_...`) in the front end. A server key is a secret. If the key starts with `rbs_`, the SDK sends nothing and logs one error. Rotate a server key that was in a front-end bundle.
 
@@ -139,6 +144,7 @@ Rustybar.captureMessage("Order {order} failed", "error", { params: { order: 42 }
 
 ## How the SDK sends
 
+- The SDK name in each batch is `rustybar.javascript.browser`, with the package `npm:@rustybar/browser`. `@rustybar/vue` sends its own name.
 - One `POST` to `/api/ingest/v1/batch?key=rbp_...&protocol=1.0` with `Content-Type: text/plain;charset=UTF-8` and `credentials: "omit"`. This is a "simple" request, so the browser sends no preflight.
 - The SDK collects events and sends them together: after 20 events, or 5 seconds after the first event, or when the page goes away.
 - When the page goes away (`pagehide`, or `visibilitychange` to hidden), the SDK sends with `keepalive`. The browser limits keepalive bodies to 64 KiB, so the SDK sends at most 60 KiB and drops the oldest events over that size. If the browser refuses the keepalive request, the SDK sends the body with `navigator.sendBeacon`.
@@ -173,9 +179,9 @@ The SDK logs the error code of a refusal to the console. Each code has its fix:
 | `invalid_key` | The key is not known, or it was rotated. | Copy the current browser key from the Keys page. |
 | `key_disabled` | The key is disabled. | Turn on the key on the Keys page, or use another key. |
 | `server_key_in_browser` | The page uses the server key (`rbs_`). | Use the browser key. Rotate the server key, because it is now public. |
-| `origin_not_allowed` | The origin of the page is not in the list of the key. | Add the origin on the Keys page. |
+| `origin_not_allowed` | rustybar v0.5 and later only. The origin of the page is not in the list of allowed origins of the key. | Add the origin to the key on the Keys page. |
 | `unknown_version` | The rustybar server is older than v0.4.0. | Upgrade rustybar. |
-| `rate_limited` | The project is over its rate limit. | The SDK waits and sends again. Raise the limit on the Keys page, or use `sampleRate`. |
+| `rate_limited` | The project, the key or the client address is over its rate limit. | The SDK waits and sends again. Raise the limit of the key on the Keys page, or use `sampleRate`. |
 
 After a refusal of the key (`401`, `403`, `404` or `405`), the SDK sends nothing more on this page.
 
