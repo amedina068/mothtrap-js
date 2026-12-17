@@ -1,3 +1,4 @@
+import { normalize } from "./serialize";
 import type { ExceptionValue, Frame, Mechanism } from "./types";
 
 const MAX_FRAMES = 250;
@@ -67,17 +68,18 @@ export function parseStack(stack: unknown): Frame[] {
   return frames.length > MAX_FRAMES ? [...frames.slice(0, 200), ...frames.slice(-50)] : frames;
 }
 
-function describe(value: unknown): string {
+/** A value that is not an Error, as text. normalize() cuts it before the encode. */
+function describe(value: unknown, scrub: boolean): string {
   try {
-    const text = typeof value === "string" ? value : JSON.stringify(value);
+    const text = typeof value === "string" ? value : JSON.stringify(normalize(value, scrub));
     return cut(String(text), 1024);
   } catch {
-    return String(value);
+    return "[Unserializable]";
   }
 }
 
 /** The exception and its causes, newest first. */
-export function toExceptions(error: unknown, mechanism: Mechanism): ExceptionValue[] {
+export function toExceptions(error: unknown, mechanism: Mechanism, scrub = true): ExceptionValue[] {
   const out: ExceptionValue[] = [];
   const seen = new Set<unknown>();
   let current: unknown = error;
@@ -102,7 +104,7 @@ export function toExceptions(error: unknown, mechanism: Mechanism): ExceptionVal
     } else {
       out.push({
         type: "Error",
-        message: cut(`Non-Error value: ${describe(current)}`, 8192),
+        message: cut(`Non-Error value: ${describe(current, scrub)}`, 8192),
         mechanism: { ...mechanism, synthetic: true },
       });
       break;

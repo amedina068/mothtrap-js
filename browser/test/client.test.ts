@@ -351,3 +351,35 @@ describe("the global API", () => {
     expect(calls).toHaveLength(0);
   });
 });
+
+describe("a value that is not an Error (J9)", () => {
+  test("a large rejection reason is cut before the SDK encodes it", async () => {
+    const { client, sent } = makeClient();
+    const reads = { count: 0 };
+    const reason: Record<string, unknown> = {};
+    for (let n = 0; n < 10_000; n++) {
+      Object.defineProperty(reason, `k${n}`, {
+        enumerable: true,
+        get: () => {
+          reads.count++;
+          return "x".repeat(100);
+        },
+      });
+    }
+    client.captureException(reason, {
+      mechanism: { type: "onunhandledrejection", handled: false },
+    });
+    expect(reads.count).toBeLessThanOrEqual(100);
+    const [event] = await sentEvents(client, sent);
+    expect(event.exceptions?.[0]?.message?.startsWith("Non-Error value: {")).toBe(true);
+  });
+
+  test("the message of a rejection reason filters sensitive keys", async () => {
+    const { client, sent } = makeClient();
+    client.captureException({ code: 401, token: "SECRET" });
+    const [event] = await sentEvents(client, sent);
+    expect(event.exceptions?.[0]?.message).toBe(
+      'Non-Error value: {"code":401,"token":"[Filtered]"}',
+    );
+  });
+});

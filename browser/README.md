@@ -104,7 +104,7 @@ Rustybar.captureMessage("Order {order} failed", "error", { params: { order: 42 }
 | `timeout` | `10000` | The time limit of one request, in milliseconds. |
 | `globalHandlers` | `true` | Installs the `error` and `unhandledrejection` handlers. |
 | `breadcrumbs` | all on | `{ console, fetch, xhr, navigation, clicks, urlQuery }`. `console` is `true`, `false` or a list of methods. The default list is `["warn", "error"]`. `urlQuery` is `false` by default. See "What the SDK sends". |
-| `scrub` | `true` | Replaces the values of sensitive keys (`password`, `token`, `secret`, `cookie`, `session` and more) with `[Filtered]` in extra, contexts and breadcrumb data. |
+| `scrub` | `true` | Replaces the values of sensitive keys (`password`, `token`, `secret`, `cookie`, `session` and more) with `[Filtered]` in extra, contexts, breadcrumb data, the object arguments of console breadcrumbs and a thrown value that is not an `Error`. The SDK does not scrub strings. |
 
 ## What the SDK sends
 
@@ -112,6 +112,7 @@ Rustybar.captureMessage("Order {order} failed", "error", { params: { order: 42 }
 - The cause chain of an error (`error.cause`), newest first, at most 10.
 - The stack frames, newest first, from the V8, SpiderMonkey and JavaScriptCore stack formats. `file` is the script URL with no query string, so `?v=` and `?t=` of the Vite dev server do not change it. The server removes the content hash of a bundle name, so `app-3f9c2a1b.js` and `app-9d8e7f6a.js` give the same issue.
 - Breadcrumbs: console warnings and errors, `fetch` and `XMLHttpRequest` (method, URL, status), navigation (`pushState`, `replaceState`, `popstate`) and clicks (a short CSS selector, never the text of an element or the value of an input).
+- A console breadcrumb has the arguments as text. The SDK cuts each object argument to the budget (depth 5, 100 keys, 1,024 characters for each string) and scrubs its sensitive keys. The SDK does not scrub strings. Thus `console.error("Bearer abc")` sends `Bearer abc`. To remove such text, use `beforeBreadcrumb`, or set `breadcrumbs: { console: false }`.
 - The page URL with no query string, the `User-Agent` and the `Referer`.
 - The URL of a `fetch` or `XMLHttpRequest` breadcrumb is the origin and the path. The SDK removes the query string, the fragment and the user info, because they can hold tokens and signed URLs. With `breadcrumbs: { urlQuery: true }`, the SDK keeps the query string. Then `scrub` replaces the values of sensitive parameters, for example `token`, with `[Filtered]`.
 - The user id. The email, the names and the IP address only with the options above.
