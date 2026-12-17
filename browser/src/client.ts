@@ -88,15 +88,19 @@ export class Client {
       fetch: options.fetch ?? globalThis.fetch.bind(globalThis),
       log: (message) => this.warn(message),
     });
-    if (options.key?.startsWith("rbs_")) {
-      console.warn(
-        "[rustybar] The key is a server key (rbs_). A server key is a secret. Use the browser key (rbp_) in the front end.",
+    // A server key is a secret. Send nothing, so that the key does not go
+    // into the query string and the server logs.
+    if (String(options.key).startsWith("rbs_")) {
+      this.transport.disabled = true;
+      this.warn(
+        "The key is a server key (rbs_). The SDK sends nothing. Use the browser key (rbp_) in the front end, and rotate the server key.",
       );
     }
   }
 
   /** Installs the global handlers and the breadcrumbs. */
   install(): void {
+    if (this.transport.disabled) return;
     const own = this.options.url.replace(/\/+$/, "");
     this.cleanups.push(
       instrument(

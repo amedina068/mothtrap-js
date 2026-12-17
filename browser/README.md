@@ -51,7 +51,7 @@ try {
 }
 ```
 
-CAUTION: Never put the server key (`rbs_...`) in the front end. A server key is a secret. The server refuses it from a browser page, and the SDK logs an error.
+CAUTION: Never put the server key (`rbs_...`) in the front end. A server key is a secret. If the key starts with `rbs_`, the SDK sends nothing and logs one error. Rotate a server key that was in a front-end bundle.
 
 ## The API
 

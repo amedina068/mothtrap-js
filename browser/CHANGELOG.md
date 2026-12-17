@@ -14,3 +14,7 @@ All notable changes to `@rustybar/browser` are in this file. The format is based
 - The privacy defaults: the user id only, the page URL with no query string, and `[Filtered]` for sensitive keys.
 - `sampleRate`, `beforeSend`, `beforeBreadcrumb`, `ignoreErrors`, `allowUrls`, `denyUrls` and `maxEventsPerPage`.
 - ESM, CommonJS and IIFE builds with types.
+
+### Security
+
+- A server key (`rbs_`) turns the SDK off. The SDK logs one error and sends nothing, so the key does not go into the query string and the server logs. Before, the SDK logged a warning and sent the key.

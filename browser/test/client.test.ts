@@ -321,9 +321,33 @@ describe("the global API", () => {
     ).toBeUndefined();
   });
 
-  test("a server key gives a warning", () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    Rustybar.init({ url: "https://errors.example.com", key: KEYS.server });
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("server key"));
+  test("a server key turns the SDK off: one error and no request (J3)", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { client, sent } = makeClient({ key: KEYS.server });
+    expect(client.enabled).toBe(false);
+    expect(client.captureException(thrown("one"))).toBeUndefined();
+    expect(client.captureMessage("two")).toBeUndefined();
+    client.transport.flushQueue(true);
+    await client.flush(100);
+    expect(sent).toHaveLength(0);
+    const logged = error.mock.calls.filter((call) => String(call[0]).startsWith("[rustybar]"));
+    expect(logged).toHaveLength(1);
+    expect(String(logged[0][0])).toContain("server key");
+  });
+
+  test("init with a server key installs no handler and sends nothing (J3)", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const calls: unknown[] = [];
+    const fetch = (async (...args: unknown[]) => {
+      calls.push(args);
+      return new Response("{}", { status: 202 });
+    }) as typeof globalThis.fetch;
+    const original = console.warn;
+    const client = Rustybar.init({ url: "https://errors.example.com", key: KEYS.server, fetch });
+    expect(client?.enabled).toBe(false);
+    expect(console.warn).toBe(original);
+    Rustybar.captureException(new Error("x"));
+    await Rustybar.flush(100);
+    expect(calls).toHaveLength(0);
   });
 });
