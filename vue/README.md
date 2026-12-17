@@ -71,7 +71,7 @@ app.mount('#app')
 
 `createRustybar(options)` returns a Vue plugin. `app.use` does these steps:
 
-1. It calls `init` of `@rustybar/browser` with the options. The SDK name is `rustybar.javascript.vue`.
+1. It calls `init` of `@rustybar/browser` with the options. The SDK name in each batch is `rustybar.javascript.vue`, with the packages `npm:@rustybar/vue` and `npm:@rustybar/browser` and the integration `vue.error_handler`.
 2. It sets `app.config.errorHandler`. The handler sends the error with `mechanism.type` `vue.error_handler` and `contexts.framework`:
 
    ```json
