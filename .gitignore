@@ -1,0 +1,11 @@
+node_modules/
+dist/
+coverage/
+/.rustybar-protocol/
+/contract/results/
+*.log
+*.tgz
+.DS_Store
+.idea/
+.vscode/
+/packages/

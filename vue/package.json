@@ -12,13 +12,13 @@
   ],
   "license": "MIT",
   "author": "Alejandro Medina (https://amedina.me)",
-  "homepage": "https://github.com/amedina068/rustybar-sdks/tree/main/js/vue#readme",
+  "homepage": "https://github.com/amedina068/rustybar-js/tree/main/vue#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/amedina068/rustybar-sdks.git",
-    "directory": "js/vue"
+    "url": "git+https://github.com/amedina068/rustybar-js.git",
+    "directory": "vue"
   },
-  "bugs": "https://github.com/amedina068/rustybar-sdks/issues",
+  "bugs": "https://github.com/amedina068/rustybar-js/issues",
   "type": "module",
   "exports": {
     ".": {

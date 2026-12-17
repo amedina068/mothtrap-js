@@ -1,0 +1,56 @@
+# Releasing rustybar-js
+
+`release.yml` publishes `@rustybar/browser` and `@rustybar/vue` to npm from a tag `vX.Y.Z` on `main`. Nothing is on npm yet. The owner must do the one-time setup first. Until then, a tag runs the checks and publishes nothing.
+
+## One-time setup (the owner)
+
+1. On [npmjs.com](https://www.npmjs.com), create the organization `rustybar`. The owner decided on the scope `@rustybar` on 2026-12-16.
+2. For each package (`@rustybar/browser` and `@rustybar/vue`), add a trusted publisher in the package settings:
+   - Provider: GitHub Actions.
+   - Organization or user: `amedina068`.
+   - Repository: `rustybar-js`.
+   - Workflow filename: `release.yml`.
+   - Environment name: `npm`.
+
+   npm can require that the package exists before you add a trusted publisher. If it does, publish `0.1.0` one time by hand from the tarballs of a release run, then add the trusted publisher.
+3. In the GitHub repo settings, open "Environments" and create the environment `npm`:
+   - Add the owner as a required reviewer.
+   - Under "Deployment branches and tags", allow only tags that match `v*`.
+4. In the GitHub repo settings, open "Secrets and variables", then "Actions", then "Variables". Add the repository variable `NPM_PUBLISH_READY` with the value `true`.
+5. Optional: add a tag ruleset in the GitHub repo settings. Let only the owner create, change or delete tags that match `v*`.
+
+The repo has no npm token. The publish job gets a short-lived token through OIDC, and npm adds provenance to each version.
+
+## Versions and tags
+
+- The two packages release together with one version. The tag is `vX.Y.Z`, for example `v0.1.0`.
+- A version with a suffix, for example `v0.2.0-beta.1`, gets the npm dist-tag `next`. Every other version gets `latest`.
+- `1.0.0` comes after two owner apps ran the SDKs in production for two weeks (`PLAN.md`, section 4).
+
+## Make a release
+
+1. Make sure that `main` is green: CI and Contract.
+2. In a pull request, change the version in each place:
+   - `browser/package.json` and `browser/src/version.ts`
+   - `vue/package.json`, `vue/src/version.ts`, and the dependency of `@rustybar/vue` on `@rustybar/browser`
+3. Run `npm install` to update `package-lock.json`.
+4. In the same pull request, move the `Unreleased` entries of each CHANGELOG to a new section `## [x.y.z] - YYYY-MM-DD`.
+5. Run `node scripts/check-versions.mjs x.y.z`.
+6. Merge the pull request.
+7. Tag the merge commit on `main` and push the tag:
+
+   ```sh
+   git tag v0.1.0
+   git push origin v0.1.0
+   ```
+
+8. `release.yml` runs these jobs:
+   1. `version` validates the tag name, makes sure that the tag is on `main`, and makes sure that each package has the version of the tag.
+   2. `ci` and `contract` run all the checks, the tests and the contract suite.
+   3. `build` installs the dependencies with `--ignore-scripts`, builds and packs the two packages, and uploads the tarballs. It has read permission only.
+   4. `publish` waits for the approval of the `npm` environment. Then it downloads the tarballs and runs `npm publish --provenance`. It runs only when `NPM_PUBLISH_READY` is `true`.
+9. Make a GitHub release for the tag. Copy the CHANGELOG sections into it.
+
+## The protocol tag
+
+`.protocol-ref` pins a tag of [rustybar-protocol](https://github.com/amedina068/rustybar-protocol). To use a new protocol tag, change `.protocol-ref` in a pull request. CI then runs the tests and the contract suite against the new tag.

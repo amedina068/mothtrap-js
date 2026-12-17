@@ -11,13 +11,13 @@
   ],
   "license": "MIT",
   "author": "Alejandro Medina (https://amedina.me)",
-  "homepage": "https://github.com/amedina068/rustybar-sdks/tree/main/js/browser#readme",
+  "homepage": "https://github.com/amedina068/rustybar-js/tree/main/browser#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/amedina068/rustybar-sdks.git",
-    "directory": "js/browser"
+    "url": "git+https://github.com/amedina068/rustybar-js.git",
+    "directory": "browser"
   },
-  "bugs": "https://github.com/amedina068/rustybar-sdks/issues",
+  "bugs": "https://github.com/amedina068/rustybar-js/issues",
   "type": "module",
   "exports": {
     ".": {

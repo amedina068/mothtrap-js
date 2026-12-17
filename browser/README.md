@@ -2,7 +2,7 @@
 
 The rustybar SDK for browsers. It sends errors, messages and breadcrumbs from a web page to a self-hosted [rustybar](https://github.com/amedina068/rustybar) instance.
 
-For a Vue 3 app, use [`@rustybar/vue`](../vue). It uses this package.
+For a Vue 3 app, use [`@rustybar/vue`](https://github.com/amedina068/rustybar-js/tree/main/vue). It uses this package.
 
 ## Support
 

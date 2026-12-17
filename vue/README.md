@@ -1,6 +1,6 @@
 # @rustybar/vue
 
-The rustybar SDK for Vue 3. It sends the errors of Vue components to a self-hosted [rustybar](https://github.com/amedina068/rustybar) instance. It uses [`@rustybar/browser`](../browser) for the transport, the global handlers and the breadcrumbs.
+The rustybar SDK for Vue 3. It sends the errors of Vue components to a self-hosted [rustybar](https://github.com/amedina068/rustybar) instance. It uses [`@rustybar/browser`](https://github.com/amedina068/rustybar-js/tree/main/browser) for the transport, the global handlers and the breadcrumbs.
 
 ## Support
 
@@ -92,7 +92,7 @@ The component name comes from `name`, then from the name of `<script setup>`, th
 
 ## Options
 
-`createRustybar` takes each option of [`@rustybar/browser`](../browser#options), and these two:
+`createRustybar` takes each option of [`@rustybar/browser`](https://github.com/amedina068/rustybar-js/tree/main/browser#options), and these two:
 
 | Option | Default | Effect |
 |---|---|---|
@@ -125,7 +125,7 @@ import { captureException } from '@rustybar/vue'
 
 ## Troubleshooting
 
-The SDK logs each refusal of the server to the console with the prefix `[rustybar]`. The [troubleshooting table of `@rustybar/browser`](../browser#troubleshooting) gives the fix for each error code.
+The SDK logs each refusal of the server to the console with the prefix `[rustybar]`. The [troubleshooting table of `@rustybar/browser`](https://github.com/amedina068/rustybar-js/tree/main/browser#troubleshooting) gives the fix for each error code.
 
 If no event arrives from a component error:
 

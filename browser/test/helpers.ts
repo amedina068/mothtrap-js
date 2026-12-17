@@ -9,7 +9,7 @@ import type { Options, RustybarEvent } from "../src/types";
 function findSchema(): string {
   let dir = process.cwd();
   for (let n = 0; n < 6; n++) {
-    const file = join(dir, "protocol/ingest-v1.schema.json");
+    const file = join(dir, ".rustybar-protocol/protocol/ingest-v1.schema.json");
     try {
       readFileSync(file);
       return file;
@@ -17,7 +17,9 @@ function findSchema(): string {
       dir = dirname(dir);
     }
   }
-  throw new Error("protocol/ingest-v1.schema.json not found");
+  throw new Error(
+    ".rustybar-protocol/protocol/ingest-v1.schema.json not found. Run scripts/fetch-protocol.sh.",
+  );
 }
 const schemaFile = findSchema();
 const schema = JSON.parse(readFileSync(schemaFile, "utf8"));

@@ -1,0 +1,8 @@
+{
+  "name": "vue",
+  "kind": "browser",
+  "description": "A Vue 3 page with @rustybar/vue (ESM and an import map) in Chromium, plus an Inertia SSR render in Node.",
+  "setup": [["npm", "ci", "--no-audit", "--no-fund"], ["npm", "run", "build"]],
+  "command": ["node", "contract/drivers/vue/run.mjs"],
+  "scenarios": ["exception_basic", "breadcrumbs_context", "vue_error_handler", "inertia_ssr"]
+}

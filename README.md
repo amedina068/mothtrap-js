@@ -1,0 +1,50 @@
+# rustybar-js
+
+The JavaScript SDKs of [rustybar](https://github.com/amedina068/rustybar), a self-hosted error tracker. They send errors, messages and breadcrumbs with the rustybar ingest protocol v1.
+
+Status: nothing is on npm yet. [`docs/RELEASING.md`](docs/RELEASING.md) lists the steps before the first release.
+
+## Packages
+
+| Package | Folder | Purpose |
+|---|---|---|
+| `@rustybar/browser` | [`browser`](browser) | The browser core: global handlers, stack parser, breadcrumbs, transport with no preflight. |
+| `@rustybar/vue` | [`vue`](vue) | The Vue 3 plugin and the Inertia helper. Safe for Inertia SSR. |
+
+Each package README has the install steps, all the options, the privacy defaults and the troubleshooting list.
+
+The two packages are npm workspaces in one repo. They release together with one version.
+
+The protocol, the reference server and the contract suite are in [rustybar-protocol](https://github.com/amedina068/rustybar-protocol). The PHP SDKs are in [rustybar-php](https://github.com/amedina068/rustybar-php) and [rustybar-laravel](https://github.com/amedina068/rustybar-laravel).
+
+## Development
+
+You need Node 22.12 or later with npm, and git.
+
+```sh
+git clone https://github.com/amedina068/rustybar-js.git
+cd rustybar-js
+npm ci
+npm run protocol
+```
+
+`npm run protocol` runs `scripts/fetch-protocol.sh`. The script clones the rustybar-protocol tag of `.protocol-ref` into `.rustybar-protocol/`. The tests validate each batch against its JSON Schema and send batches to its reference server.
+
+| Check | Command |
+|---|---|
+| Format and lint (Biome) | `npm run lint` |
+| Types | `npm run typecheck` |
+| Build | `npm run build` |
+| Size budgets (after the build) | `npm run size` |
+| Package checks (publint) | `npm run check:package` |
+| Versions and CHANGELOGs | `npm run check:versions` |
+| Tests | `npm test` |
+| Contract suite | `npm run contract` |
+
+The contract suite runs the `browser` and `vue` drivers of `contract/drivers/` against the scenarios of the pinned protocol tag. The drivers use Playwright with Chromium. Run `npx playwright install chromium`, or set `PW_EXECUTABLE_PATH` to a local Chromium or Chrome.
+
+To test against a local checkout of rustybar-protocol, replace `.rustybar-protocol` with a symbolic link to that checkout.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
