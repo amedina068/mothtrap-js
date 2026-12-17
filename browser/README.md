@@ -110,10 +110,10 @@ Rustybar.captureMessage("Order {order} failed", "error", { params: { order: 42 }
 
 - Errors that the page does not catch (`error` and `unhandledrejection`). The handlers of the app still run.
 - The cause chain of an error (`error.cause`), newest first, at most 10.
-- The stack frames, newest first, from the V8, SpiderMonkey and JavaScriptCore stack formats. `file` is the script URL with no query string, so `?v=` and `?t=` of the Vite dev server do not change it. The server removes the content hash of a bundle name, so `app-3f9c2a1b.js` and `app-9d8e7f6a.js` give the same issue.
+- The stack frames, newest first, from the V8, SpiderMonkey and JavaScriptCore stack formats. `file` and `abs_path` are the script URL with no query string and no fragment, so `?v=` and `?t=` of the Vite dev server do not change them. The server removes the content hash of a bundle name, so `app-3f9c2a1b.js` and `app-9d8e7f6a.js` give the same issue.
 - Breadcrumbs: console warnings and errors, `fetch` and `XMLHttpRequest` (method, URL, status), navigation (`pushState`, `replaceState`, `popstate`) and clicks (a short CSS selector, never the text of an element or the value of an input).
 - A console breadcrumb has the arguments as text. The SDK cuts each object argument to the budget (depth 5, 100 keys, 1,024 characters for each string) and scrubs its sensitive keys. The SDK does not scrub strings. Thus `console.error("Bearer abc")` sends `Bearer abc`. To remove such text, use `beforeBreadcrumb`, or set `breadcrumbs: { console: false }`.
-- The page URL with no query string, the `User-Agent` and the `Referer`.
+- The page URL and the `Referer` with no query string and no fragment, and the `User-Agent`.
 - The URL of a `fetch` or `XMLHttpRequest` breadcrumb is the origin and the path. The SDK removes the query string, the fragment and the user info, because they can hold tokens and signed URLs. With `breadcrumbs: { urlQuery: true }`, the SDK keeps the query string. Then `scrub` replaces the values of sensitive parameters, for example `token`, with `[Filtered]`.
 - The user id. The email, the names and the IP address only with the options above.
 
@@ -121,9 +121,9 @@ Rustybar.captureMessage("Order {order} failed", "error", { params: { order: 42 }
 
 - One `POST` to `/api/ingest/v1/batch?key=rbp_...&protocol=1.0` with `Content-Type: text/plain;charset=UTF-8` and `credentials: "omit"`. This is a "simple" request, so the browser sends no preflight.
 - The SDK collects events and sends them together: after 20 events, or 5 seconds after the first event, or when the page goes away.
-- When the page goes away (`pagehide`, or `visibilitychange` to hidden), the SDK sends with `keepalive`. The browser limits keepalive bodies to 64 KiB, so the SDK sends at most 60 KiB and drops the oldest events over that size.
+- When the page goes away (`pagehide`, or `visibilitychange` to hidden), the SDK sends with `keepalive`. The browser limits keepalive bodies to 64 KiB, so the SDK sends at most 60 KiB and drops the oldest events over that size. If the browser refuses the keepalive request, the SDK sends the body with `navigator.sendBeacon`.
 - After a network error or `408`, `500`, `502`, `503` or `504`, the SDK waits and sends the same batch again, at most 3 times. The wait is random, up to 1, 2 and then 4 seconds. A retry keeps the event ids, so the server stores each event one time.
-- After `429`, the SDK waits for `Retry-After`. Until then it drops new events. `Rustybar-Rate-Limits` can stop one item type for a time.
+- After `429`, the SDK waits for `Retry-After`, but one hour at most. Until then it drops new events. `Rustybar-Rate-Limits` can stop one item type for a time.
 - After `413`, the SDK splits the batch in two halves one time.
 - The SDK never throws into the app. It logs its own errors one time to the console, with the prefix `[rustybar]`.
 - An error that the page did not catch and that repeats inside one second counts as one event. `captureException` of the same error object two times sends it one time.
