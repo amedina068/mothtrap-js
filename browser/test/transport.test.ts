@@ -87,7 +87,41 @@ describe("batching", () => {
   });
 });
 
+describe("page hide fallback (J14)", () => {
+  test("a keepalive fetch that rejects later falls back to sendBeacon", async () => {
+    const beacon = vi.fn(() => true);
+    Object.defineProperty(navigator, "sendBeacon", { value: beacon, configurable: true });
+    try {
+      const { client, sent } = makeClient({}, [new TypeError("keepalive quota")]);
+      client.install();
+      client.captureMessage("last words");
+      window.dispatchEvent(new Event("pagehide"));
+      await vi.waitFor(() => expect(beacon).toHaveBeenCalledTimes(1));
+      expect(sent).toHaveLength(1);
+      const [url, blob] = beacon.mock.calls[0] as unknown as [string, Blob];
+      expect(url).toBe(client.transport.endpoint);
+      expect(await blob.text()).toContain("last words");
+      await client.close(0);
+    } finally {
+      delete (navigator as { sendBeacon?: unknown }).sendBeacon;
+    }
+  });
+});
+
 describe("retries", () => {
+  test("a Retry-After of more than one hour waits one hour (J10)", async () => {
+    vi.useFakeTimers();
+    const { client, sent } = makeClient({}, [
+      { status: 503, headers: { "retry-after": "99999999999" } },
+    ]);
+    client.captureMessage("x");
+    void client.flush(0);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(sent).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(3600 * 1000);
+    expect(sent).toHaveLength(2);
+  });
+
   test("a network error and a 5xx answer retry with the same ids, at most 3 times", async () => {
     vi.useFakeTimers();
     const { client, sent } = makeClient({}, [
@@ -229,6 +263,8 @@ describe("retryAfterSeconds", () => {
 describe("close", () => {
   test("a closed client does not send a scheduled retry", async () => {
     vi.useFakeTimers();
+    // A fixed jitter: the retry waits 500 ms, after the close.
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
     const { client, sent } = makeClient({}, [{ status: 503 }]);
     client.captureMessage("x");
     void client.flush(0);

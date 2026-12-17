@@ -13,8 +13,9 @@ function location(value: string): Frame | undefined {
   const match = /^(.*?):(\d+)(?::(\d+))?$/.exec(value.trim());
   if (!match)
     return value && !/^(native|\[native code\]|<anonymous>)$/.test(value) ? undefined : {};
-  const url = match[1]!;
-  const frame: Frame = { abs_path: cut(url, 1024), file: cut(url.split(/[?#]/)[0]!, 1024) };
+  // No query string and no fragment: they can hold tokens.
+  const url = cut(match[1]!.split(/[?#]/)[0]!, 1024);
+  const frame: Frame = { abs_path: url, file: url };
   const line = Number(match[2]);
   if (line > 0) frame.line = line;
   const column = Number(match[3]);

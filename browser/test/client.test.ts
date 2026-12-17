@@ -383,3 +383,20 @@ describe("a value that is not an Error (J9)", () => {
     );
   });
 });
+
+describe("the request of an event (J8)", () => {
+  test("the Referer has no query string and no fragment", async () => {
+    Object.defineProperty(document, "referrer", {
+      value: "https://app.example/reset?token=RT#frag",
+      configurable: true,
+    });
+    try {
+      const { client, sent } = makeClient();
+      client.captureException(thrown("x"));
+      const [event] = await sentEvents(client, sent);
+      expect(event.request?.headers?.Referer).toBe("https://app.example/reset");
+    } finally {
+      Object.defineProperty(document, "referrer", { value: "", configurable: true });
+    }
+  });
+});

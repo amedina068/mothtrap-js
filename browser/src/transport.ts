@@ -37,6 +37,8 @@ const MAX_RETRIES = 3;
 const KEEPALIVE_BYTES = 60 * 1024;
 const TURN_OFF = [401, 403, 404, 405];
 const RETRY = [408, 500, 502, 503, 504];
+// setTimeout runs a delay of more than 2^31-1 ms at once. Wait one hour at most.
+const MAX_WAIT_SECONDS = 3600;
 
 const now = () => Date.now();
 
@@ -119,6 +121,18 @@ export class Transport {
       body = this.body(items);
     }
     if (byteLength(body) > KEEPALIVE_BYTES) return;
+    // The browser can refuse a keepalive request at once or later, for
+    // example when the keepalive quota is full. Then send with sendBeacon.
+    const beacon = () => {
+      try {
+        navigator.sendBeacon?.(
+          this.endpoint,
+          new Blob([body], { type: "text/plain;charset=UTF-8" }),
+        );
+      } catch {
+        // Nothing more to do on page hide.
+      }
+    };
     try {
       void this.options
         .fetch(this.endpoint, {
@@ -129,16 +143,9 @@ export class Transport {
           mode: "cors",
           keepalive: true,
         })
-        .catch(() => undefined);
+        .catch(beacon);
     } catch {
-      try {
-        navigator.sendBeacon?.(
-          this.endpoint,
-          new Blob([body], { type: "text/plain;charset=UTF-8" }),
-        );
-      } catch {
-        // Nothing more to do on page hide.
-      }
+      beacon();
     }
   }
 
@@ -242,7 +249,7 @@ export class Transport {
     const attempt = batch.attempt + 1;
     const delay =
       waitSeconds !== undefined
-        ? waitSeconds * 1000
+        ? Math.min(waitSeconds, MAX_WAIT_SECONDS) * 1000
         : Math.random() * Math.min(60_000, 1000 * 2 ** (attempt - 1));
     this.pending++;
     setTimeout(() => {

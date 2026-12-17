@@ -354,7 +354,7 @@ export class Client {
         url: cutString(location.origin + location.pathname, 2048),
         headers: compact({
           "User-Agent": navigator.userAgent,
-          Referer: document.referrer || undefined,
+          Referer: document.referrer ? cleanUrl(document.referrer) : undefined,
         } as Record<string, string>),
       },
       breadcrumbs: this.breadcrumbs.slice(),

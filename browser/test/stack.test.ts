@@ -14,7 +14,7 @@ describe("parseStack", () => {
     expect(parseStack(stack)).toEqual([
       {
         function: "charge",
-        abs_path: "https://shop.example.com/build/assets/app-3f9c2a1b.js?v=12",
+        abs_path: "https://shop.example.com/build/assets/app-3f9c2a1b.js",
         file: "https://shop.example.com/build/assets/app-3f9c2a1b.js",
         line: 10,
         column: 5,
@@ -99,7 +99,13 @@ describe("parseStack", () => {
       "    at setup (http://localhost:5173/src/components/Cart.vue?t=1734300000000:12:3)",
     );
     expect(frame.file).toBe("http://localhost:5173/src/components/Cart.vue");
-    expect(frame.abs_path).toBe("http://localhost:5173/src/components/Cart.vue?t=1734300000000");
+    expect(frame.abs_path).toBe("http://localhost:5173/src/components/Cart.vue");
+  });
+
+  test("abs_path has no query string and no fragment (J8)", () => {
+    const [frame] = parseStack("    at f (https://shop.example.com/app.js?token=SECRET#frag:1:2)");
+    expect(frame).toMatchObject({ abs_path: "https://shop.example.com/app.js", line: 1 });
+    expect(JSON.stringify(frame)).not.toContain("SECRET");
   });
 
   test("a stack with more than 250 frames keeps the 200 newest and the 50 oldest", () => {

@@ -22,3 +22,9 @@ All notable changes to `@rustybar/browser` are in this file. The format is based
 - The `fetch` and `XMLHttpRequest` breadcrumbs keep only the origin and the path of the URL. Before, they kept the query string, the fragment and the user info, with tokens and signed URLs.
 - The `fetch` wrapper never throws into the page. Before, an input with no `url` property, for example an object with `toString` or `location`, gave a `TypeError` after the real request. The `XMLHttpRequest` wrappers also catch their own errors.
 - Console breadcrumbs and thrown values that are not an `Error` go through `normalize()` before `JSON.stringify`. Thus `scrub` filters their sensitive keys, and a large value costs no more than the budget. Before, a 44 MB rejection reason blocked the main thread for 650 ms.
+- The `Referer` and the `abs_path` of each frame have no query string and no fragment.
+
+### Fixed
+
+- A `Retry-After` of more than one hour waits one hour. Before, a value of more than 2^31-1 ms sent the retry at once.
+- On page hide, a keepalive request that the browser refuses later, for example when the keepalive quota is full, falls back to `navigator.sendBeacon`. Before, the SDK lost the events.
