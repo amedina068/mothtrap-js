@@ -1,7 +1,7 @@
 // Automatic breadcrumbs: console, fetch, XMLHttpRequest, navigation, clicks.
 // Each patch keeps the function of the app and calls it.
 
-import { cutString } from "./serialize";
+import { cutString, isSensitiveKey } from "./serialize";
 import type { Breadcrumb, BreadcrumbOptions, ConsoleLevel, Level } from "./types";
 
 type Add = (breadcrumb: Breadcrumb) => void;
@@ -21,6 +21,26 @@ function text(value: unknown): string {
     return JSON.stringify(value) ?? String(value);
   } catch {
     return String(value);
+  }
+}
+
+/**
+ * The URL of an HTTP breadcrumb: no user info and no fragment. The query only
+ * with the option urlQuery, and with [Filtered] for the sensitive parameters.
+ */
+export function cleanUrl(raw: string, keepQuery?: boolean, scrub?: boolean): string {
+  try {
+    const url = new URL(raw, typeof location === "undefined" ? undefined : location.href);
+    url.username = url.password = url.hash = "";
+    if (!keepQuery) url.search = "";
+    else if (scrub) {
+      for (const key of new Set(url.searchParams.keys())) {
+        if (isSensitiveKey(key)) url.searchParams.set(key, "[Filtered]");
+      }
+    }
+    return url.href;
+  } catch {
+    return (raw.split(/[?#]/)[0] as string).replace(/\/\/[^/]*@/, "//");
   }
 }
 
@@ -53,7 +73,9 @@ export function instrument(
   add: Add,
   options: BreadcrumbOptions,
   isOwnUrl: (url: string) => boolean,
+  scrub: boolean,
 ): () => void {
+  const clean = (raw: unknown) => cleanUrl(String(raw), options.urlQuery, scrub);
   const undo: (() => void)[] = [];
   const patch = <T extends object, K extends keyof T>(
     target: T,
@@ -98,28 +120,35 @@ export function instrument(
       "fetch",
       (original) =>
         function (this: unknown, input: RequestInfo | URL, init?: RequestInit) {
-          const url =
-            typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-          const method = (init?.method ?? (input as Request).method ?? "GET").toUpperCase();
           const result = (original as typeof fetch).call(this, input, init);
-          if (isOwnUrl(url)) return result;
-          const crumb = (status?: number) =>
-            add({
-              type: "http",
-              category: "fetch",
-              level: httpLevel(status),
-              data: { method, url, ...(status === undefined ? {} : { status_code: status }) },
-            });
-          return result.then(
-            (response) => {
-              crumb(response.status);
-              return response;
-            },
-            (error: unknown) => {
-              crumb();
-              throw error;
-            },
-          );
+          // A fault here never changes the result of the app.
+          try {
+            const request = typeof Request !== "undefined" && input instanceof Request;
+            const url = clean(request ? (input as Request).url : input);
+            if (isOwnUrl(url)) return result;
+            const method = String(
+              init?.method ?? (request ? (input as Request).method : "GET"),
+            ).toUpperCase();
+            const crumb = (status?: number) =>
+              add({
+                type: "http",
+                category: "fetch",
+                level: httpLevel(status),
+                data: { method, url, ...(status === undefined ? {} : { status_code: status }) },
+              });
+            return result.then(
+              (response) => {
+                crumb(response?.status);
+                return response;
+              },
+              (error: unknown) => {
+                crumb();
+                throw error;
+              },
+            );
+          } catch {
+            return result;
+          }
         } as typeof fetch,
     );
   }
@@ -132,7 +161,11 @@ export function instrument(
       "open",
       (original) =>
         function (this: XMLHttpRequest, method: string, url: string | URL, ...rest: unknown[]) {
-          info.set(this, { method: String(method).toUpperCase(), url: String(url) });
+          try {
+            info.set(this, { method: String(method).toUpperCase(), url: clean(url) });
+          } catch {
+            // The native open reports a bad method or URL.
+          }
           return (original as (...a: unknown[]) => void).call(this, method, url, ...rest);
         } as typeof original,
     );
@@ -141,17 +174,21 @@ export function instrument(
       "send",
       (original) =>
         function (this: XMLHttpRequest, body?: Document | XMLHttpRequestBodyInit | null) {
-          const request = info.get(this);
-          if (request && !isOwnUrl(request.url)) {
-            this.addEventListener("loadend", () => {
-              const status = this.status || undefined;
-              add({
-                type: "http",
-                category: "xhr",
-                level: httpLevel(status),
-                data: { ...request, ...(status === undefined ? {} : { status_code: status }) },
+          try {
+            const request = info.get(this);
+            if (request && !isOwnUrl(request.url)) {
+              this.addEventListener("loadend", () => {
+                const status = this.status || undefined;
+                add({
+                  type: "http",
+                  category: "xhr",
+                  level: httpLevel(status),
+                  data: { ...request, ...(status === undefined ? {} : { status_code: status }) },
+                });
               });
-            });
+            }
+          } catch {
+            // A breadcrumb never breaks the request.
           }
           return (original as (b: unknown) => void).call(this, body);
         } as typeof original,
