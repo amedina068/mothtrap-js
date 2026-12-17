@@ -1,7 +1,10 @@
 // These tests send real batches to the reference ingest server of the pinned
 // rustybar-protocol tag. scripts/fetch-protocol.sh gets that tag.
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
-import { createReferenceServer } from "../../.rustybar-protocol/contract/server/server.mjs";
+import {
+  CONTROL_HEADERS,
+  createReferenceServer,
+} from "../../.rustybar-protocol/contract/server/server.mjs";
 import { Client } from "../src/client";
 import { KEYS } from "./helpers";
 
@@ -16,6 +19,7 @@ const control = async (path: string, body?: unknown) =>
   (
     await fetch(`${url}/__control/${path}`, {
       method: body === undefined ? "GET" : "POST",
+      headers: CONTROL_HEADERS,
       body: body === undefined ? undefined : JSON.stringify(body),
     })
   ).json();
