@@ -90,6 +90,11 @@ export interface BreadcrumbOptions {
   xhr?: boolean;
   navigation?: boolean;
   clicks?: boolean;
+  /**
+   * Keep the query string in the URLs of the fetch and XHR breadcrumbs. With
+   * scrub, sensitive parameters get [Filtered]. Default: false.
+   */
+  urlQuery?: boolean;
 }
 
 export interface SdkInfo {

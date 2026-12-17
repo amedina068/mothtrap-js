@@ -1,4 +1,4 @@
-import { instrument } from "./breadcrumbs";
+import { cleanUrl, instrument } from "./breadcrumbs";
 import { byteLength, cutString, normalize, normalizeMap } from "./serialize";
 import { toExceptions } from "./stack";
 import { Transport } from "./transport";
@@ -101,12 +101,13 @@ export class Client {
   /** Installs the global handlers and the breadcrumbs. */
   install(): void {
     if (this.transport.disabled) return;
-    const own = this.options.url.replace(/\/+$/, "");
+    const own = cleanUrl(this.options.url).replace(/\/+$/, "");
     this.cleanups.push(
       instrument(
         (crumb) => this.addBreadcrumb(crumb),
         this.options.breadcrumbs ?? {},
         (url) => url.startsWith(own) && url.includes("/api/ingest/"),
+        this.options.scrub !== false,
       ),
     );
     if (this.options.globalHandlers !== false) {

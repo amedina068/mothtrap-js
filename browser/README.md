@@ -103,7 +103,7 @@ Rustybar.captureMessage("Order {order} failed", "error", { params: { order: 42 }
 | `enabled` | `true` | `false` turns off all sends, for tests. |
 | `timeout` | `10000` | The time limit of one request, in milliseconds. |
 | `globalHandlers` | `true` | Installs the `error` and `unhandledrejection` handlers. |
-| `breadcrumbs` | all on | `{ console, fetch, xhr, navigation, clicks }`. `console` is `true`, `false` or a list of methods. The default list is `["warn", "error"]`. |
+| `breadcrumbs` | all on | `{ console, fetch, xhr, navigation, clicks, urlQuery }`. `console` is `true`, `false` or a list of methods. The default list is `["warn", "error"]`. `urlQuery` is `false` by default. See "What the SDK sends". |
 | `scrub` | `true` | Replaces the values of sensitive keys (`password`, `token`, `secret`, `cookie`, `session` and more) with `[Filtered]` in extra, contexts and breadcrumb data. |
 
 ## What the SDK sends
@@ -113,6 +113,7 @@ Rustybar.captureMessage("Order {order} failed", "error", { params: { order: 42 }
 - The stack frames, newest first, from the V8, SpiderMonkey and JavaScriptCore stack formats. `file` is the script URL with no query string, so `?v=` and `?t=` of the Vite dev server do not change it. The server removes the content hash of a bundle name, so `app-3f9c2a1b.js` and `app-9d8e7f6a.js` give the same issue.
 - Breadcrumbs: console warnings and errors, `fetch` and `XMLHttpRequest` (method, URL, status), navigation (`pushState`, `replaceState`, `popstate`) and clicks (a short CSS selector, never the text of an element or the value of an input).
 - The page URL with no query string, the `User-Agent` and the `Referer`.
+- The URL of a `fetch` or `XMLHttpRequest` breadcrumb is the origin and the path. The SDK removes the query string, the fragment and the user info, because they can hold tokens and signed URLs. With `breadcrumbs: { urlQuery: true }`, the SDK keeps the query string. Then `scrub` replaces the values of sensitive parameters, for example `token`, with `[Filtered]`.
 - The user id. The email, the names and the IP address only with the options above.
 
 ## How the SDK sends

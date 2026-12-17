@@ -14,7 +14,10 @@ All notable changes to `@rustybar/browser` are in this file. The format is based
 - The privacy defaults: the user id only, the page URL with no query string, and `[Filtered]` for sensitive keys.
 - `sampleRate`, `beforeSend`, `beforeBreadcrumb`, `ignoreErrors`, `allowUrls`, `denyUrls` and `maxEventsPerPage`.
 - ESM, CommonJS and IIFE builds with types.
+- The option `breadcrumbs.urlQuery`. It keeps the query string in the URLs of the `fetch` and `XMLHttpRequest` breadcrumbs. With `scrub`, sensitive parameters get `[Filtered]`.
 
 ### Security
 
 - A server key (`rbs_`) turns the SDK off. The SDK logs one error and sends nothing, so the key does not go into the query string and the server logs. Before, the SDK logged a warning and sent the key.
+- The `fetch` and `XMLHttpRequest` breadcrumbs keep only the origin and the path of the URL. Before, they kept the query string, the fragment and the user info, with tokens and signed URLs.
+- The `fetch` wrapper never throws into the page. Before, an input with no `url` property, for example an object with `toString` or `location`, gave a `TypeError` after the real request. The `XMLHttpRequest` wrappers also catch their own errors.

@@ -149,3 +149,126 @@ describe("automatic breadcrumbs", () => {
     expect(selector(document.querySelector("a"))).toBe("section#cart > p > a.x");
   });
 });
+
+describe("the URLs of HTTP breadcrumbs (J1)", () => {
+  const only = { console: false, xhr: false, navigation: false, clicks: false };
+  let realFetch: typeof fetch;
+  const stubFetch = (impl: (...args: unknown[]) => unknown) => {
+    realFetch = globalThis.fetch;
+    globalThis.fetch = impl as typeof fetch;
+  };
+  afterEach(() => {
+    if (realFetch) globalThis.fetch = realFetch;
+  });
+
+  test("fetch keeps the origin and the path only", async () => {
+    stubFetch(async () => new Response("ok"));
+    const { client, sent } = installed(only);
+    await fetch("https://user:pw@api.example/x?token=SECRET123&a=1#access_token=FRAG");
+    await fetch("/relative/path?code=OAUTH");
+    client.captureMessage("x");
+    const [event] = await sentEvents(client, sent);
+    expect(event.breadcrumbs?.map((b) => b.data?.url)).toEqual([
+      "https://api.example/x",
+      "http://localhost:3000/relative/path",
+    ]);
+    const text = JSON.stringify(event);
+    for (const secret of ["SECRET123", "FRAG", "pw@", "OAUTH"]) expect(text).not.toContain(secret);
+  });
+
+  test("XMLHttpRequest keeps the origin and the path only", async () => {
+    const url = inject("serverUrl");
+    const { client, sent } = installed({ ...only, fetch: false, xhr: true });
+    await new Promise<void>((resolve) => {
+      const request = new XMLHttpRequest();
+      request.open("GET", `${url}/__control/config?token=SECRET123#frag`);
+      request.addEventListener("loadend", () => setTimeout(resolve, 0));
+      request.send();
+    });
+    client.captureMessage("x");
+    const [event] = await sentEvents(client, sent);
+    expect(event.breadcrumbs?.[0]?.data?.url).toBe(`${url}/__control/config`);
+  });
+
+  test("urlQuery: true keeps the query and filters sensitive parameters", async () => {
+    stubFetch(async () => new Response("ok"));
+    const { client, sent } = installed({ ...only, urlQuery: true });
+    await fetch("https://user:pw@api.example/x?token=SECRET123&page=2#access_token=FRAG");
+    client.captureMessage("x");
+    const [event] = await sentEvents(client, sent);
+    expect(event.breadcrumbs?.[0]?.data?.url).toBe(
+      "https://api.example/x?token=%5BFiltered%5D&page=2",
+    );
+  });
+});
+
+describe("the wrappers keep the native behavior (J4)", () => {
+  const only = { console: false, xhr: false, navigation: false, clicks: false };
+  let realFetch: typeof fetch;
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  test("fetch with an input that has no url property does not throw", async () => {
+    realFetch = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls++;
+      return new Response("ok");
+    }) as typeof fetch;
+    const { client, sent } = installed(only);
+    const input = { toString: () => "https://api.example/y?k=v" };
+    const response = await fetch(input as unknown as string);
+    expect(await response.text()).toBe("ok");
+    await fetch(location as unknown as string);
+    expect(calls).toBe(2);
+    client.captureMessage("x");
+    const [event] = await sentEvents(client, sent);
+    expect(event.breadcrumbs?.map((b) => b.data?.url)).toEqual([
+      "https://api.example/y",
+      "http://localhost:3000/",
+    ]);
+  });
+
+  test("fetch returns the result unchanged when it is not a promise", () => {
+    realFetch = globalThis.fetch;
+    const odd = { odd: true };
+    globalThis.fetch = (() => odd) as unknown as typeof fetch;
+    installed(only);
+    expect(fetch("https://api.example/z")).toBe(odd);
+  });
+
+  test("fetch keeps the native error of a bad input", async () => {
+    realFetch = globalThis.fetch;
+    globalThis.fetch = ((input: unknown) => {
+      if (input === null) return Promise.reject(new TypeError("native"));
+      return Promise.resolve(new Response("ok"));
+    }) as typeof fetch;
+    installed(only);
+    await expect(fetch(null as unknown as string)).rejects.toThrow("native");
+  });
+
+  test("XMLHttpRequest open and send keep the native errors", () => {
+    realFetch = globalThis.fetch;
+    const errors = () => {
+      const out: string[] = [];
+      for (const step of [
+        (r: XMLHttpRequest) => r.send(),
+        (r: XMLHttpRequest) => r.open("GET", "http://[bad"),
+        (r: XMLHttpRequest) => r.open("GET", { toString: () => "/ok?x=1" } as unknown as string),
+      ]) {
+        try {
+          step(new XMLHttpRequest());
+          out.push("no error");
+        } catch (error) {
+          out.push(String(error));
+        }
+      }
+      return out;
+    };
+    const native = errors();
+    expect(native[0]).not.toBe("no error");
+    installed({ ...only, fetch: false, xhr: true });
+    expect(errors()).toEqual(native);
+  });
+});
