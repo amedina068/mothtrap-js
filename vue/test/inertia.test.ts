@@ -90,6 +90,20 @@ describe("instrumentInertia with the Inertia router", () => {
     ]);
   });
 
+  test("the exception message has no query, fragment or user info in its URLs (J13)", async () => {
+    const sent = start();
+    stop = instrumentInertia(router);
+    fire("exception", {
+      exception: new Error(
+        "Request to https://user:pw@shop.example/reset?token=SECRET#frag failed. See http://x.example/a?b=c",
+      ),
+    });
+    const event = await lastEvent(sent);
+    expect(event.breadcrumbs?.[0]?.message).toBe(
+      "Request to https://shop.example/reset failed. See http://x.example/a",
+    );
+  });
+
   test("the returned function removes the listeners", async () => {
     const sent = start();
     instrumentInertia(router)();

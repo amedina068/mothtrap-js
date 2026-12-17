@@ -20,6 +20,10 @@ export interface InertiaOptions {
 
 const path = (url: string): string => url.split(/[?#]/)[0] ?? url;
 
+/** Removes the user info, the query string and the fragment of each URL in a text. */
+const stripUrls = (text: string): string =>
+  text.replace(/\b(https?:\/\/)(?:[^\s/?#@]*@)?([^\s?#]*)(?:[?#]\S*)?/g, "$1$2");
+
 /**
  * Adds a navigation breadcrumb on each Inertia visit, sets the transaction to
  * the page component and sets the user from the page props. Returns a
@@ -65,13 +69,17 @@ export function instrumentInertia(router: InertiaRouter, options: InertiaOptions
     ),
     ...["exception", "networkError"].map((type) =>
       router.on(type, (event) => {
-        const error = event.detail?.exception ?? event.detail?.error;
-        addBreadcrumb({
-          type: "error",
-          category: "inertia.exception",
-          level: "error",
-          message: String(error?.message ?? error ?? "The Inertia visit failed."),
-        });
+        try {
+          const error = event.detail?.exception ?? event.detail?.error;
+          addBreadcrumb({
+            type: "error",
+            category: "inertia.exception",
+            level: "error",
+            message: stripUrls(String(error?.message ?? error ?? "The Inertia visit failed.")),
+          });
+        } catch {
+          // A breadcrumb never breaks a visit.
+        }
       }),
     ),
   ];

@@ -96,8 +96,10 @@ The component name comes from `name`, then from the name of `<script setup>`, th
 
 | Option | Default | Effect |
 |---|---|---|
-| `attachProps` | `false` | Sends the props of the component in `contexts.framework.props`. The values of sensitive keys become `[Filtered]`. |
+| `attachProps` | `false` | Sends the props of the component in `contexts.framework.props`. The values of sensitive keys become `[Filtered]`. See the caution below. |
 | `logErrors` | `true` | Logs the error to the console when the app had no `errorHandler`. |
+
+CAUTION: Do not set `attachProps: true` if the props of a component can hold personal data. The scrub filters keys by name only, for example `password` or `token`. With Inertia, the props of a page often hold the user: the email, the phone number and the address. These values go to rustybar as they are.
 
 ## The Inertia helper
 
@@ -106,7 +108,7 @@ The component name comes from `name`, then from the name of `<script setup>`, th
 - adds a `navigation` breadcrumb (`inertia.navigate`) on each visit, with `from`, `to` (the path with no query string) and `component`.
 - sets the transaction to the page component, for example `Checkout/Show`.
 - sets the user from the page props with the `user` function. A page with no user clears the user.
-- adds an `error` breadcrumb when a visit gets a response that is not an Inertia response, or when a visit fails.
+- adds an `error` breadcrumb when a visit gets a response that is not an Inertia response, or when a visit fails. The message of a failed visit has no query string, no fragment and no user info in its URLs.
 
 | Option | Default | Effect |
 |---|---|---|

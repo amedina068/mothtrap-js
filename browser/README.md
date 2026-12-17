@@ -21,8 +21,20 @@ npm install @rustybar/browser
 Or load the IIFE build with a `<script>` tag. It defines the global `Rustybar`:
 
 ```html
-<script src="https://unpkg.com/@rustybar/browser@0.1.0/dist/rustybar.iife.js"></script>
+<script
+  src="https://unpkg.com/@rustybar/browser@0.1.0/dist/rustybar.iife.js"
+  integrity="sha384-..."
+  crossorigin="anonymous"
+></script>
 ```
+
+A script from a CDN runs with the rights of your page. Pin the exact version, and add the `integrity` attribute (Subresource Integrity). Then the browser refuses a file that changed. To get the hash of a version, run this command on the file of that version:
+
+```sh
+openssl dgst -sha384 -binary rustybar.iife.js | openssl base64 -A
+```
+
+It is better to serve the file from your own origin. Copy `dist/rustybar.iife.js` of the package into your public folder, or import the package in your bundle.
 
 ## Quick start
 
@@ -50,6 +62,14 @@ try {
   Rustybar.captureException(error);
 }
 ```
+
+The browser key is public by design. Each visitor of your page can read it. Thus someone can use the key to send fake errors, create fake issues and fill the rate limit of the key. To limit this abuse:
+
+- On the Keys page, set the list of allowed origins of the browser key.
+- Keep the rate limit of the key low.
+- If someone abuses the key, rotate it.
+
+A limit for each client address comes with a later rustybar server.
 
 CAUTION: Never put the server key (`rbs_...`) in the front end. A server key is a secret. If the key starts with `rbs_`, the SDK sends nothing and logs one error. Rotate a server key that was in a front-end bundle.
 
@@ -127,6 +147,17 @@ Rustybar.captureMessage("Order {order} failed", "error", { params: { order: 42 }
 - After `413`, the SDK splits the batch in two halves one time.
 - The SDK never throws into the app. It logs its own errors one time to the console, with the prefix `[rustybar]`.
 - An error that the page did not catch and that repeats inside one second counts as one event. `captureException` of the same error object two times sends it one time.
+
+## Content Security Policy
+
+If your page has a Content Security Policy, add these sources:
+
+| Directive | Source | Why |
+|---|---|---|
+| `script-src` | The origin of the script, for example `https://unpkg.com`. | Only for the IIFE build from a CDN. A bundled or self-hosted SDK needs no new source. |
+| `connect-src` | The URL of your rustybar instance, for example `https://errors.example.com`. | The SDK sends with `fetch` and `navigator.sendBeacon`. |
+
+The SDK does not use `eval` or `new Function`. Thus it does not need `'unsafe-eval'`.
 
 ## Server-side rendering
 
