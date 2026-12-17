@@ -1,7 +1,7 @@
 // Automatic breadcrumbs: console, fetch, XMLHttpRequest, navigation, clicks.
 // Each patch keeps the function of the app and calls it.
 
-import { cutString, isSensitiveKey } from "./serialize";
+import { cutString, isSensitiveKey, normalize } from "./serialize";
 import type { Breadcrumb, BreadcrumbOptions, ConsoleLevel, Level } from "./types";
 
 type Add = (breadcrumb: Breadcrumb) => void;
@@ -14,13 +14,14 @@ const CONSOLE_LEVELS: Record<ConsoleLevel, Level> = {
   error: "error",
 };
 
-function text(value: unknown): string {
-  if (typeof value === "string") return value;
-  if (value instanceof Error) return `${value.name}: ${value.message}`;
+/** One console argument as text. Objects get the budget and the scrub first. */
+function text(value: unknown, scrub: boolean): string {
+  if (typeof value === "string") return cutString(value);
+  if (value instanceof Error) return cutString(`${value.name}: ${value.message}`);
   try {
-    return JSON.stringify(value) ?? String(value);
+    return JSON.stringify(normalize(value, scrub)) ?? String(value);
   } catch {
-    return String(value);
+    return "[Unserializable]";
   }
 }
 
@@ -104,7 +105,7 @@ export function instrument(
               type: "debug",
               category: "console",
               level: CONSOLE_LEVELS[method],
-              message: cutString(args.map(text).join(" ")),
+              message: cutString(args.map((arg) => text(arg, scrub)).join(" ")),
             });
           } catch {
             // A breadcrumb never breaks the console.

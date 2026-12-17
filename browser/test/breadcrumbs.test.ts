@@ -272,3 +272,54 @@ describe("the wrappers keep the native behavior (J4)", () => {
     expect(errors()).toEqual(native);
   });
 });
+
+/** An object with many keys. It counts each read of a value. */
+function wide(count: number) {
+  const reads = { count: 0 };
+  const object: Record<string, unknown> = {};
+  for (let n = 0; n < count; n++) {
+    Object.defineProperty(object, `k${n}`, {
+      enumerable: true,
+      get: () => {
+        reads.count++;
+        return "x".repeat(100);
+      },
+    });
+  }
+  return { object, reads };
+}
+
+describe("console breadcrumbs normalize before they encode (J2, J9)", () => {
+  const only = { console: ["error"], fetch: false, xhr: false, navigation: false, clicks: false };
+
+  test("the values of sensitive keys get [Filtered]", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { client, sent } = installed(only as Record<string, unknown>);
+    console.error("login failed", { password: "hunter2", user: { api_key: "k-1" }, id: 7 });
+    client.captureMessage("x");
+    const [event] = await sentEvents(client, sent);
+    expect(event.breadcrumbs?.[0]?.message).toBe(
+      'login failed {"password":"[Filtered]","user":{"api_key":"[Filtered]"},"id":7}',
+    );
+  });
+
+  test("scrub: false keeps the values", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const made = makeClient({ breadcrumbs: only as never, scrub: false });
+    made.client.install();
+    close = () => made.client.close(0);
+    console.error({ password: "hunter2" });
+    made.client.captureMessage("x");
+    const [event] = await sentEvents(made.client, made.sent);
+    expect(event.breadcrumbs?.[0]?.message).toBe('{"password":"hunter2"}');
+  });
+
+  test("a large argument is cut before the SDK encodes it", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { client } = installed(only as Record<string, unknown>);
+    const { object, reads } = wide(10_000);
+    console.error(object);
+    expect(reads.count).toBeLessThanOrEqual(100);
+    expect(client).toBeDefined();
+  });
+});

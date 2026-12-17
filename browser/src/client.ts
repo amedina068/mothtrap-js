@@ -170,7 +170,7 @@ export class Client {
         this.seen.add(error);
       }
       const mechanism = context.mechanism ?? { type: "generic", handled: true };
-      const exceptions = toExceptions(error, mechanism);
+      const exceptions = toExceptions(error, mechanism, this.options.scrub !== false);
       const first = exceptions[0] as ExceptionValue;
       const title = `${first.type}: ${first.message}`;
       if (matches(title, this.options.ignoreErrors)) return undefined;
