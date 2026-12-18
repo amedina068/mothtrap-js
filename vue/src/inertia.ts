@@ -1,4 +1,4 @@
-import { addBreadcrumb, setTransaction, setUser, type User } from "@rustybar/browser";
+import { addBreadcrumb, setTransaction, setUser, type User } from "@mothtrap/browser";
 
 export interface InertiaPage {
   component: string;

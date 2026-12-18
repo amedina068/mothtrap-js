@@ -1,57 +1,57 @@
-# @rustybar/browser
+# @mothtrap/browser
 
-The rustybar SDK for browsers. It sends errors, messages and breadcrumbs from a web page to a self-hosted [rustybar](https://github.com/amedina068/rustybar) instance.
+Mothtrap (formerly rustybar) is a self-hosted error tracker. This package is the Mothtrap SDK for browsers. It sends errors, messages and breadcrumbs from a web page to a self-hosted [Mothtrap](https://github.com/amedina068/mothtrap) instance.
 
-For a Vue 3 app, use [`@rustybar/vue`](https://github.com/amedina068/rustybar-js/tree/main/vue). It uses this package.
+For a Vue 3 app, use [`@mothtrap/vue`](https://github.com/amedina068/mothtrap-js/tree/main/vue). It uses this package.
 
 ## Support
 
-| SDK | Protocol | Oldest rustybar |
+| SDK | Protocol | Oldest server |
 |---|---|---|
-| 0.1.0 | 1.0 | v0.4.0 |
+| 0.2.0 | 1.0 | v0.4.0 |
 
 The SDK works in the browsers that have `fetch` and `Promise`: Chrome, Edge, Firefox and Safari of the last 5 years. The default entry is about 7 KiB with gzip.
 
 ## Install
 
 ```sh
-npm install @rustybar/browser
+npm install @mothtrap/browser
 ```
 
-Or load the IIFE build with a `<script>` tag. It defines the global `Rustybar`:
+Or load the IIFE build with a `<script>` tag. It defines the global `Mothtrap`:
 
 ```html
 <script
-  src="https://unpkg.com/@rustybar/browser@0.1.0/dist/rustybar.iife.js"
+  src="https://unpkg.com/@mothtrap/browser@0.2.0/dist/mothtrap.iife.js"
   integrity="sha384-HASH"
   crossorigin="anonymous"
 ></script>
 ```
 
-A script from a CDN runs with the rights of your page. Pin the exact version, and add the `integrity` attribute (Subresource Integrity). Then the browser refuses a file that changed. Replace `HASH` with the hash of `dist/rustybar.iife.js` of the version that you pin. This README gives no hash, because the hash is known only after the release build.
+A script from a CDN runs with the rights of your page. Pin the exact version, and add the `integrity` attribute (Subresource Integrity). Then the browser refuses a file that changed. Replace `HASH` with the hash of `dist/mothtrap.iife.js` of the version that you pin. This README gives no hash, because the hash is known only after the release build.
 
 The GitHub release of each version gives the hash. To get the hash yourself, get the file from npm and hash it:
 
 ```sh
-npm pack @rustybar/browser@0.1.0
-tar -xzf rustybar-browser-0.1.0.tgz package/dist/rustybar.iife.js
-openssl dgst -sha384 -binary package/dist/rustybar.iife.js | openssl base64 -A
+npm pack @mothtrap/browser@0.2.0
+tar -xzf mothtrap-browser-0.2.0.tgz package/dist/mothtrap.iife.js
+openssl dgst -sha384 -binary package/dist/mothtrap.iife.js | openssl base64 -A
 ```
 
-It is better to serve the file from your own origin. Copy `dist/rustybar.iife.js` of the package into your public folder, or import the package in your bundle.
+It is better to serve the file from your own origin. Copy `dist/mothtrap.iife.js` of the package into your public folder, or import the package in your bundle.
 
 ## Quick start
 
-1. Open the project in rustybar. Open the Keys page.
-2. Copy the browser key (`rbp_...`). The browser key is public. It goes into the JavaScript bundle.
+1. Open the project in Mothtrap. Open the Keys page.
+2. Copy the browser key (`mtp_...`). The browser key is public. It goes into the JavaScript bundle.
 3. Call `init` one time, before the other code of the app:
 
 ```js
-import * as Rustybar from "@rustybar/browser";
+import * as Mothtrap from "@mothtrap/browser";
 
-Rustybar.init({
+Mothtrap.init({
   url: "https://errors.example.com",
-  key: "rbp_...",
+  key: "mtp_...",
   environment: "production",
   release: "shop@2.4.0",
 });
@@ -63,7 +63,7 @@ Then the SDK sends each error that the page does not catch. To send an error tha
 try {
   await checkout();
 } catch (error) {
-  Rustybar.captureException(error);
+  Mothtrap.captureException(error);
 }
 ```
 
@@ -72,11 +72,13 @@ The browser key is public by design. Each visitor of your page can read it. Thus
 - Keep the rate limit of the key low. To set it, click Edit on the key on the Keys page.
 - If someone abuses the key, rotate it.
 
-rustybar v0.4.0 and later also limits each client address that sends with a browser key. The default is 100 events each minute for each address. An IPv6 address counts with its /64 network. The administrator of the server changes this limit with `RUSTYBAR_BROWSER_RATE_LIMIT`.
+The server v0.4.0 and later also limits each client address that sends with a browser key. The default is 100 events each minute for each address. An IPv6 address counts with its /64 network. The administrator of the server changes this limit with `MOTHTRAP_BROWSER_RATE_LIMIT`. Before Mothtrap v0.5.0, the name was `RUSTYBAR_BROWSER_RATE_LIMIT`.
 
-Coming in rustybar v0.5: a list of allowed origins for each browser key, on the Keys page. rustybar v0.4 has no such list and accepts a browser key from each origin.
+Coming in Mothtrap v0.6: a list of allowed origins for each browser key, on the Keys page. Mothtrap v0.5 has no such list and accepts a browser key from each origin.
 
-CAUTION: Never put the server key (`rbs_...`) in the front end. A server key is a secret. If the key starts with `rbs_`, the SDK sends nothing and logs one error. Rotate a server key that was in a front-end bundle.
+A server older than Mothtrap v0.5.0 gives keys with the old prefixes: `rbp_` for a browser key and `rbs_` for a server key. These keys keep working. The SDK accepts a browser key with `mtp_` or `rbp_`.
+
+CAUTION: Never put the server key (`mts_...`) in the front end. A server key is a secret. If the key starts with `mts_` or `rbs_`, the SDK sends nothing and logs one error. Rotate a server key that was in a front-end bundle.
 
 ## The API
 
@@ -99,7 +101,7 @@ CAUTION: Never put the server key (`rbs_...`) in the front end. A server key is 
 `context` of a capture can have `level`, `tags`, `extra`, `contexts`, `fingerprint` and `mechanism`. For `captureMessage`, it can also have `params`, the values of the `{placeholders}`:
 
 ```js
-Rustybar.captureMessage("Order {order} failed", "error", { params: { order: 42 } });
+Mothtrap.captureMessage("Order {order} failed", "error", { params: { order: 42 } });
 // message.formatted: "Order 42 failed"
 // message.template:  "Order {order} failed"
 ```
@@ -108,8 +110,8 @@ Rustybar.captureMessage("Order {order} failed", "error", { params: { order: 42 }
 
 | Option | Default | Effect |
 |---|---|---|
-| `url` | (required) | The base URL of the rustybar instance. |
-| `key` | (required) | The browser key of the project (`rbp_...`). |
+| `url` | (required) | The base URL of the Mothtrap instance. |
+| `key` | (required) | The browser key of the project (`mtp_...`, or `rbp_...` from an older server). |
 | `environment` | none | For example `production`. |
 | `release` | none | For example a git SHA or `shop@2.4.0`. |
 | `dist` | none | The build of the release. |
@@ -144,14 +146,14 @@ Rustybar.captureMessage("Order {order} failed", "error", { params: { order: 42 }
 
 ## How the SDK sends
 
-- The SDK name in each batch is `rustybar.javascript.browser`, with the package `npm:@rustybar/browser`. `@rustybar/vue` sends its own name.
-- One `POST` to `/api/ingest/v1/batch?key=rbp_...&protocol=1.0` with `Content-Type: text/plain;charset=UTF-8` and `credentials: "omit"`. This is a "simple" request, so the browser sends no preflight.
+- The SDK name in each batch is `mothtrap.javascript.browser`, with the package `npm:@mothtrap/browser`. `@mothtrap/vue` sends its own name.
+- One `POST` to `/api/ingest/v1/batch?key=mtp_...&protocol=1.0` with `Content-Type: text/plain;charset=UTF-8` and `credentials: "omit"`. This is a "simple" request, so the browser sends no preflight.
 - The SDK collects events and sends them together: after 20 events, or 5 seconds after the first event, or when the page goes away.
 - When the page goes away (`pagehide`, or `visibilitychange` to hidden), the SDK sends with `keepalive`. The browser limits keepalive bodies to 64 KiB, so the SDK sends at most 60 KiB and drops the oldest events over that size. If the browser refuses the keepalive request, the SDK sends the body with `navigator.sendBeacon`.
 - After a network error or `408`, `500`, `502`, `503` or `504`, the SDK waits and sends the same batch again, at most 3 times. The wait is random, up to 1, 2 and then 4 seconds. A retry keeps the event ids, so the server stores each event one time.
-- After `429`, the SDK waits for `Retry-After`, but one hour at most. Until then it drops new events. `Rustybar-Rate-Limits` can stop one item type for a time.
+- After `429`, the SDK waits for `Retry-After`, but one hour at most. Until then it drops new events. `Mothtrap-Rate-Limits` can stop one item type for a time. A server older than Mothtrap v0.5.0 sends this header with the old name `Rustybar-Rate-Limits`. The SDK reads both names.
 - After `413`, the SDK splits the batch in two halves one time.
-- The SDK never throws into the app. It logs its own errors one time to the console, with the prefix `[rustybar]`.
+- The SDK never throws into the app. It logs its own errors one time to the console, with the prefix `[mothtrap]`.
 - An error that the page did not catch and that repeats inside one second counts as one event. `captureException` of the same error object two times sends it one time.
 
 ## Content Security Policy
@@ -161,7 +163,7 @@ If your page has a Content Security Policy, add these sources:
 | Directive | Source | Why |
 |---|---|---|
 | `script-src` | The origin of the script, for example `https://unpkg.com`. | Only for the IIFE build from a CDN. A bundled or self-hosted SDK needs no new source. |
-| `connect-src` | The URL of your rustybar instance, for example `https://errors.example.com`. | The SDK sends with `fetch` and `navigator.sendBeacon`. |
+| `connect-src` | The URL of your Mothtrap instance, for example `https://errors.example.com`. | The SDK sends with `fetch` and `navigator.sendBeacon`. |
 
 The SDK does not use `eval` or `new Function`. Thus it does not need `'unsafe-eval'`.
 
@@ -175,12 +177,12 @@ The SDK logs the error code of a refusal to the console. Each code has its fix:
 
 | Code | Cause | Fix |
 |---|---|---|
-| `missing_key`, `malformed_key` | The key is empty or has the wrong form. | Copy the browser key (`rbp_` and 32 hex characters) from the Keys page. |
+| `missing_key`, `malformed_key` | The key is empty or has the wrong form. | Copy the browser key (`mtp_` and 32 hex characters) from the Keys page. |
 | `invalid_key` | The key is not known, or it was rotated. | Copy the current browser key from the Keys page. |
 | `key_disabled` | The key is disabled. | Turn on the key on the Keys page, or use another key. |
-| `server_key_in_browser` | The page uses the server key (`rbs_`). | Use the browser key. Rotate the server key, because it is now public. |
-| `origin_not_allowed` | rustybar v0.5 and later only. The origin of the page is not in the list of allowed origins of the key. | Add the origin to the key on the Keys page. |
-| `unknown_version` | The rustybar server is older than v0.4.0. | Upgrade rustybar. |
+| `server_key_in_browser` | The page uses the server key (`mts_` or `rbs_`). | Use the browser key. Rotate the server key, because it is now public. |
+| `origin_not_allowed` | Mothtrap v0.6 and later only. The origin of the page is not in the list of allowed origins of the key. | Add the origin to the key on the Keys page. |
+| `unknown_version` | The server is older than v0.4.0. | Upgrade the server. |
 | `rate_limited` | The project, the key or the client address is over its rate limit. | The SDK waits and sends again. Raise the limit of the key on the Keys page, or use `sampleRate`. |
 
 After a refusal of the key (`401`, `403`, `404` or `405`), the SDK sends nothing more on this page.

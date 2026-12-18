@@ -1,7 +1,7 @@
 {
   "name": "browser",
   "kind": "browser",
-  "description": "A static page with the IIFE build of @rustybar/browser, in Chromium (Playwright). The page origin is not the server origin, so CORS is real.",
+  "description": "A static page with the IIFE build of @mothtrap/browser, in Chromium (Playwright). The page origin is not the server origin, so CORS is real.",
   "setup": [["npm", "ci", "--no-audit", "--no-fund"], ["npm", "run", "build"]],
   "command": ["node", "contract/drivers/browser/run.mjs"],
   "scenarios": [

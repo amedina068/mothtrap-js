@@ -26,7 +26,7 @@ async function inertiaSsr() {
   const { createInertiaApp } = await import(
     pathToFileURL(join(repo, "node_modules/@inertiajs/vue3/dist/index.js")).href
   );
-  const { createRustybar } = await import(pathToFileURL(join(repo, "vue/dist/index.js")).href);
+  const { createMothtrap } = await import(pathToFileURL(join(repo, "vue/dist/index.js")).href);
   const { instrumentInertia } = await import(pathToFileURL(join(repo, "vue/dist/inertia.js")).href);
   const Checkout = defineComponent({
     name: "Checkout",
@@ -39,7 +39,7 @@ async function inertiaSsr() {
     resolve: () => Checkout,
     setup({ App, props, plugin }) {
       const app = createSSRApp({ render: () => h(App, props) }).use(plugin);
-      app.use(createRustybar({ url: env.url, key: env.browserKey }));
+      app.use(createMothtrap({ url: env.url, key: env.browserKey }));
       instrumentInertia({ on: () => () => {} });
       return app;
     },
@@ -50,8 +50,8 @@ async function inertiaSsr() {
 async function inBrowser() {
   const site = await serve(join(here, "static"), {
     "/vendor/vue.js": fromJs.resolve("vue/dist/vue.esm-browser.prod.js"),
-    "/rustybar/browser.js": join(repo, "browser/dist/index.js"),
-    "/rustybar/vue.js": join(repo, "vue/dist/index.js"),
+    "/mothtrap/browser.js": join(repo, "browser/dist/index.js"),
+    "/mothtrap/vue.js": join(repo, "vue/dist/index.js"),
   });
   const browser = await launch();
   try {

@@ -3,7 +3,7 @@ import { createInertiaApp } from "@inertiajs/vue3";
 import { expect, test } from "vitest";
 import { createSSRApp, defineComponent, h, type Plugin } from "vue";
 import { renderToString } from "vue/server-renderer";
-import { createRustybar, getClient } from "../src/index";
+import { createMothtrap, getClient } from "../src/index";
 import { instrumentInertia } from "../src/inertia";
 
 const options = { url: "https://errors.example.com", key: "rbp_fedcba9876543210fedcba9876543210" };
@@ -17,7 +17,7 @@ const Checkout = defineComponent({
 test("the plugin installs nothing on the server", async () => {
   expect(typeof window).toBe("undefined");
   const app = createSSRApp(Checkout, { order: 7 });
-  app.use(createRustybar(options));
+  app.use(createMothtrap(options));
   expect(app.config.errorHandler).toBeUndefined();
   expect(await renderToString(app)).toContain("Checkout 7");
   expect(getClient()).toBeUndefined();
@@ -34,7 +34,7 @@ test("an Inertia SSR render with the plugin does not throw", async () => {
     resolve: () => Checkout,
     setup({ App, props, plugin }: { App: never; props: never; plugin: Plugin }) {
       const app = createSSRApp({ render: () => h(App, props) }).use(plugin);
-      app.use(createRustybar(options));
+      app.use(createMothtrap(options));
       return app;
     },
   });

@@ -2,11 +2,11 @@
 import {
   addBreadcrumb,
   captureException,
-  createRustybar,
+  createMothtrap,
   flush,
   setContext,
   setTag,
-} from "@rustybar/vue";
+} from "@mothtrap/vue";
 import { createApp, defineComponent, h } from "vue";
 
 const CheckoutForm = defineComponent({
@@ -29,7 +29,7 @@ function start(env, root, configure = () => {}) {
   const app = createApp(root);
   configure(app);
   app.use(
-    createRustybar({
+    createMothtrap({
       url: env.url,
       key: env.browserKey,
       release: env.release,

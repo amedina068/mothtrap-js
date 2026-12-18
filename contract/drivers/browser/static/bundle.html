@@ -2,10 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>rustybar bundle page</title>
-    <script src="/rustybar.iife.js"></script>
+    <title>Mothtrap bundle page</title>
+    <script src="/mothtrap.iife.js"></script>
     <script>
-      Rustybar.init({ url: window.__ENV.url, key: window.__ENV.browserKey });
+      Mothtrap.init({ url: window.__ENV.url, key: window.__ENV.browserKey });
       const build = new URLSearchParams(location.search).get("build");
       const script = document.createElement("script");
       script.src = `/build/assets/app-${build}.js`;

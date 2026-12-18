@@ -34,8 +34,8 @@ jobs:
         run: npm ci --ignore-scripts
 
       # The type check reads the reference server of the pinned
-      # rustybar-protocol tag, because the tests import it.
-      - name: Get the pinned rustybar-protocol tag
+      # mothtrap-protocol tag, because the tests import it.
+      - name: Get the pinned mothtrap-protocol tag
         run: sh scripts/fetch-protocol.sh
 
       - name: Check the format and the lint rules with Biome
@@ -80,8 +80,8 @@ jobs:
         run: npm ci --ignore-scripts
 
       # The tests validate each batch against the schema of the pinned
-      # rustybar-protocol tag, and send batches to its reference server.
-      - name: Get the pinned rustybar-protocol tag
+      # mothtrap-protocol tag, and send batches to its reference server.
+      - name: Get the pinned mothtrap-protocol tag
         run: sh scripts/fetch-protocol.sh
 
       - name: Run the tests

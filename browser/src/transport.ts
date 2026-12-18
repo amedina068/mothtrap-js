@@ -2,17 +2,17 @@
 //
 // It sends a "simple" request with no preflight: POST, text/plain, the key in
 // the query. It batches items (20 items or 5 seconds), sends on page hide with
-// keepalive, obeys Retry-After and Rustybar-Rate-Limits, retries 3 times with
+// keepalive, obeys Retry-After and Mothtrap-Rate-Limits, retries 3 times with
 // full jitter, splits a batch one time on 413, and turns itself off when the
 // server refuses the key.
 
 import { byteLength } from "./serialize";
-import type { RustybarEvent, SdkInfo } from "./types";
+import type { MothtrapEvent, SdkInfo } from "./types";
 
 export interface Item {
   type: string;
   id: string;
-  data: RustybarEvent;
+  data: MothtrapEvent;
 }
 
 interface Batch {
@@ -41,6 +41,14 @@ const RETRY = [408, 500, 502, 503, 504];
 const MAX_WAIT_SECONDS = 3600;
 
 const now = () => Date.now();
+
+/**
+ * The rate limit header of the answer. A server older than Mothtrap v0.5.0
+ * sends only the old name Rustybar-Rate-Limits.
+ */
+export function rateLimitsHeader(headers: Headers): string | null {
+  return headers.get("mothtrap-rate-limits") ?? headers.get("rustybar-rate-limits");
+}
 
 export function retryAfterSeconds(value: string | null): number | undefined {
   if (!value) return undefined;
@@ -201,7 +209,7 @@ export class Transport {
 
   private async handle(batch: Batch, response: Response): Promise<void> {
     const status = response.status;
-    const limited = this.block(response.headers.get("rustybar-rate-limits"));
+    const limited = this.block(rateLimitsHeader(response.headers));
     if (status === 202 || status === 422) return;
     const wait = retryAfterSeconds(response.headers.get("retry-after"));
     if (status === 429) {
@@ -217,7 +225,7 @@ export class Transport {
     try {
       code = ((await response.json()) as { error?: { code?: string } }).error?.code ?? "";
     } catch {
-      // The answer is not JSON. It is not from a rustybar server.
+      // The answer is not JSON. It is not from a Mothtrap server.
     }
     if ((status === 413 || code === "too_many_items") && batch.split && batch.items.length > 1) {
       const half = Math.ceil(batch.items.length / 2);
@@ -230,9 +238,9 @@ export class Transport {
       this.queue = [];
       const fix =
         code === "server_key_in_browser"
-          ? " Use the browser key (rbp_) in the front end, not the server key."
+          ? " Use the browser key (mtp_ or rbp_) in the front end, not the server key."
           : code === "unknown_version"
-            ? " The rustybar server is older than v0.4.0."
+            ? " The server is older than v0.4.0."
             : " Copy the current browser key from the Keys page of the project.";
       this.options.log(
         `The server refused the key (${status} ${code || "no code"}). The SDK sends nothing more.${fix}`,

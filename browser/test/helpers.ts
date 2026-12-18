@@ -4,12 +4,12 @@ import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import { expect } from "vitest";
 import { Client } from "../src/client";
-import type { Options, RustybarEvent } from "../src/types";
+import type { MothtrapEvent, Options } from "../src/types";
 
 function findSchema(): string {
   let dir = process.cwd();
   for (let n = 0; n < 6; n++) {
-    const file = join(dir, ".rustybar-protocol/protocol/ingest-v1.schema.json");
+    const file = join(dir, ".mothtrap-protocol/protocol/ingest-v1.schema.json");
     try {
       readFileSync(file);
       return file;
@@ -18,7 +18,7 @@ function findSchema(): string {
     }
   }
   throw new Error(
-    ".rustybar-protocol/protocol/ingest-v1.schema.json not found. Run scripts/fetch-protocol.sh.",
+    ".mothtrap-protocol/protocol/ingest-v1.schema.json not found. Run scripts/fetch-protocol.sh.",
   );
 }
 const schemaFile = findSchema();
@@ -46,7 +46,7 @@ export interface Sent {
   batch: {
     sent_at: string;
     sdk: { name: string };
-    items: { type: string; id: string; data: RustybarEvent }[];
+    items: { type: string; id: string; data: MothtrapEvent }[];
   };
 }
 
@@ -102,7 +102,7 @@ export function makeClient(options: Partial<Options> = {}, replies: Reply[] = []
 }
 
 /** Sends the queue and returns the events of all recorded batches. */
-export async function sentEvents(client: Client, sent: Sent[]): Promise<RustybarEvent[]> {
+export async function sentEvents(client: Client, sent: Sent[]): Promise<MothtrapEvent[]> {
   await client.flush(1000);
   return sent.flatMap((request) => request.batch.items.map((item) => item.data));
 }

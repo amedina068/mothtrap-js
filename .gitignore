@@ -1,7 +1,7 @@
 node_modules/
 dist/
 coverage/
-/.rustybar-protocol/
+/.mothtrap-protocol/
 /contract/results/
 *.log
 *.tgz

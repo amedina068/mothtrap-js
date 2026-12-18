@@ -9,5 +9,5 @@ export default defineConfig({
   sourcemap: true,
   clean: true,
   minify: true,
-  external: ["vue", "@rustybar/browser", "@inertiajs/vue3"],
+  external: ["vue", "@mothtrap/browser", "@inertiajs/vue3"],
 });

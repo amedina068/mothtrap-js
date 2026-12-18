@@ -1,10 +1,10 @@
 // These tests send real batches to the reference ingest server of the pinned
-// rustybar-protocol tag. scripts/fetch-protocol.sh gets that tag.
+// mothtrap-protocol tag. scripts/fetch-protocol.sh gets that tag.
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   CONTROL_HEADERS,
   createReferenceServer,
-} from "../../.rustybar-protocol/contract/server/server.mjs";
+} from "../../.mothtrap-protocol/contract/server/server.mjs";
 import { Client } from "../src/client";
 import { KEYS } from "./helpers";
 

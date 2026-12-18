@@ -61,7 +61,7 @@ describe("automatic breadcrumbs", () => {
     ]);
   });
 
-  test("fetch to the rustybar endpoint makes no breadcrumb", async () => {
+  test("fetch to the Mothtrap endpoint makes no breadcrumb", async () => {
     const url = inject("serverUrl");
     const made = makeClient({
       url,

@@ -7,8 +7,8 @@ import type {
   CaptureContext,
   ExceptionValue,
   Level,
+  MothtrapEvent,
   Options,
-  RustybarEvent,
   User,
 } from "./types";
 import { uuid } from "./uuid";
@@ -18,6 +18,11 @@ const MAX_EVENT_BYTES = 1024 * 1024;
 const LOOP_WINDOW_MS = 1000;
 
 const iso = () => new Date().toISOString();
+
+/** A server key is a secret: mts_, or rbs_ from a server older than Mothtrap v0.5.0. */
+export function isServerKey(key: unknown): boolean {
+  return /^(mts|rbs)_/.test(String(key));
+}
 
 function matches(value: string, patterns: (string | RegExp)[] | undefined): boolean {
   return (patterns ?? []).some((pattern) =>
@@ -75,9 +80,9 @@ export class Client {
     // Keep the console of the app before the breadcrumbs wrap it.
     this.log = console.error.bind(console);
     const sdk = options.sdk ?? {
-      name: "rustybar.javascript.browser",
+      name: "mothtrap.javascript.browser",
       version: SDK_VERSION,
-      packages: [{ name: "npm:@rustybar/browser", version: SDK_VERSION }],
+      packages: [{ name: "npm:@mothtrap/browser", version: SDK_VERSION }],
     };
     this.transport = new Transport({
       url: options.url,
@@ -90,10 +95,10 @@ export class Client {
     });
     // A server key is a secret. Send nothing, so that the key does not go
     // into the query string and the server logs.
-    if (String(options.key).startsWith("rbs_")) {
+    if (isServerKey(options.key)) {
       this.transport.disabled = true;
       this.warn(
-        "The key is a server key (rbs_). The SDK sends nothing. Use the browser key (rbp_) in the front end, and rotate the server key.",
+        "The key is a server key (mts_ or rbs_). The SDK sends nothing. Use the browser key (mtp_ or rbp_) in the front end, and rotate the server key.",
       );
     }
   }
@@ -148,7 +153,7 @@ export class Client {
     if (this.logged.has(message)) return;
     this.logged.add(message);
     try {
-      this.log(`[rustybar] ${message}`);
+      this.log(`[mothtrap] ${message}`);
     } catch {
       // The console is not available.
     }
@@ -211,7 +216,7 @@ export class Client {
             return typeof value === "string" ? value : (JSON.stringify(value) ?? String(value));
           })
         : text;
-      const body: RustybarEvent["message"] = { formatted: cutString(formatted, 8192) };
+      const body: MothtrapEvent["message"] = { formatted: cutString(formatted, 8192) };
       if (formatted !== text) {
         body.template = cutString(text, 8192);
         body.params = normalize(values) as unknown[];
@@ -293,11 +298,11 @@ export class Client {
     return last !== undefined && time - last < LOOP_WINDOW_MS;
   }
 
-  private user(): RustybarEvent["user"] {
+  private user(): MothtrapEvent["user"] {
     const user = this.scope.user;
     const options = this.options;
     if (!user && !options.sendUserIp) return undefined;
-    const out: NonNullable<RustybarEvent["user"]> = {};
+    const out: NonNullable<MothtrapEvent["user"]> = {};
     if (user?.id !== undefined && user.id !== null) {
       out.id =
         typeof user.id === "number" && Number.isInteger(user.id)
@@ -319,7 +324,7 @@ export class Client {
   }
 
   private send(
-    partial: Pick<RustybarEvent, "level"> & Partial<RustybarEvent>,
+    partial: Pick<MothtrapEvent, "level"> & Partial<MothtrapEvent>,
     context: CaptureContext,
     original: unknown,
   ): string | undefined {
@@ -341,7 +346,7 @@ export class Client {
       if (normal) contexts[name] = normal;
     }
     const fingerprint = context.fingerprint ?? scope.fingerprint;
-    let event: RustybarEvent | null | undefined = compact({
+    let event: MothtrapEvent | null | undefined = compact({
       timestamp: iso(),
       platform: "javascript",
       ...partial,
@@ -364,7 +369,7 @@ export class Client {
       fingerprint: fingerprint?.length
         ? fingerprint.map((part) => cutString(String(part), 200))
         : undefined,
-    } as RustybarEvent);
+    } as MothtrapEvent);
     if (options.beforeSend) {
       event = options.beforeSend(event, { originalException: original });
       if (!event) return undefined;
@@ -377,7 +382,7 @@ export class Client {
   }
 
   /** Cuts an event to 1 MiB: first extra, then breadcrumbs, then frames. */
-  private fit(event: RustybarEvent): RustybarEvent {
+  private fit(event: MothtrapEvent): MothtrapEvent {
     const size = () => byteLength(JSON.stringify(event));
     if (size() <= MAX_EVENT_BYTES) return event;
     delete event.extra;

@@ -2,6 +2,22 @@
 
 All notable changes to `@rustybar/browser` are in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The package uses [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - 2026-12-17
+
+### Changed
+
+- rustybar is now Mothtrap. The package `@rustybar/browser` is now `@mothtrap/browser`. Version 0.1.0 was never on npm, so no published package changes its name.
+- The IIFE build is now `dist/mothtrap.iife.js`, and its global is `Mothtrap`. Before, the build was `dist/rustybar.iife.js` with the global `Rustybar`.
+- The type `RustybarEvent` is now `MothtrapEvent`.
+- The SDK name in each batch is now `mothtrap.javascript.browser`, with the package `npm:@mothtrap/browser`.
+- The console prefix of the SDK errors is now `[mothtrap]`.
+- The README and the error messages give the new key prefixes: `mtp_` for a browser key and `mts_` for a server key.
+
+### Added
+
+- The SDK reads the rate limit header `Mothtrap-Rate-Limits`. If the answer does not have it, the SDK reads the old name `Rustybar-Rate-Limits`. A server older than Mothtrap v0.5.0 sends only the old name.
+- A server key with the prefix `mts_` turns the SDK off, the same as a key with `rbs_`. The SDK accepts a browser key with `mtp_` or `rbp_`.
+
 ## [0.1.0] - 2026-12-17
 
 ### Added

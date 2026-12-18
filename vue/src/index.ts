@@ -1,8 +1,8 @@
-import { SDK_VERSION as BROWSER_VERSION, getClient, init, type Options } from "@rustybar/browser";
+import { SDK_VERSION as BROWSER_VERSION, getClient, init, type Options } from "@mothtrap/browser";
 import type { App, ComponentPublicInstance } from "vue";
 import { SDK_VERSION } from "./version";
 
-export * from "@rustybar/browser";
+export * from "@mothtrap/browser";
 export { SDK_VERSION as VUE_SDK_VERSION } from "./version";
 
 export interface VueOptions extends Options {
@@ -42,10 +42,10 @@ function parents(instance: ComponentPublicInstance | null | undefined): string[]
 }
 
 /**
- * The Vue plugin: app.use(createRustybar(options)). It starts @rustybar/browser
+ * The Vue plugin: app.use(createMothtrap(options)). It starts @mothtrap/browser
  * and sets app.config.errorHandler. On a server (SSR), it installs nothing.
  */
-export function createRustybar(options: VueOptions): { install(app: App): void } {
+export function createMothtrap(options: VueOptions): { install(app: App): void } {
   return {
     install(app: App): void {
       if (typeof window === "undefined") return;
@@ -53,12 +53,12 @@ export function createRustybar(options: VueOptions): { install(app: App): void }
       const client = init({
         ...browserOptions,
         sdk: {
-          name: "rustybar.javascript.vue",
+          name: "mothtrap.javascript.vue",
           version: SDK_VERSION,
           integrations: ["vue.error_handler"],
           packages: [
-            { name: "npm:@rustybar/vue", version: SDK_VERSION },
-            { name: "npm:@rustybar/browser", version: BROWSER_VERSION },
+            { name: "npm:@mothtrap/vue", version: SDK_VERSION },
+            { name: "npm:@mothtrap/browser", version: BROWSER_VERSION },
           ],
         },
       });

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Clones the rustybar-protocol tag of .protocol-ref into .rustybar-protocol/
+# Clones the mothtrap-protocol tag of .protocol-ref into .mothtrap-protocol/
 # and installs the reference server. The tests and the contract suite use it.
 set -eu
 cd "$(dirname "$0")/.."
@@ -11,17 +11,17 @@ if ! printf '%s' "$ref" | grep -Eq '^protocol-v[0-9]+\.[0-9]+\.[0-9]+$'; then
 fi
 
 current=""
-if [ -d .rustybar-protocol/.git ]; then
-  current="$(git -C .rustybar-protocol describe --tags --exact-match 2>/dev/null || true)"
+if [ -d .mothtrap-protocol/.git ]; then
+  current="$(git -C .mothtrap-protocol describe --tags --exact-match 2>/dev/null || true)"
 fi
 
 if [ "$current" = "$ref" ]; then
-  echo "rustybar-protocol $ref is already in .rustybar-protocol."
+  echo "mothtrap-protocol $ref is already in .mothtrap-protocol."
 else
-  rm -rf .rustybar-protocol
+  rm -rf .mothtrap-protocol
   git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$ref" \
-    https://github.com/amedina068/rustybar-protocol.git .rustybar-protocol
-  echo "Cloned rustybar-protocol $ref into .rustybar-protocol."
+    https://github.com/amedina068/mothtrap-protocol.git .mothtrap-protocol
+  echo "Cloned mothtrap-protocol $ref into .mothtrap-protocol."
 fi
 
-npm ci --prefix .rustybar-protocol/contract --omit=dev --no-audit --no-fund --ignore-scripts
+npm ci --prefix .mothtrap-protocol/contract --omit=dev --no-audit --no-fund --ignore-scripts

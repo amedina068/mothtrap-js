@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { retryAfterSeconds } from "../src/transport";
+import { rateLimitsHeader, retryAfterSeconds } from "../src/transport";
 import { makeClient } from "./helpers";
 
 afterEach(() => {
@@ -159,7 +159,7 @@ describe("retries", () => {
     const { client, sent } = makeClient({}, [
       {
         status: 429,
-        headers: { "retry-after": "30", "rustybar-rate-limits": "30::key:rate_limited" },
+        headers: { "retry-after": "30", "mothtrap-rate-limits": "30::key:rate_limited" },
       },
     ]);
     client.captureMessage("first");
@@ -172,6 +172,17 @@ describe("retries", () => {
     await vi.advanceTimersByTimeAsync(1500);
     expect(sent).toHaveLength(2);
     expect(sent[1].batch.items[0].id).toBe(sent[0].batch.items[0].id);
+  });
+
+  test("Mothtrap-Rate-Limits comes first, and Rustybar-Rate-Limits is the fallback", () => {
+    const both = new Headers({
+      "mothtrap-rate-limits": "10::key:rate_limited",
+      "rustybar-rate-limits": "20::key:rate_limited",
+    });
+    expect(rateLimitsHeader(both)).toBe("10::key:rate_limited");
+    const old = new Headers({ "rustybar-rate-limits": "20::key:rate_limited" });
+    expect(rateLimitsHeader(old)).toBe("20::key:rate_limited");
+    expect(rateLimitsHeader(new Headers())).toBeNull();
   });
 
   test("an unsupported type stops that type for the time of the entry", async () => {
