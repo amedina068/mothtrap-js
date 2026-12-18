@@ -4,7 +4,7 @@
 // the query. It batches items (20 items or 5 seconds), sends on page hide with
 // keepalive, obeys Retry-After and Mothtrap-Rate-Limits, retries 3 times with
 // full jitter, splits a batch one time on 413, and turns itself off when the
-// server refuses the key.
+// server refuses the key or the origin of the page.
 
 import { byteLength } from "./serialize";
 import type { MothtrapEvent, SdkInfo } from "./types";
@@ -58,12 +58,21 @@ export function retryAfterSeconds(value: string | null): number | undefined {
   return Number.isNaN(date) ? undefined : Math.max(0, (date - now()) / 1000);
 }
 
+/** The error code of the answer, or "" when the answer is not JSON from a Mothtrap server. */
+async function errorCode(response: Response): Promise<string> {
+  try {
+    return ((await response.json()) as { error?: { code?: string } }).error?.code ?? "";
+  } catch {
+    return "";
+  }
+}
+
 export class Transport {
   private queue: Item[] = [];
   private timer: ReturnType<typeof setTimeout> | undefined;
   private pending = 0;
   private blocked: Record<string, number> = {};
-  /** True after the server refused the key. The SDK sends nothing more. */
+  /** True after the server refused the key or the origin. The SDK sends nothing more. */
   disabled = false;
   /** True after close(). Scheduled retries do not send. */
   closed = false;
@@ -144,6 +153,9 @@ export class Transport {
         // Nothing more to do on page hide.
       }
     };
+    // sendBeacon gives no answer. A keepalive fetch can give an answer, for
+    // example after visibilitychange when the page stays open. Then a refusal
+    // of the key or the origin turns the transport off.
     try {
       void this.options
         .fetch(this.endpoint, {
@@ -154,9 +166,19 @@ export class Transport {
           mode: "cors",
           keepalive: true,
         })
-        .catch(beacon);
+        .then((response) => this.readKeepalive(response), beacon);
     } catch {
       beacon();
+    }
+  }
+
+  private async readKeepalive(response: Response): Promise<void> {
+    try {
+      if (TURN_OFF.includes(response.status)) {
+        this.turnOff(response.status, await errorCode(response));
+      }
+    } catch (error) {
+      this.options.log(`The transport failed: ${String(error)}`);
     }
   }
 
@@ -225,12 +247,7 @@ export class Transport {
       this.retry(batch, wait);
       return;
     }
-    let code = "";
-    try {
-      code = ((await response.json()) as { error?: { code?: string } }).error?.code ?? "";
-    } catch {
-      // The answer is not JSON. It is not from a Mothtrap server.
-    }
+    const code = await errorCode(response);
     if ((status === 413 || code === "too_many_items") && batch.split && batch.items.length > 1) {
       const half = Math.ceil(batch.items.length / 2);
       void this.send({ items: batch.items.slice(0, half), attempt: 0, split: false });
@@ -238,21 +255,39 @@ export class Transport {
       return;
     }
     if (TURN_OFF.includes(status)) {
-      this.disabled = true;
-      this.queue = [];
-      const fix =
-        code === "server_key_in_browser"
-          ? " Use the browser key (mtp_ or rbp_) in the front end, not the server key."
-          : code === "unknown_version"
-            ? " The server is older than v0.4.0."
-            : " Copy the current browser key from the Keys page of the project.";
-      this.options.log(
-        `The server refused the key (${status} ${code || "no code"}). The SDK sends nothing more.${fix}`,
-      );
+      this.turnOff(status, code);
       return;
     }
     this.options.log(
       `The server refused a batch (${status} ${code || "no code"}). The SDK dropped it.`,
+    );
+  }
+
+  /**
+   * Turns the transport off for this page after a refusal of the key or the
+   * origin: it drops the queue, sends nothing more and logs one error.
+   */
+  private turnOff(status: number, code: string): void {
+    this.disabled = true;
+    this.queue = [];
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = undefined;
+    if (code === "origin_not_allowed") {
+      const origin = globalThis.location?.origin;
+      const page = origin ? `the origin ${origin}` : "the origin of this page";
+      this.options.log(
+        `The server refused ${page} (${status} ${code}). The SDK sends nothing more. Add this origin to the allowed origins of the browser key on the Keys page of Mothtrap.`,
+      );
+      return;
+    }
+    const fix =
+      code === "server_key_in_browser"
+        ? " Use the browser key (mtp_ or rbp_) in the front end, not the server key."
+        : code === "unknown_version"
+          ? " The server is older than v0.4.0."
+          : " Copy the current browser key from the Keys page of the project.";
+    this.options.log(
+      `The server refused the key (${status} ${code || "no code"}). The SDK sends nothing more.${fix}`,
     );
   }
 
