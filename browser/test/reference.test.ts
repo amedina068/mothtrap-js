@@ -1,10 +1,10 @@
 // These tests send real batches to the reference ingest server of the pinned
-// rustybar-protocol tag. scripts/fetch-protocol.sh gets that tag.
+// mothtrap-protocol tag. scripts/fetch-protocol.sh gets that tag.
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   CONTROL_HEADERS,
   createReferenceServer,
-} from "../../.rustybar-protocol/contract/server/server.mjs";
+} from "../../.mothtrap-protocol/contract/server/server.mjs";
 import { Client } from "../src/client";
 import { KEYS } from "./helpers";
 
@@ -59,6 +59,16 @@ describe("the reference server", () => {
       "warning",
       "error",
     ]);
+  });
+
+  test("a browser key with the old prefix rbp_ still works", async () => {
+    const c = client({ key: KEYS.legacyBrowser });
+    c.captureMessage("legacy");
+    expect(await c.flush(2000)).toBe(true);
+    const requests = await control("requests");
+    expect(requests).toHaveLength(1);
+    expect(requests[0].status).toBe(202);
+    expect(c.enabled).toBe(true);
   });
 
   test("a disabled key turns the client off after one request", async () => {

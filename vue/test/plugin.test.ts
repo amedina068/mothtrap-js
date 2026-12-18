@@ -5,13 +5,13 @@ import {
   captureMessage,
   close,
   componentName,
-  createRustybar,
+  createMothtrap,
   getClient,
   type VueOptions,
 } from "../src/index";
 import { SDK_VERSION } from "../src/version";
 
-const KEY = "rbp_fedcba9876543210fedcba9876543210";
+const KEY = "mtp_fedcba9876543210fedcba9876543210";
 
 afterEach(async () => {
   await close(0);
@@ -19,7 +19,7 @@ afterEach(async () => {
 
 function setup(options: Partial<VueOptions> = {}) {
   const fake = fakeFetch();
-  const plugin = createRustybar({
+  const plugin = createMothtrap({
     url: "https://errors.example.com",
     key: KEY,
     fetch: fake.fetch,
@@ -79,12 +79,12 @@ describe("the error handler", () => {
       parents: ["CheckoutPage"],
     });
     expect(sent[0].batch.sdk).toEqual({
-      name: "rustybar.javascript.vue",
+      name: "mothtrap.javascript.vue",
       version: SDK_VERSION,
       integrations: ["vue.error_handler"],
       packages: [
-        { name: "npm:@rustybar/vue", version: SDK_VERSION },
-        { name: "npm:@rustybar/browser", version: "0.1.0" },
+        { name: "npm:@mothtrap/vue", version: SDK_VERSION },
+        { name: "npm:@mothtrap/browser", version: "0.2.0" },
       ],
     });
     expect(error).toHaveBeenCalledTimes(1);

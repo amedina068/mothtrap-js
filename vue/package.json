@@ -1,9 +1,9 @@
 {
-  "name": "@rustybar/vue",
-  "version": "0.1.0",
-  "description": "The rustybar SDK for Vue 3: the error handler, the component context and an Inertia helper.",
+  "name": "@mothtrap/vue",
+  "version": "0.2.0",
+  "description": "The Mothtrap SDK for Vue 3: the error handler, the component context and an Inertia helper.",
   "keywords": [
-    "rustybar",
+    "mothtrap",
     "error-tracking",
     "errors",
     "vue",
@@ -12,13 +12,13 @@
   ],
   "license": "MIT",
   "author": "Alejandro Medina (https://amedina.me)",
-  "homepage": "https://github.com/amedina068/rustybar-js/tree/main/vue#readme",
+  "homepage": "https://github.com/amedina068/mothtrap-js/tree/main/vue#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/amedina068/rustybar-js.git",
+    "url": "git+https://github.com/amedina068/mothtrap-js.git",
     "directory": "vue"
   },
-  "bugs": "https://github.com/amedina068/rustybar-js/issues",
+  "bugs": "https://github.com/amedina068/mothtrap-js/issues",
   "type": "module",
   "exports": {
     ".": {
@@ -60,7 +60,7 @@
     "check:package": "publint --strict"
   },
   "dependencies": {
-    "@rustybar/browser": "0.1.0"
+    "@mothtrap/browser": "0.2.0"
   },
   "peerDependencies": {
     "@inertiajs/vue3": ">=1.0.0",

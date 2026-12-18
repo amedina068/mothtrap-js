@@ -1,7 +1,7 @@
-// Starts the reference ingest server of the pinned rustybar-protocol tag for
+// Starts the reference ingest server of the pinned mothtrap-protocol tag for
 // the suite. scripts/fetch-protocol.sh gets that tag.
 import type { TestProject } from "vitest/node";
-import { createReferenceServer } from "../../.rustybar-protocol/contract/server/server.mjs";
+import { createReferenceServer } from "../../.mothtrap-protocol/contract/server/server.mjs";
 
 declare module "vitest" {
   export interface ProvidedContext {

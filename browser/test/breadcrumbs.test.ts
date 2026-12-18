@@ -49,7 +49,7 @@ describe("automatic breadcrumbs", () => {
       navigation: false,
       clicks: false,
     });
-    await fetch(`${url}/__control/config`, { headers: { "rustybar-control": "1" } });
+    await fetch(`${url}/__control/config`, { headers: { "mothtrap-control": "1" } });
     await fetch(`${url}/nothing`, { method: "POST", body: "{}" }).catch(() => undefined);
     await fetch("http://127.0.0.1:1/down").catch(() => undefined);
     client.captureMessage("x");
@@ -61,7 +61,7 @@ describe("automatic breadcrumbs", () => {
     ]);
   });
 
-  test("fetch to the rustybar endpoint makes no breadcrumb", async () => {
+  test("fetch to the Mothtrap endpoint makes no breadcrumb", async () => {
     const url = inject("serverUrl");
     const made = makeClient({
       url,

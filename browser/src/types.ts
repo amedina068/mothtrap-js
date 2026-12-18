@@ -45,7 +45,7 @@ export interface User {
   data?: Record<string, unknown>;
 }
 
-export interface RustybarEvent {
+export interface MothtrapEvent {
   timestamp: string;
   level: Level;
   platform: string;
@@ -105,16 +105,16 @@ export interface SdkInfo {
 }
 
 export interface Options {
-  /** The base URL of the rustybar instance, for example https://errors.example.com. */
+  /** The base URL of the Mothtrap instance, for example https://errors.example.com. */
   url: string;
-  /** The browser key of the project (rbp_...). */
+  /** The browser key of the project (mtp_..., or rbp_... from an older server). */
   key: string;
   environment?: string;
   release?: string;
   dist?: string;
   /** The share of events to send, from 0 to 1. Default: 1. */
   sampleRate?: number;
-  beforeSend?: (event: RustybarEvent, hint: EventHint) => RustybarEvent | null | undefined;
+  beforeSend?: (event: MothtrapEvent, hint: EventHint) => MothtrapEvent | null | undefined;
   beforeBreadcrumb?: (breadcrumb: Breadcrumb) => Breadcrumb | null | undefined;
   /** Drop an error when its "Type: message" contains the string or matches the pattern. */
   ignoreErrors?: (string | RegExp)[];
@@ -145,6 +145,6 @@ export interface Options {
   scrub?: boolean;
   /** A fetch function for tests. Default: the global fetch. */
   fetch?: typeof fetch;
-  /** Used by framework packages, for example @rustybar/vue. */
+  /** Used by framework packages, for example @mothtrap/vue. */
   sdk?: SdkInfo;
 }

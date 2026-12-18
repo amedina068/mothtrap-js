@@ -23,8 +23,8 @@ const places = [
   ["vue/package.json", vue.version],
   ["vue/src/version.ts", match("vue/src/version.ts", /SDK_VERSION = "([^"]+)"/)],
   [
-    "the dependency of vue/package.json on @rustybar/browser",
-    vue.dependencies["@rustybar/browser"],
+    "the dependency of vue/package.json on @mothtrap/browser",
+    vue.dependencies["@mothtrap/browser"],
   ],
 ];
 const changelogs = ["browser/CHANGELOG.md", "vue/CHANGELOG.md"];

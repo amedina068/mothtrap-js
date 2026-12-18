@@ -32,7 +32,7 @@ jobs:
 
       # Clones the tag of .protocol-ref: the reference server, the runner and
       # the scenarios.
-      - name: Get the pinned rustybar-protocol tag
+      - name: Get the pinned mothtrap-protocol tag
         run: sh scripts/fetch-protocol.sh
 
       - name: Install the dependencies
@@ -44,7 +44,7 @@ jobs:
       # The runner reads the drivers of this repo (contract/drivers). Their
       # setup commands install the dependencies and build the packages.
       - name: Run the contract suite
-        run: node .rustybar-protocol/contract/runner/run.mjs --root . --json contract/results/results.json
+        run: node .mothtrap-protocol/contract/runner/run.mjs --root . --json contract/results/results.json
 
       - name: Upload the results
         if: always()

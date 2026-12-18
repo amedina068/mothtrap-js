@@ -1,5 +1,5 @@
 // The browser driver of the contract suite. It runs one scenario in Chromium
-// with the IIFE build of @rustybar/browser, and prints one JSON line.
+// with the IIFE build of @mothtrap/browser, and prints one JSON line.
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { launch } from "./launch.mjs";
@@ -9,19 +9,19 @@ const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, "../../..");
 const scenario = process.argv[2];
 const env = {
-  url: process.env.RUSTYBAR_URL,
-  downUrl: process.env.RUSTYBAR_DOWN_URL,
-  browserKey: process.env.RUSTYBAR_BROWSER_KEY,
-  serverKey: process.env.RUSTYBAR_SERVER_KEY,
-  disabledKey: process.env.RUSTYBAR_DISABLED_BROWSER_KEY,
-  release: process.env.RUSTYBAR_RELEASE,
-  environment: process.env.RUSTYBAR_ENVIRONMENT,
+  url: process.env.MOTHTRAP_URL,
+  downUrl: process.env.MOTHTRAP_DOWN_URL,
+  browserKey: process.env.MOTHTRAP_BROWSER_KEY,
+  serverKey: process.env.MOTHTRAP_SERVER_KEY,
+  disabledKey: process.env.MOTHTRAP_DISABLED_BROWSER_KEY,
+  release: process.env.MOTHTRAP_RELEASE,
+  environment: process.env.MOTHTRAP_ENVIRONMENT,
 };
 
 const bundle = join(here, "static/bundle/app.js");
 const site = await serve(join(here, "static"), {
-  "/rustybar.iife.js": join(repo, "browser/dist/rustybar.iife.js"),
-  "/rustybar.iife.js.map": join(repo, "browser/dist/rustybar.iife.js.map"),
+  "/mothtrap.iife.js": join(repo, "browser/dist/mothtrap.iife.js"),
+  "/mothtrap.iife.js.map": join(repo, "browser/dist/mothtrap.iife.js.map"),
   "/build/assets/app-aaaa1111.js": bundle,
   "/build/assets/app-bbbb2222.js": bundle,
 });
@@ -34,7 +34,7 @@ await page.addInitScript((value) => {
   window.__SDK_ERRORS = 0;
   const original = console.error.bind(console);
   console.error = (...args) => {
-    if (typeof args[0] === "string" && args[0].startsWith("[rustybar]")) window.__SDK_ERRORS += 1;
+    if (typeof args[0] === "string" && args[0].startsWith("[mothtrap]")) window.__SDK_ERRORS += 1;
     original(...args);
   };
 }, env);

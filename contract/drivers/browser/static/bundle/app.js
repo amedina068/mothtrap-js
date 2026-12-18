@@ -4,6 +4,6 @@ function chargeCard() {
 }
 setTimeout(chargeCard, 0);
 setTimeout(async () => {
-  await Rustybar.flush(5000);
+  await Mothtrap.flush(5000);
   window.__DONE = true;
 }, 100);

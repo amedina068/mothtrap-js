@@ -7,6 +7,10 @@
 # downloads the tarballs and publishes them with npm trusted publishing and
 # provenance. It runs only when the repository variable NPM_PUBLISH_READY is
 # "true", and the npm environment can require an approval.
+#
+# The packages are @mothtrap/browser and @mothtrap/vue. The trusted publisher
+# on npm is the repo amedina068/mothtrap-js, the workflow release.yml and the
+# environment npm.
 
 name: Release
 
@@ -147,5 +151,5 @@ jobs:
           if [[ "$VERSION" == *-* ]]; then
             dist_tag=next
           fi
-          npm publish "packages/rustybar-browser-$VERSION.tgz" --provenance --access public --tag "$dist_tag"
-          npm publish "packages/rustybar-vue-$VERSION.tgz" --provenance --access public --tag "$dist_tag"
+          npm publish "packages/mothtrap-browser-$VERSION.tgz" --provenance --access public --tag "$dist_tag"
+          npm publish "packages/mothtrap-vue-$VERSION.tgz" --provenance --access public --tag "$dist_tag"

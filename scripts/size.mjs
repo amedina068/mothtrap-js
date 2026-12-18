@@ -10,18 +10,18 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const KIB = 1024;
 
 const budgets = [
-  { file: "browser/dist/index.js", limit: 8 * KIB, label: "@rustybar/browser (ESM)" },
-  { file: "browser/dist/rustybar.iife.js", limit: 8 * KIB, label: "@rustybar/browser (IIFE)" },
+  { file: "browser/dist/index.js", limit: 8 * KIB, label: "@mothtrap/browser (ESM)" },
+  { file: "browser/dist/mothtrap.iife.js", limit: 8 * KIB, label: "@mothtrap/browser (IIFE)" },
   {
     file: "vue/dist/index.js",
     limit: 2 * KIB,
-    label: "@rustybar/vue (ESM, on top of the browser SDK)",
+    label: "@mothtrap/vue (ESM, on top of the browser SDK)",
     optional: true,
   },
   {
     file: "vue/dist/inertia.js",
     limit: 1 * KIB,
-    label: "@rustybar/vue/inertia (ESM)",
+    label: "@mothtrap/vue/inertia (ESM)",
     optional: true,
   },
 ];

@@ -21,7 +21,7 @@ export function init(options: Options): Client | undefined {
     current.install();
     return current;
   } catch (error) {
-    console.error("[rustybar] init failed:", error);
+    console.error("[mothtrap] init failed:", error);
     current = undefined;
     return undefined;
   }

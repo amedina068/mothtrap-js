@@ -7,7 +7,7 @@
     "noUncheckedIndexedAccess": false,
     "allowJs": true,
     "checkJs": false,
-    "paths": { "@rustybar/browser": ["../../browser/src/index.ts"] }
+    "paths": { "@mothtrap/browser": ["../../browser/src/index.ts"] }
   },
   "include": [".", "../src"]
 }

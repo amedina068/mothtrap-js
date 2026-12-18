@@ -2,6 +2,15 @@
 
 All notable changes to `@rustybar/vue` are in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The package uses [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - 2026-12-17
+
+### Changed
+
+- rustybar is now Mothtrap. The package `@rustybar/vue` is now `@mothtrap/vue`, and it uses `@mothtrap/browser` 0.2.0. Version 0.1.0 was never on npm, so no published package changes its name.
+- The plugin function `createRustybar` is now `createMothtrap`. The import path of the Inertia helper is now `@mothtrap/vue/inertia`.
+- The SDK name in each batch is now `mothtrap.javascript.vue`, with the packages `npm:@mothtrap/vue` and `npm:@mothtrap/browser`.
+- The README uses the Vite variables `VITE_MOTHTRAP_URL`, `VITE_MOTHTRAP_BROWSER_KEY` and `VITE_MOTHTRAP_RELEASE`. If your `.env` has `VITE_RUSTYBAR_URL`, `VITE_RUSTYBAR_BROWSER_KEY` or `VITE_RUSTYBAR_RELEASE`, replace each one with the new name. Then change the names in the `createMothtrap` call. Vite reads these variables at build time, so the SDK has no fallback for the old names.
+
 ## [0.1.0] - 2026-12-17
 
 ### Added

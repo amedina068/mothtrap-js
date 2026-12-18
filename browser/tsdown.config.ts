@@ -12,9 +12,9 @@ export default defineConfig([
     minify: true,
   },
   {
-    entry: { rustybar: "src/index.ts" },
+    entry: { mothtrap: "src/index.ts" },
     format: ["iife"],
-    globalName: "Rustybar",
+    globalName: "Mothtrap",
     platform: "browser",
     target: "es2020",
     sourcemap: true,

@@ -2,17 +2,17 @@
 //
 // It sends a "simple" request with no preflight: POST, text/plain, the key in
 // the query. It batches items (20 items or 5 seconds), sends on page hide with
-// keepalive, obeys Retry-After and Rustybar-Rate-Limits, retries 3 times with
+// keepalive, obeys Retry-After and Mothtrap-Rate-Limits, retries 3 times with
 // full jitter, splits a batch one time on 413, and turns itself off when the
 // server refuses the key.
 
 import { byteLength } from "./serialize";
-import type { RustybarEvent, SdkInfo } from "./types";
+import type { MothtrapEvent, SdkInfo } from "./types";
 
 export interface Item {
   type: string;
   id: string;
-  data: RustybarEvent;
+  data: MothtrapEvent;
 }
 
 interface Batch {
@@ -42,6 +42,15 @@ const MAX_WAIT_SECONDS = 3600;
 
 const now = () => Date.now();
 
+/**
+ * A header of the answer by its new name, or by its old name when the answer
+ * does not have the new name. A server older than Mothtrap v0.5.0 sends only
+ * the old names Rustybar-Rate-Limits and Rustybar-Protocol.
+ */
+export function answerHeader(headers: Headers, name: "rate-limits" | "protocol"): string | null {
+  return headers.get(`mothtrap-${name}`) ?? headers.get(`rustybar-${name}`);
+}
+
 export function retryAfterSeconds(value: string | null): number | undefined {
   if (!value) return undefined;
   if (/^\d+$/.test(value.trim())) return Number(value.trim());
@@ -60,12 +69,14 @@ export class Transport {
   closed = false;
   /** The count of items that the SDK dropped because of a rate limit. */
   dropped = 0;
+  /** The protocol version of the server, from the last answer. */
+  serverProtocol: string | undefined;
 
   constructor(private readonly options: TransportOptions) {}
 
   get endpoint(): string {
     const key = encodeURIComponent(this.options.key);
-    return `${this.options.url.replace(/\/+$/, "")}/api/ingest/v1/batch?key=${key}&protocol=1.0`;
+    return `${this.options.url.replace(/\/+$/, "")}/api/ingest/v1/batch?key=${key}&protocol=1.1`;
   }
 
   isBlocked(type: string): boolean {
@@ -201,7 +212,8 @@ export class Transport {
 
   private async handle(batch: Batch, response: Response): Promise<void> {
     const status = response.status;
-    const limited = this.block(response.headers.get("rustybar-rate-limits"));
+    this.serverProtocol = answerHeader(response.headers, "protocol") ?? this.serverProtocol;
+    const limited = this.block(answerHeader(response.headers, "rate-limits"));
     if (status === 202 || status === 422) return;
     const wait = retryAfterSeconds(response.headers.get("retry-after"));
     if (status === 429) {
@@ -217,7 +229,7 @@ export class Transport {
     try {
       code = ((await response.json()) as { error?: { code?: string } }).error?.code ?? "";
     } catch {
-      // The answer is not JSON. It is not from a rustybar server.
+      // The answer is not JSON. It is not from a Mothtrap server.
     }
     if ((status === 413 || code === "too_many_items") && batch.split && batch.items.length > 1) {
       const half = Math.ceil(batch.items.length / 2);
@@ -230,9 +242,9 @@ export class Transport {
       this.queue = [];
       const fix =
         code === "server_key_in_browser"
-          ? " Use the browser key (rbp_) in the front end, not the server key."
+          ? " Use the browser key (mtp_ or rbp_) in the front end, not the server key."
           : code === "unknown_version"
-            ? " The rustybar server is older than v0.4.0."
+            ? " The server is older than v0.4.0."
             : " Copy the current browser key from the Keys page of the project.";
       this.options.log(
         `The server refused the key (${status} ${code || "no code"}). The SDK sends nothing more.${fix}`,

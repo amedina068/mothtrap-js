@@ -1,11 +1,11 @@
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import * as Rustybar from "../src/index";
+import * as Mothtrap from "../src/index";
 import { SDK_VERSION } from "../src/version";
 import { KEYS, makeClient, sentEvents, thrown } from "./helpers";
 
 afterEach(async () => {
-  await Rustybar.close(0);
+  await Mothtrap.close(0);
 });
 
 describe("captureException", () => {
@@ -29,9 +29,9 @@ describe("captureException", () => {
     expect(event.exceptions?.[0].frames?.length).toBeGreaterThan(0);
     expect(event.request?.headers?.["User-Agent"]).toContain("jsdom");
     expect(sent[0].batch.sdk).toEqual({
-      name: "rustybar.javascript.browser",
+      name: "mothtrap.javascript.browser",
       version: SDK_VERSION,
-      packages: [{ name: "npm:@rustybar/browser", version: SDK_VERSION }],
+      packages: [{ name: "npm:@mothtrap/browser", version: SDK_VERSION }],
     });
   });
 
@@ -259,19 +259,19 @@ describe("scope and user", () => {
 describe("the global API", () => {
   test("init installs the global handlers", async () => {
     const fake = (await import("./helpers")).fakeFetch();
-    const client = Rustybar.init({
+    const client = Mothtrap.init({
       url: "https://errors.example.com",
       key: KEYS.browser,
       fetch: fake.fetch,
     });
-    expect(Rustybar.getClient()).toBe(client);
+    expect(Mothtrap.getClient()).toBe(client);
     const error = new Error("from onerror");
     window.dispatchEvent(new ErrorEvent("error", { error, message: error.message }));
     const reason = new Error("from a promise");
     const rejection = new Event("unhandledrejection") as PromiseRejectionEvent;
     Object.defineProperty(rejection, "reason", { value: reason });
     window.dispatchEvent(rejection);
-    await Rustybar.flush(1000);
+    await Mothtrap.flush(1000);
     const events = fake.sent.flatMap((s) => s.batch.items.map((i) => i.data));
     expect(events.map((e) => e.exceptions?.[0].mechanism)).toEqual([
       { type: "onerror", handled: false },
@@ -281,7 +281,7 @@ describe("the global API", () => {
 
   test("an error event with no error object gets a synthetic stack", async () => {
     const fake = (await import("./helpers")).fakeFetch();
-    Rustybar.init({ url: "https://errors.example.com", key: KEYS.browser, fetch: fake.fetch });
+    Mothtrap.init({ url: "https://errors.example.com", key: KEYS.browser, fetch: fake.fetch });
     window.dispatchEvent(
       new ErrorEvent("error", {
         message: "Script error.",
@@ -290,7 +290,7 @@ describe("the global API", () => {
         colno: 9,
       }),
     );
-    await Rustybar.flush(1000);
+    await Mothtrap.flush(1000);
     const event = fake.sent[0].batch.items[0].data;
     expect(event.exceptions?.[0].message).toBe("Script error.");
     expect(event.exceptions?.[0].frames?.[0]).toMatchObject({
@@ -301,39 +301,50 @@ describe("the global API", () => {
   });
 
   test("the functions do nothing before init", () => {
-    expect(Rustybar.captureException(new Error("x"))).toBeUndefined();
-    expect(Rustybar.captureMessage("x")).toBeUndefined();
+    expect(Mothtrap.captureException(new Error("x"))).toBeUndefined();
+    expect(Mothtrap.captureMessage("x")).toBeUndefined();
     expect(() => {
-      Rustybar.addBreadcrumb({ message: "x" });
-      Rustybar.setUser({ id: 1 });
-      Rustybar.setTag("a", "b");
-      Rustybar.setTags({ a: "b" });
-      Rustybar.setContext("a", {});
-      Rustybar.setExtra("a", 1);
-      Rustybar.setFingerprint(["a"]);
-      Rustybar.setTransaction("a");
+      Mothtrap.addBreadcrumb({ message: "x" });
+      Mothtrap.setUser({ id: 1 });
+      Mothtrap.setTag("a", "b");
+      Mothtrap.setTags({ a: "b" });
+      Mothtrap.setContext("a", {});
+      Mothtrap.setExtra("a", 1);
+      Mothtrap.setFingerprint(["a"]);
+      Mothtrap.setTransaction("a");
     }).not.toThrow();
   });
 
   test("enabled false gives no client", () => {
     expect(
-      Rustybar.init({ url: "https://errors.example.com", key: KEYS.browser, enabled: false }),
+      Mothtrap.init({ url: "https://errors.example.com", key: KEYS.browser, enabled: false }),
     ).toBeUndefined();
   });
 
-  test("a server key turns the SDK off: one error and no request (J3)", async () => {
+  test.each([
+    ["mts_", "mts_0123456789abcdef0123456789abcdef"],
+    ["rbs_", "rbs_0123456789abcdef0123456789abcdef"],
+  ])("a server key (%s) turns the SDK off: one error and no request (J3)", async (_, key) => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
-    const { client, sent } = makeClient({ key: KEYS.server });
+    const { client, sent } = makeClient({ key });
     expect(client.enabled).toBe(false);
     expect(client.captureException(thrown("one"))).toBeUndefined();
     expect(client.captureMessage("two")).toBeUndefined();
     client.transport.flushQueue(true);
     await client.flush(100);
     expect(sent).toHaveLength(0);
-    const logged = error.mock.calls.filter((call) => String(call[0]).startsWith("[rustybar]"));
+    const logged = error.mock.calls.filter((call) => String(call[0]).startsWith("[mothtrap]"));
     expect(logged).toHaveLength(1);
     expect(String(logged[0][0])).toContain("server key");
   });
+
+  test.each(["mtp_fedcba9876543210fedcba9876543210", "rbp_fedcba9876543210fedcba9876543210"])(
+    "the browser key %s turns the SDK on",
+    (key) => {
+      const { client } = makeClient({ key });
+      expect(client.enabled).toBe(true);
+    },
+  );
 
   test("init with a server key installs no handler and sends nothing (J3)", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
@@ -343,11 +354,11 @@ describe("the global API", () => {
       return new Response("{}", { status: 202 });
     }) as typeof globalThis.fetch;
     const original = console.warn;
-    const client = Rustybar.init({ url: "https://errors.example.com", key: KEYS.server, fetch });
+    const client = Mothtrap.init({ url: "https://errors.example.com", key: KEYS.server, fetch });
     expect(client?.enabled).toBe(false);
     expect(console.warn).toBe(original);
-    Rustybar.captureException(new Error("x"));
-    await Rustybar.flush(100);
+    Mothtrap.captureException(new Error("x"));
+    await Mothtrap.flush(100);
     expect(calls).toHaveLength(0);
   });
 });

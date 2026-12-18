@@ -2,11 +2,11 @@
 import {
   addBreadcrumb,
   captureException,
-  createRustybar,
+  createMothtrap,
   flush,
   setContext,
   setTag,
-} from "@rustybar/vue";
+} from "@mothtrap/vue";
 import { createApp, defineComponent, h } from "vue";
 
 const CheckoutForm = defineComponent({
@@ -29,7 +29,7 @@ function start(env, root, configure = () => {}) {
   const app = createApp(root);
   configure(app);
   app.use(
-    createRustybar({
+    createMothtrap({
       url: env.url,
       key: env.browserKey,
       release: env.release,
@@ -65,6 +65,12 @@ const scenarios = {
     setTag("contract", "yes");
     setContext("order", { id: 7 });
     captureException(new Error("contract breadcrumbs_context"));
+    await flush(5000);
+  },
+
+  async protocol_header(env) {
+    start(env, { render: () => h("p", "ok") });
+    captureException(new Error("contract protocol_header"));
     await flush(5000);
   },
 };
