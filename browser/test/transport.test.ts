@@ -233,8 +233,10 @@ describe("retries", () => {
 describe("refusals", () => {
   for (const [status, code] of [
     [401, "missing_key"],
+    [403, "invalid_key"],
     [403, "key_disabled"],
     [403, "server_key_in_browser"],
+    [403, "origin_not_allowed"],
     [404, "unknown_version"],
   ] as const) {
     test(`${status} ${code} turns the client off and logs one error`, async () => {
@@ -271,6 +273,115 @@ describe("refusals", () => {
     client.captureMessage("one");
     expect(await client.flush(1000)).toBe(true);
     expect(sent).toHaveLength(1);
+  });
+});
+
+describe("origin_not_allowed (PROTOCOL.md, section 4)", () => {
+  const refused = { status: 403, body: { error: { code: "origin_not_allowed" } } };
+  const queueOf = (client: ReturnType<typeof makeClient>["client"]) =>
+    (client.transport as unknown as { queue: unknown[] }).queue;
+
+  test("one send, then the client is off, the queue is empty and later captures send nothing", async () => {
+    vi.useFakeTimers();
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { client, sent } = makeClient({}, [refused]);
+    client.captureMessage("one");
+    client.transport.flushQueue();
+    client.captureMessage("two");
+    expect(queueOf(client)).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(sent).toHaveLength(1);
+    expect(client.enabled).toBe(false);
+    expect(queueOf(client)).toHaveLength(0);
+    expect(client.captureMessage("three")).toBeUndefined();
+    expect(client.captureException(new Error("four"))).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(sent).toHaveLength(1);
+    expect(error).toHaveBeenCalledTimes(1);
+  });
+
+  test("the console error names the page origin and the Keys page", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { client } = makeClient({}, [refused]);
+    client.captureMessage("one");
+    await client.flush(1000);
+    expect(error).toHaveBeenCalledTimes(1);
+    const message = String(error.mock.calls[0][0]);
+    expect(message).toContain("origin_not_allowed");
+    expect(message).toContain(location.origin);
+    expect(message).toContain("Keys page of Mothtrap");
+    expect(message).not.toContain("Copy the current browser key");
+  });
+
+  test("two batches in flight log one error", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { client, sent } = makeClient({}, [refused, refused]);
+    for (let n = 0; n < 40; n++) client.captureMessage(`m${n}`);
+    await client.flush(1000);
+    expect(sent).toHaveLength(2);
+    expect(client.enabled).toBe(false);
+    expect(error).toHaveBeenCalledTimes(1);
+  });
+
+  test("a refused keepalive request on page hide turns the client off", async () => {
+    const beacon = vi.fn(() => true);
+    Object.defineProperty(navigator, "sendBeacon", { value: beacon, configurable: true });
+    try {
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      const { client, sent } = makeClient({}, [refused]);
+      client.install();
+      client.captureMessage("last words");
+      window.dispatchEvent(new Event("pagehide"));
+      await vi.waitFor(() => expect(client.enabled).toBe(false));
+      expect(sent).toHaveLength(1);
+      expect(beacon).not.toHaveBeenCalled();
+      expect(error).toHaveBeenCalledTimes(1);
+      expect(String(error.mock.calls[0][0])).toContain(location.origin);
+      client.captureMessage("after");
+      window.dispatchEvent(new Event("pagehide"));
+      await client.close(0);
+      expect(sent).toHaveLength(1);
+    } finally {
+      delete (navigator as { sendBeacon?: unknown }).sendBeacon;
+    }
+  });
+
+  test("403 with another code keeps the key message", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { client, sent } = makeClient({}, [
+      { status: 403, body: { error: { code: "invalid_key" } } },
+    ]);
+    client.captureMessage("one");
+    await client.flush(1000);
+    client.captureMessage("two");
+    await client.flush(1000);
+    expect(sent).toHaveLength(1);
+    expect(client.enabled).toBe(false);
+    expect(error).toHaveBeenCalledTimes(1);
+    const message = String(error.mock.calls[0][0]);
+    expect(message).toContain("403 invalid_key");
+    expect(message).toContain("Copy the current browser key");
+    expect(message).not.toContain(location.origin);
+  });
+
+  test("a preflight that the server refuses is a network error, and the retry limit stops it", async () => {
+    // compress adds Content-Encoding, so the browser sends a preflight. A
+    // refused origin fails the preflight, and fetch rejects. The gzip streams
+    // do not run with fake timers, so the jitter is 0 ms.
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    const offline = () => new TypeError("Failed to fetch");
+    const { client, sent } = makeClient({ compress: true }, [
+      offline(),
+      offline(),
+      offline(),
+      offline(),
+      offline(),
+    ]);
+    client.captureMessage("x");
+    await client.flush(2000);
+    expect(sent).toHaveLength(4);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(sent).toHaveLength(4);
   });
 });
 

@@ -74,7 +74,7 @@ The browser key is public by design. Each visitor of your page can read it. Thus
 
 The server v0.4.0 and later also limits each client address that sends with a browser key. The default is 100 events each minute for each address. An IPv6 address counts with its /64 network. The administrator of the server changes this limit with `MOTHTRAP_BROWSER_RATE_LIMIT`. Before Mothtrap v0.5.0, the name was `RUSTYBAR_BROWSER_RATE_LIMIT`.
 
-Coming in Mothtrap v0.6: a list of allowed origins for each browser key, on the Keys page. Mothtrap v0.5 has no such list and accepts a browser key from each origin.
+Mothtrap v0.6 and later can limit a browser key to a list of allowed origins. To set the list, click Edit on the key on the Keys page. If the origin of the page is not in the list, the server answers `403 origin_not_allowed`. Then the SDK sends nothing more on this page and logs one error with the origin of the page. Mothtrap v0.5 has no such list and accepts a browser key from each origin.
 
 A server older than Mothtrap v0.5.0 gives keys with the old prefixes: `rbp_` for a browser key and `rbs_` for a server key. These keys keep working. The SDK accepts a browser key with `mtp_` or `rbp_`.
 
@@ -181,11 +181,13 @@ The SDK logs the error code of a refusal to the console. Each code has its fix:
 | `invalid_key` | The key is not known, or it was rotated. | Copy the current browser key from the Keys page. |
 | `key_disabled` | The key is disabled. | Turn on the key on the Keys page, or use another key. |
 | `server_key_in_browser` | The page uses the server key (`mts_` or `rbs_`). | Use the browser key. Rotate the server key, because it is now public. |
-| `origin_not_allowed` | Mothtrap v0.6 and later only. The origin of the page is not in the list of allowed origins of the key. | Add the origin to the key on the Keys page. |
+| `origin_not_allowed` | Mothtrap v0.6 and later only. The origin of the page is not in the list of allowed origins of the key. | Add the origin to the key on the Keys page. The console error gives the origin. |
 | `unknown_version` | The server is older than v0.4.0. | Upgrade the server. |
 | `rate_limited` | The project, the key or the client address is over its rate limit. | The SDK waits and sends again. Raise the limit of the key on the Keys page, or use `sampleRate`. |
 
-After a refusal of the key (`401`, `403`, `404` or `405`), the SDK sends nothing more on this page.
+After a refusal of the key or the origin (`401`, `403`, `404` or `405`), the SDK drops the events that wait to send. Then it sends nothing more on this page.
+
+The option `compress` makes the browser send a preflight. If the key has a list of allowed origins and the origin of the page is not in it, the server refuses the preflight. Then the browser shows a CORS error, and the SDK sees a network error, not `origin_not_allowed`. The SDK sends the batch again at most 3 times, then drops it. To see the code, remove `compress`.
 
 ## License
 
