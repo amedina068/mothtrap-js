@@ -10,10 +10,10 @@ const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, "../../..");
 const scenario = process.argv[2];
 const env = {
-  url: process.env.RUSTYBAR_URL,
-  browserKey: process.env.RUSTYBAR_BROWSER_KEY,
-  release: process.env.RUSTYBAR_RELEASE,
-  environment: process.env.RUSTYBAR_ENVIRONMENT,
+  url: process.env.MOTHTRAP_URL,
+  browserKey: process.env.MOTHTRAP_BROWSER_KEY,
+  release: process.env.MOTHTRAP_RELEASE,
+  environment: process.env.MOTHTRAP_ENVIRONMENT,
 };
 
 // Resolve Vue and Inertia from the JS workspace, so that one copy of Vue runs.

@@ -43,11 +43,12 @@ const MAX_WAIT_SECONDS = 3600;
 const now = () => Date.now();
 
 /**
- * The rate limit header of the answer. A server older than Mothtrap v0.5.0
- * sends only the old name Rustybar-Rate-Limits.
+ * A header of the answer by its new name, or by its old name when the answer
+ * does not have the new name. A server older than Mothtrap v0.5.0 sends only
+ * the old names Rustybar-Rate-Limits and Rustybar-Protocol.
  */
-export function rateLimitsHeader(headers: Headers): string | null {
-  return headers.get("mothtrap-rate-limits") ?? headers.get("rustybar-rate-limits");
+export function answerHeader(headers: Headers, name: "rate-limits" | "protocol"): string | null {
+  return headers.get(`mothtrap-${name}`) ?? headers.get(`rustybar-${name}`);
 }
 
 export function retryAfterSeconds(value: string | null): number | undefined {
@@ -68,12 +69,14 @@ export class Transport {
   closed = false;
   /** The count of items that the SDK dropped because of a rate limit. */
   dropped = 0;
+  /** The protocol version of the server, from the last answer. */
+  serverProtocol: string | undefined;
 
   constructor(private readonly options: TransportOptions) {}
 
   get endpoint(): string {
     const key = encodeURIComponent(this.options.key);
-    return `${this.options.url.replace(/\/+$/, "")}/api/ingest/v1/batch?key=${key}&protocol=1.0`;
+    return `${this.options.url.replace(/\/+$/, "")}/api/ingest/v1/batch?key=${key}&protocol=1.1`;
   }
 
   isBlocked(type: string): boolean {
@@ -209,7 +212,8 @@ export class Transport {
 
   private async handle(batch: Batch, response: Response): Promise<void> {
     const status = response.status;
-    const limited = this.block(rateLimitsHeader(response.headers));
+    this.serverProtocol = answerHeader(response.headers, "protocol") ?? this.serverProtocol;
+    const limited = this.block(answerHeader(response.headers, "rate-limits"));
     if (status === 202 || status === 422) return;
     const wait = retryAfterSeconds(response.headers.get("retry-after"));
     if (status === 429) {

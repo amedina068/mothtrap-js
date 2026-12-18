@@ -6,7 +6,7 @@ Mothtrap (formerly rustybar) is a self-hosted error tracker. This package is the
 
 | SDK | Protocol | Oldest server |
 |---|---|---|
-| 0.2.0 | 1.0 | v0.4.0 |
+| 0.2.0 | 1.1 | v0.4.0 |
 
 - Vue 3.3 and later.
 - Inertia (`@inertiajs/vue3`) 1, 2 and 3, as an option.

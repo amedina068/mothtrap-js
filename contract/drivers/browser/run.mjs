@@ -9,13 +9,13 @@ const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, "../../..");
 const scenario = process.argv[2];
 const env = {
-  url: process.env.RUSTYBAR_URL,
-  downUrl: process.env.RUSTYBAR_DOWN_URL,
-  browserKey: process.env.RUSTYBAR_BROWSER_KEY,
-  serverKey: process.env.RUSTYBAR_SERVER_KEY,
-  disabledKey: process.env.RUSTYBAR_DISABLED_BROWSER_KEY,
-  release: process.env.RUSTYBAR_RELEASE,
-  environment: process.env.RUSTYBAR_ENVIRONMENT,
+  url: process.env.MOTHTRAP_URL,
+  downUrl: process.env.MOTHTRAP_DOWN_URL,
+  browserKey: process.env.MOTHTRAP_BROWSER_KEY,
+  serverKey: process.env.MOTHTRAP_SERVER_KEY,
+  disabledKey: process.env.MOTHTRAP_DISABLED_BROWSER_KEY,
+  release: process.env.MOTHTRAP_RELEASE,
+  environment: process.env.MOTHTRAP_ENVIRONMENT,
 };
 
 const bundle = join(here, "static/bundle/app.js");

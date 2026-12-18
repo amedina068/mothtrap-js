@@ -11,7 +11,7 @@ import {
 } from "../src/index";
 import { SDK_VERSION } from "../src/version";
 
-const KEY = "rbp_fedcba9876543210fedcba9876543210";
+const KEY = "mtp_fedcba9876543210fedcba9876543210";
 
 afterEach(async () => {
   await close(0);

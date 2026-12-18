@@ -4,7 +4,7 @@ import { fakeFetch } from "../../browser/test/helpers";
 import { captureMessage, close, getClient, init } from "../src/index";
 import { instrumentInertia } from "../src/inertia";
 
-const KEY = "rbp_fedcba9876543210fedcba9876543210";
+const KEY = "mtp_fedcba9876543210fedcba9876543210";
 let stop: (() => void) | undefined;
 
 afterEach(async () => {

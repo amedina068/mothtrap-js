@@ -15,6 +15,8 @@ All notable changes to `@rustybar/browser` are in this file. The format is based
 
 ### Added
 
+- The SDK speaks protocol 1.1. The request has `protocol=1.1` in the query. The request has no custom header, so it stays a "simple" request with no preflight, and it works with each server from v0.4.0.
+- The SDK reads the protocol version of the server from `Mothtrap-Protocol`, or from the old name `Rustybar-Protocol`.
 - The SDK reads the rate limit header `Mothtrap-Rate-Limits`. If the answer does not have it, the SDK reads the old name `Rustybar-Rate-Limits`. A server older than Mothtrap v0.5.0 sends only the old name.
 - A server key with the prefix `mts_` turns the SDK off, the same as a key with `rbs_`. The SDK accepts a browser key with `mtp_` or `rbp_`.
 

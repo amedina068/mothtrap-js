@@ -201,6 +201,20 @@ const scenarios = {
     }
   },
 
+  async unsupported_type_legacy_header(env) {
+    start(env);
+    for (const n of [1, 2]) {
+      Mothtrap.captureMessage(`Type ${n}`);
+      await Mothtrap.flush(3000);
+    }
+  },
+
+  async protocol_header(env) {
+    start(env);
+    Mothtrap.captureMessage("Protocol check");
+    await Mothtrap.flush(5000);
+  },
+
   async invalid_key(env) {
     start(env, { key: env.disabledKey });
     for (const n of [1, 2, 3]) {

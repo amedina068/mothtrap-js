@@ -61,6 +61,16 @@ describe("the reference server", () => {
     ]);
   });
 
+  test("a browser key with the old prefix rbp_ still works", async () => {
+    const c = client({ key: KEYS.legacyBrowser });
+    c.captureMessage("legacy");
+    expect(await c.flush(2000)).toBe(true);
+    const requests = await control("requests");
+    expect(requests).toHaveLength(1);
+    expect(requests[0].status).toBe(202);
+    expect(c.enabled).toBe(true);
+  });
+
   test("a disabled key turns the client off after one request", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const c = client({ key: KEYS.disabledBrowser });

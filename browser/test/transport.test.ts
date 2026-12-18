@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { rateLimitsHeader, retryAfterSeconds } from "../src/transport";
+import { answerHeader, retryAfterSeconds } from "../src/transport";
 import { makeClient } from "./helpers";
 
 afterEach(() => {
@@ -13,7 +13,7 @@ describe("the request", () => {
     await client.flush(1000);
     expect(sent).toHaveLength(1);
     expect(sent[0].url).toBe(
-      "https://errors.example.com/api/ingest/v1/batch?key=rbp_fedcba9876543210fedcba9876543210&protocol=1.0",
+      "https://errors.example.com/api/ingest/v1/batch?key=mtp_fedcba9876543210fedcba9876543210&protocol=1.1",
     );
     expect(sent[0].init).toMatchObject({
       method: "POST",
@@ -179,10 +179,23 @@ describe("retries", () => {
       "mothtrap-rate-limits": "10::key:rate_limited",
       "rustybar-rate-limits": "20::key:rate_limited",
     });
-    expect(rateLimitsHeader(both)).toBe("10::key:rate_limited");
+    expect(answerHeader(both, "rate-limits")).toBe("10::key:rate_limited");
     const old = new Headers({ "rustybar-rate-limits": "20::key:rate_limited" });
-    expect(rateLimitsHeader(old)).toBe("20::key:rate_limited");
-    expect(rateLimitsHeader(new Headers())).toBeNull();
+    expect(answerHeader(old, "rate-limits")).toBe("20::key:rate_limited");
+    expect(answerHeader(new Headers(), "rate-limits")).toBeNull();
+  });
+
+  test("the SDK reads Mothtrap-Protocol, or Rustybar-Protocol from an older server", async () => {
+    const { client } = makeClient({}, [
+      { status: 202, headers: { "mothtrap-protocol": "1.1", "rustybar-protocol": "1.1" } },
+      { status: 202, headers: { "rustybar-protocol": "1.0" } },
+    ]);
+    client.captureMessage("one");
+    await client.flush(1000);
+    expect(client.transport.serverProtocol).toBe("1.1");
+    client.captureMessage("two");
+    await client.flush(1000);
+    expect(client.transport.serverProtocol).toBe("1.0");
   });
 
   test("an unsupported type stops that type for the time of the entry", async () => {

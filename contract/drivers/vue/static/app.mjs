@@ -67,6 +67,12 @@ const scenarios = {
     captureException(new Error("contract breadcrumbs_context"));
     await flush(5000);
   },
+
+  async protocol_header(env) {
+    start(env, { render: () => h("p", "ok") });
+    captureException(new Error("contract protocol_header"));
+    await flush(5000);
+  },
 };
 
 window.runScenario = async (name, env) => {

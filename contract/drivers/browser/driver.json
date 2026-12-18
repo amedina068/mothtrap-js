@@ -24,6 +24,7 @@
     "retry_limit",
     "rate_limit",
     "unsupported_type",
+    "unsupported_type_legacy_header",
     "invalid_key",
     "too_large",
     "payload_budget",
@@ -31,6 +32,7 @@
     "browser_pagehide",
     "browser_bundle_hash",
     "server_key_in_browser",
-    "sdk_never_throws"
+    "sdk_never_throws",
+    "protocol_header"
   ]
 }

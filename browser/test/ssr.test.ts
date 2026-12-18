@@ -7,7 +7,7 @@ test("the import and init touch no window on a server", async () => {
   expect(
     Mothtrap.init({
       url: "https://errors.example.com",
-      key: "rbp_fedcba9876543210fedcba9876543210",
+      key: "mtp_fedcba9876543210fedcba9876543210",
     }),
   ).toBeUndefined();
   expect(Mothtrap.captureException(new Error("x"))).toBeUndefined();

@@ -6,7 +6,7 @@ import { renderToString } from "vue/server-renderer";
 import { createMothtrap, getClient } from "../src/index";
 import { instrumentInertia } from "../src/inertia";
 
-const options = { url: "https://errors.example.com", key: "rbp_fedcba9876543210fedcba9876543210" };
+const options = { url: "https://errors.example.com", key: "mtp_fedcba9876543210fedcba9876543210" };
 
 const Checkout = defineComponent({
   name: "Checkout",

@@ -8,7 +8,7 @@ For a Vue 3 app, use [`@mothtrap/vue`](https://github.com/amedina068/mothtrap-js
 
 | SDK | Protocol | Oldest server |
 |---|---|---|
-| 0.2.0 | 1.0 | v0.4.0 |
+| 0.2.0 | 1.1 | v0.4.0 |
 
 The SDK works in the browsers that have `fetch` and `Promise`: Chrome, Edge, Firefox and Safari of the last 5 years. The default entry is about 7 KiB with gzip.
 
@@ -147,7 +147,7 @@ Mothtrap.captureMessage("Order {order} failed", "error", { params: { order: 42 }
 ## How the SDK sends
 
 - The SDK name in each batch is `mothtrap.javascript.browser`, with the package `npm:@mothtrap/browser`. `@mothtrap/vue` sends its own name.
-- One `POST` to `/api/ingest/v1/batch?key=mtp_...&protocol=1.0` with `Content-Type: text/plain;charset=UTF-8` and `credentials: "omit"`. This is a "simple" request, so the browser sends no preflight.
+- One `POST` to `/api/ingest/v1/batch?key=mtp_...&protocol=1.1` with `Content-Type: text/plain;charset=UTF-8` and `credentials: "omit"`. This is a "simple" request, so the browser sends no preflight. The protocol version is in the query, not in a `Mothtrap-Protocol` header, because a custom header makes a preflight. A server older than Mothtrap v0.5.0 does not allow that header in its preflight answer.
 - The SDK collects events and sends them together: after 20 events, or 5 seconds after the first event, or when the page goes away.
 - When the page goes away (`pagehide`, or `visibilitychange` to hidden), the SDK sends with `keepalive`. The browser limits keepalive bodies to 64 KiB, so the SDK sends at most 60 KiB and drops the oldest events over that size. If the browser refuses the keepalive request, the SDK sends the body with `navigator.sendBeacon`.
 - After a network error or `408`, `500`, `502`, `503` or `504`, the SDK waits and sends the same batch again, at most 3 times. The wait is random, up to 1, 2 and then 4 seconds. A retry keeps the event ids, so the server stores each event one time.

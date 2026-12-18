@@ -34,10 +34,12 @@ export function expectValidBatch(batch: unknown): void {
   expect(valid).toBe(true);
 }
 
+/** The test keys of the reference server. The legacy key has the old prefix. */
 export const KEYS = {
-  server: "rbs_0123456789abcdef0123456789abcdef",
-  browser: "rbp_fedcba9876543210fedcba9876543210",
-  disabledBrowser: "rbp_dddddddddddddddddddddddddddddddd",
+  server: "mts_0123456789abcdef0123456789abcdef",
+  browser: "mtp_fedcba9876543210fedcba9876543210",
+  disabledBrowser: "mtp_dddddddddddddddddddddddddddddddd",
+  legacyBrowser: "rbp_fedcba9876543210fedcba9876543210",
 };
 
 export interface Sent {
