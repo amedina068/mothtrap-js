@@ -2,6 +2,12 @@
 
 All notable changes to `@rustybar/vue` are in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The package uses [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-18
+
+### Changed
+
+- The package uses `@mothtrap/browser` 0.3.0. The SDK turns off for the page when Mothtrap v0.6 or later answers `403 origin_not_allowed`. The browser key then has a list of allowed origins, and the origin of the page is not in it. The SDK logs one error and does not retry.
+
 ## [0.2.0] - 2026-12-17
 
 ### Changed

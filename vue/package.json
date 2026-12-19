@@ -1,6 +1,6 @@
 {
   "name": "@mothtrap/vue",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "The Mothtrap SDK for Vue 3: the error handler, the component context and an Inertia helper.",
   "keywords": [
     "mothtrap",
@@ -60,7 +60,7 @@
     "check:package": "publint --strict"
   },
   "dependencies": {
-    "@mothtrap/browser": "0.2.0"
+    "@mothtrap/browser": "0.3.0"
   },
   "peerDependencies": {
     "@inertiajs/vue3": ">=1.0.0",
