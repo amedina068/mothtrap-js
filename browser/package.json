@@ -1,6 +1,6 @@
 {
   "name": "@mothtrap/browser",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "The Mothtrap SDK for browsers: errors, messages and breadcrumbs to a self-hosted Mothtrap instance.",
   "keywords": [
     "mothtrap",

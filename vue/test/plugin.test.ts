@@ -84,7 +84,7 @@ describe("the error handler", () => {
       integrations: ["vue.error_handler"],
       packages: [
         { name: "npm:@mothtrap/vue", version: SDK_VERSION },
-        { name: "npm:@mothtrap/browser", version: "0.2.0" },
+        { name: "npm:@mothtrap/browser", version: SDK_VERSION },
       ],
     });
     expect(error).toHaveBeenCalledTimes(1);

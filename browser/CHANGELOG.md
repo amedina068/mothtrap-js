@@ -4,10 +4,16 @@ All notable changes to `@rustybar/browser` are in this file. The format is based
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-18
+
 ### Added
 
 - The SDK handles `403 origin_not_allowed` from Mothtrap v0.6 and later. The browser key has a list of allowed origins, and the origin of the page is not in it. The SDK turns off for this page, drops the events that wait to send and does not retry. It logs one error with the origin of the page and tells you to add the origin on the Keys page of Mothtrap. A server older than v0.6.0 never sends this code.
 - The SDK reads the answer of the `keepalive` request on page hide. A refusal of the key or the origin turns the SDK off, as after a normal request. `sendBeacon` gives no answer.
+
+### Changed
+
+- The contract suite uses the `mothtrap-protocol` tag `protocol-v1.2.0` (`.protocol-ref`), and the browser driver runs the scenario `browser_origin_not_allowed`.
 
 ## [0.2.0] - 2026-12-17
 
