@@ -275,6 +275,16 @@ const scenarios = {
     }
   },
 
+  // The origin key allows only https://allowed.example and its subdomains.
+  // The page origin is http://127.0.0.1:<port>, so the server refuses it.
+  async browser_origin_not_allowed(env) {
+    start(env, { key: env.originKey });
+    for (const n of [1, 2, 3]) {
+      Mothtrap.captureException(makeError(`origin ${n}`));
+      await Mothtrap.flush(3000);
+    }
+  },
+
   async sdk_never_throws(env) {
     const timeout = 2000;
     const cases = [];

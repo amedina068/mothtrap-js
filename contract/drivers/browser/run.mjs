@@ -14,6 +14,7 @@ const env = {
   browserKey: process.env.MOTHTRAP_BROWSER_KEY,
   serverKey: process.env.MOTHTRAP_SERVER_KEY,
   disabledKey: process.env.MOTHTRAP_DISABLED_BROWSER_KEY,
+  originKey: process.env.MOTHTRAP_ORIGIN_BROWSER_KEY,
   release: process.env.MOTHTRAP_RELEASE,
   environment: process.env.MOTHTRAP_ENVIRONMENT,
 };
