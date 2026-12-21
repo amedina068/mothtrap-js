@@ -24,6 +24,18 @@ const budgets = [
     label: "@mothtrap/vue/inertia (ESM)",
     optional: true,
   },
+  {
+    file: "react/dist/index.js",
+    limit: 2 * KIB,
+    label: "@mothtrap/react (ESM, on top of the browser SDK)",
+    optional: true,
+  },
+  {
+    file: "react/dist/inertia.js",
+    limit: 1 * KIB,
+    label: "@mothtrap/react/inertia (ESM)",
+    optional: true,
+  },
 ];
 
 let failed = false;

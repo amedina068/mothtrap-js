@@ -1,0 +1,81 @@
+{
+  "name": "@mothtrap/react",
+  "version": "0.3.0",
+  "description": "The Mothtrap SDK for React: an error boundary, the React 19 root error handlers and an Inertia helper.",
+  "keywords": [
+    "mothtrap",
+    "error-tracking",
+    "errors",
+    "react",
+    "inertia",
+    "sdk"
+  ],
+  "license": "MIT",
+  "author": "Alejandro Medina (https://amedina.me)",
+  "homepage": "https://github.com/amedina068/mothtrap-js/tree/main/react#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/amedina068/mothtrap-js.git",
+    "directory": "react"
+  },
+  "bugs": "https://github.com/amedina068/mothtrap-js/issues",
+  "type": "module",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./inertia": {
+      "import": {
+        "types": "./dist/inertia.d.ts",
+        "default": "./dist/inertia.js"
+      },
+      "require": {
+        "types": "./dist/inertia.d.cts",
+        "default": "./dist/inertia.cjs"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.cts",
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p test",
+    "check:package": "publint --strict"
+  },
+  "dependencies": {
+    "@mothtrap/browser": "0.3.0"
+  },
+  "peerDependencies": {
+    "@inertiajs/react": ">=1.0.0",
+    "react": ">=18.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@inertiajs/react": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@inertiajs/react": "^3.11.0",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  }
+}

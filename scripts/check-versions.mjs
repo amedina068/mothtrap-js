@@ -1,9 +1,12 @@
 #!/usr/bin/env node
-// Makes sure that both packages have the same version in each place, and that
-// each CHANGELOG has a section for it.
+// Makes sure that all the packages have the same version in each place, and
+// that each CHANGELOG has a section for it.
 //
 //   node scripts/check-versions.mjs          checks that the versions match
 //   node scripts/check-versions.mjs 0.2.0    checks the version for a release
+//
+// A new package has no released section in its CHANGELOG until its first
+// release. Without a version argument, its CHANGELOG needs only "## [Unreleased]".
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,6 +20,7 @@ const match = (path, pattern) => {
 };
 
 const vue = JSON.parse(read("vue/package.json"));
+const react = JSON.parse(read("react/package.json"));
 const places = [
   ["browser/package.json", JSON.parse(read("browser/package.json")).version],
   ["browser/src/version.ts", match("browser/src/version.ts", /SDK_VERSION = "([^"]+)"/)],
@@ -26,10 +30,17 @@ const places = [
     "the dependency of vue/package.json on @mothtrap/browser",
     vue.dependencies["@mothtrap/browser"],
   ],
+  ["react/package.json", react.version],
+  ["react/src/version.ts", match("react/src/version.ts", /SDK_VERSION = "([^"]+)"/)],
+  [
+    "the dependency of react/package.json on @mothtrap/browser",
+    react.dependencies["@mothtrap/browser"],
+  ],
 ];
-const changelogs = ["browser/CHANGELOG.md", "vue/CHANGELOG.md"];
+const changelogs = ["browser/CHANGELOG.md", "vue/CHANGELOG.md", "react/CHANGELOG.md"];
 
-const expected = process.argv[2] ?? places[0][1];
+const release = process.argv[2];
+const expected = release ?? places[0][1];
 let failed = false;
 for (const [place, version] of places) {
   if (version !== expected) {
@@ -38,7 +49,10 @@ for (const [place, version] of places) {
   }
 }
 for (const path of changelogs) {
-  if (!read(path).includes(`## [${expected}]`)) {
+  const text = read(path);
+  const unreleasedPackage = !/^## \[\d/m.test(text) && text.includes("## [Unreleased]");
+  if (!release && unreleasedPackage) continue;
+  if (!text.includes(`## [${expected}]`)) {
     console.error(`${path} has no section "## [${expected}]".`);
     failed = true;
   }

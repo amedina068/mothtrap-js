@@ -2,12 +2,13 @@
   "name": "mothtrap-js",
   "private": true,
   "version": "0.3.0",
-  "description": "The npm workspaces of the Mothtrap JavaScript SDKs: @mothtrap/browser and @mothtrap/vue.",
+  "description": "The npm workspaces of the Mothtrap JavaScript SDKs: @mothtrap/browser, @mothtrap/vue and @mothtrap/react.",
   "license": "MIT",
   "type": "module",
   "workspaces": [
     "browser",
-    "vue"
+    "vue",
+    "react"
   ],
   "engines": {
     "node": ">=22.12"
@@ -32,6 +33,8 @@
     "jsdom": "^31.3.0",
     "playwright": "^1.66.0",
     "publint": "^0.3.25",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
     "tsdown": "^0.23.10",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
