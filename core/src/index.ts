@@ -6,6 +6,7 @@ export { byteLength, cutString, isSensitiveKey, normalize, normalizeMap } from "
 export { parseStack, toExceptions } from "./stack";
 export {
   answerHeader,
+  type Body,
   errorCode,
   type Item,
   retryAfterSeconds,

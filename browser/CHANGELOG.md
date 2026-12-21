@@ -10,7 +10,7 @@ All notable changes to `@rustybar/browser` are in this file. The format is based
 
 ### Changed
 
-- The code that does not use the browser moved to the private workspace `core`, so `@mothtrap/node` can use the same code. The build bundles this code, so the package has no new dependency. The API and the behavior do not change. The build is 0.08 KiB larger (gzip).
+- The code that does not use the browser moved to the private workspace `core`, so `@mothtrap/node` can use the same code. The build bundles this code, so the package has no new dependency. The API and the behavior do not change. The build is 0.10 KiB larger (gzip).
 
 ## [0.3.0] - 2026-12-18
 

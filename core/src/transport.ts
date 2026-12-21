@@ -9,6 +9,9 @@
 import { byteLength } from "./serialize";
 import type { MothtrapEvent, SdkInfo } from "./types";
 
+/** A request body, for example a string or bytes. */
+export type Body = NonNullable<RequestInit["body"]>;
+
 export interface Item {
   type: string;
   id: string;
@@ -29,7 +32,7 @@ export interface TransportOptions {
   /** More fields for fetch, for example credentials. */
   init?: RequestInit;
   /** Compresses a body with gzip. Returns undefined to send the body as it is. */
-  compress?: (body: string) => Promise<BodyInit | undefined>;
+  compress?: (body: string) => Promise<Body | undefined>;
   sdk: SdkInfo;
   timeout: number;
   fetch: typeof fetch;
@@ -179,7 +182,7 @@ export class Transport {
     try {
       const headers = { ...this.options.headers };
       const text = this.body(batch.items);
-      let body: BodyInit = text;
+      let body: Body = text;
       const compressed = await this.options.compress?.(text);
       if (compressed !== undefined) {
         body = compressed;

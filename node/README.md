@@ -1,0 +1,281 @@
+# @mothtrap/node
+
+Mothtrap (formerly rustybar) is a self-hosted error tracker. This package is the Mothtrap SDK for Node.js. It sends errors, messages and breadcrumbs from a Node app to a self-hosted [Mothtrap](https://github.com/amedina068/mothtrap) instance.
+
+Mothtrap v0.9.0 stops the support of the Sentry SDKs. A Node app that used `@sentry/node` with Mothtrap uses this package.
+
+## Support
+
+| SDK | Protocol | Oldest server |
+|---|---|---|
+| Next release (not on npm yet) | 1.1 | v0.4.0 |
+
+- Node 18 and later. The SDK uses the `fetch` of Node and has no dependencies.
+- ES modules and CommonJS.
+- Express and Connect middleware, and `node:http`. The helpers need no framework package.
+
+## Install
+
+```sh
+npm install @mothtrap/node
+```
+
+## Quick start
+
+1. Open the project in Mothtrap. Open the Keys page.
+2. Copy the server key (`mts_...`).
+3. Set the environment variables of the app:
+
+   ```dotenv
+   MOTHTRAP_URL=https://errors.example.com
+   MOTHTRAP_KEY=mts_...
+   MOTHTRAP_RELEASE=shop@2.4.0
+   ```
+
+4. Start the SDK before the other code of the app:
+
+   ```js
+   import * as Mothtrap from "@mothtrap/node";
+
+   Mothtrap.init();
+   ```
+
+   With CommonJS, use `const Mothtrap = require("@mothtrap/node");`.
+
+5. Send a test message:
+
+   ```js
+   Mothtrap.captureMessage("Mothtrap works", "info");
+   ```
+
+The SDK reads `MOTHTRAP_URL`, `MOTHTRAP_KEY`, `MOTHTRAP_ENVIRONMENT` and `MOTHTRAP_RELEASE`. The options of `init` have a higher priority than the variables.
+
+CAUTION: The server key is a secret. Keep it in the environment of the server. Do not put it into a front-end bundle. A web page uses the browser key (`mtp_...`) with `@mothtrap/browser`.
+
+## Express
+
+Add `requestHandler()` before the routes and `errorHandler()` after the routes:
+
+```js
+import express from "express";
+import * as Mothtrap from "@mothtrap/node";
+
+Mothtrap.init();
+
+const app = express();
+app.use(Mothtrap.requestHandler());
+app.use(express.json());
+
+app.get("/orders/:id", async (req, res) => {
+  Mothtrap.setUser({ id: req.user.id });
+  Mothtrap.addBreadcrumb({ category: "orders", message: "Load the order" });
+  res.json(await loadOrder(req.params.id));
+});
+
+// After the routes, before your own error middleware.
+app.use(Mothtrap.errorHandler());
+app.use((error, req, res, next) => {
+  res.status(500).send("Something failed.");
+});
+
+app.listen(3000);
+```
+
+- `requestHandler()` runs each request in its own scope. The user, the tags and the breadcrumbs of one request do not go into the events of another request.
+- `errorHandler()` sends the error with the request data. Then it gives the error to the next error middleware.
+- By default, `errorHandler()` sends an error with no HTTP status or with a status of 500 or more. It does not send an error with a 4xx status. To change this rule, give `shouldHandle`:
+
+  ```js
+  app.use(Mothtrap.errorHandler({ shouldHandle: (error) => error.status !== 404 }));
+  ```
+
+## node:http
+
+Wrap the request listener with `wrapRequestHandler`:
+
+```js
+import { createServer } from "node:http";
+import * as Mothtrap from "@mothtrap/node";
+
+Mothtrap.init();
+
+const server = createServer(
+  Mothtrap.wrapRequestHandler(async (req, res) => {
+    res.end(await render(req));
+  }),
+);
+server.listen(3000);
+```
+
+The listener runs in its own scope that holds the request. If the listener throws an error, or returns a promise that rejects, the SDK sends the error with the request data. Then the wrapper throws the error again, so the behavior of the app does not change.
+
+## Queue jobs and tasks
+
+Run each job in its own scope with `withScope`:
+
+```js
+worker.process(async (job) =>
+  Mothtrap.withScope(async () => {
+    Mothtrap.setTransaction(job.name);
+    Mothtrap.setContext("job", { name: job.name, id: job.id, attempts: job.attemptsMade });
+    await handle(job);
+  }),
+);
+```
+
+The breadcrumbs, the user, the tags and the contexts that the job sets stay in its scope, also in its async work. They do not go into the events of another job.
+
+## The API
+
+| Function | Effect |
+|---|---|
+| `init(options?)` | Starts the SDK and installs the process handlers. Returns the client, or `undefined` with `enabled: false`. A second call replaces the first client. |
+| `captureException(error, context?)` | Sends an error. Returns the event id, or `undefined` when the SDK dropped it. |
+| `captureMessage(text, level?, context?)` | Sends a message. The default level is `info`. |
+| `addBreadcrumb(breadcrumb)` | Adds a breadcrumb: `{ type, category, message, level, data }`. |
+| `setUser(user \| null)` | Sets the user: `{ id, email, username, name, data }`. |
+| `setTag(key, value)`, `setTags(tags)` | Sets tags. A tag key has at most 64 characters, a value at most 200. |
+| `setContext(name, object \| null)` | Sets a context, for example `setContext("order", { id: 7 })`. |
+| `setExtra(key, value)` | Sets free-form data. |
+| `setFingerprint(parts \| null)` | Sets the grouping override. `{{ default }}` means the default hash. |
+| `setTransaction(name \| null)` | Sets the transaction, for example the route or the job name. |
+| `withScope(callback)` | Runs the callback in a copy of the current scope. Returns the value of the callback. |
+| `requestHandler()` | Express or Connect middleware. Each request gets its own scope with the request data. |
+| `errorHandler(options?)` | Express error middleware. Sends the error with the request data. The option is `shouldHandle(error)`. |
+| `wrapRequestHandler(handler)` | Wraps a request listener of `node:http`. |
+| `flush(timeoutMs?)` | Sends the queue now. Resolves `true` when nothing waits to send. |
+| `close(timeoutMs?)` | Sends the queue, then removes the process handlers. |
+| `getClient()` | Returns the current client (`NodeClient`). |
+| `isInApp(path)` | Tells if a frame path is in-app by the rule of the server. |
+| `parseStack(stack)` | Parses a stack trace into frames, newest first. |
+
+A call before `init`, or after `close`, does nothing.
+
+`context` of a capture can have `level`, `tags`, `extra`, `contexts`, `fingerprint` and `mechanism`. For `captureMessage`, it can also have `params`, the values of the `{placeholders}`:
+
+```js
+Mothtrap.captureMessage("Order {order} failed", "error", { params: { order: 42 } });
+// message.formatted: "Order 42 failed"
+// message.template:  "Order {order} failed"
+```
+
+## Options
+
+| Option | Default | Effect |
+|---|---|---|
+| `url` | `MOTHTRAP_URL` | The base URL of the Mothtrap instance. It must start with `https://`. The SDK accepts `http://` only for an internal host (see "HTTPS and internal hosts"). A URL with a user name or a password is not valid. |
+| `key` | `MOTHTRAP_KEY` | The server key of the project (`mts_...`). A key from before the rename starts with `rbs_` and stays valid. |
+| `environment` | `MOTHTRAP_ENVIRONMENT`, else `NODE_ENV`, else `production` | The environment of the events. |
+| `release` | `MOTHTRAP_RELEASE` | The release of the events, for example a git SHA or `shop@2.4.0`. |
+| `dist` | none | The build of the release. |
+| `serverName` | the host name | The `server_name` of the events. `false` sends no `server_name`. |
+| `sampleRate` | `1` | The share of events to send, from 0 to 1. |
+| `beforeSend` | none | `(event, hint) => event \| null`. Changes or drops each event. `hint.originalException` is the error. |
+| `beforeBreadcrumb` | none | `(breadcrumb) => breadcrumb \| null`. Changes or drops each breadcrumb. |
+| `ignoreErrors` | `[]` | Strings or patterns. The SDK drops an error when `"Type: message"` contains the string or matches the pattern. |
+| `maxBreadcrumbs` | `50` | The breadcrumbs that each scope keeps. The maximum is 100. |
+| `sendUserEmail` | `false` | Sends `user.email`. |
+| `sendUserName` | `false` | Sends `user.username` and `user.name`. |
+| `sendUserIp` | `false` | Sends `user.ip_address`: the client address of the request (`req.ip` of Express, else the socket address), and the `X-Forwarded-For` header. |
+| `requestBody` | `never` | `never`, `small` (10 KiB or less) or `always` (64 KiB or less). The SDK reads the parsed body (`req.body`, for example from `express.json()`). A file upload or a binary body is never sent. |
+| `requestHeaders` | `[]` | More header names to send. See "Privacy defaults" for the default list. |
+| `inAppInclude`, `inAppExclude` | `[]` | Path prefixes, absolute or relative to `projectRoot`. A frame that matches gets `in_app`. With no match, the frame has no `in_app`, and the server applies its rule. |
+| `projectRoot` | `process.cwd()` | `file` of a frame is relative to this folder. |
+| `contextLines` | `5` | The source lines before and after each frame line, from 0 to 5. |
+| `globalHandlers` | `true` | Installs the `uncaughtException` and `unhandledRejection` handlers. |
+| `exitMode` | `node` | What the SDK does after an uncaught error. See "Uncaught errors and the exit". |
+| `shutdownTimeout` | `2000` | The time limit of the send before the process exits, in milliseconds. |
+| `compress` | `true` | Compresses a body larger than 1 KiB with gzip. |
+| `maxQueueSize` | `100` | The most events that wait to send. When the queue is full, the SDK drops a new event. |
+| `timeout` | `5000` | The time limit of one request, in milliseconds. |
+| `scrub` | `true` | Replaces the values of sensitive keys (`password`, `token`, `secret`, `cookie`, `session` and more) with `[Filtered]`. See "Privacy defaults". |
+| `enabled` | `true` | `false` turns off all sends, for tests. |
+| `debug` | `false` | Logs each capture, each dropped event and each answer of the server to the console. The logs never show the key. |
+
+## Privacy defaults
+
+The SDK sends little personal data by default:
+
+- `user` has only `id`. The email, the names and the IP address need an option.
+- `request.headers` has only these headers: `Accept`, `Accept-Language`, `Content-Type`, `Content-Length`, `Host`, `Origin`, `Referer`, `User-Agent` and `X-Request-Id`. `X-Forwarded-For` needs `sendUserIp`, or its name in `requestHeaders`.
+- `Authorization`, `Cookie`, `Set-Cookie` and `Proxy-Authorization` are never sent unless you add them by name. With `scrub`, their values are still `[Filtered]`.
+- No cookies. No request body (`body_omitted` is `policy`). The URL has no query string and no fragment.
+- With `scrub`, these values become `[Filtered]`: the value of a sensitive key in the query, the body, extra, contexts, `user.data` and breadcrumb data, and a bearer token, a Mothtrap key, a JSON Web Token or a URL password in the source lines.
+- No environment variables, no local variables and no frame arguments.
+
+The server also applies its PII rules to each event.
+
+## What the SDK sends
+
+- Errors that the app does not catch: `uncaughtException` (level `fatal`, `mechanism.type` `onuncaughtexception`) and `unhandledRejection` (level `error`, `mechanism.type` `onunhandledrejection`).
+- The cause chain of an error (`error.cause`), newest first, at most 10.
+- The stack frames, newest first: the function, `abs_path`, `file` relative to `projectRoot`, the line and the column. A `file://` URL of an ES module becomes a path.
+- The source lines around the line of a frame, read from disk. The SDK reads them only for an in-app frame: not for `node_modules`, not for the Node internals (`node:`). A file larger than 1 MiB gets no source lines. A line has at most 1,024 characters.
+- `server_name` (the host name) and the contexts `runtime` (`node` and its version), `os` (the name and the kernel version) and `app` (the start time and the memory of the process).
+- The request data in a scope of `requestHandler`, `errorHandler` or `wrapRequestHandler`: the method, the URL, the query, the headers of the allow list and the body by the body policy.
+- `trace.trace_id` and `trace.parent_span_id` from the W3C `traceparent` header of the request.
+
+## How the SDK sends
+
+- The SDK name in each batch is `mothtrap.javascript.node`, with the package `npm:@mothtrap/node`.
+- One `POST` to `/api/ingest/v1/batch` with `Authorization: Bearer mts_...`, `Content-Type: application/json`, `Mothtrap-Protocol: 1.1` and `User-Agent: mothtrap.javascript.node/<version>`. The key is never in the URL.
+- The SDK collects events and sends them together: after 50 events, or 1 MiB of JSON, or 5 seconds after the first event.
+- The batch timer does not keep the process alive. When the event loop of Node is empty (`beforeExit`), the SDK sends the queue.
+- After a network error or `408`, `500`, `502`, `503` or `504`, the SDK waits and sends the same batch again, at most 3 times. The wait is random, up to 1, 2 and then 4 seconds. A retry keeps the event ids, so the server stores each event one time.
+- After `429`, the SDK waits for `Retry-After`, but one hour at most. Until then it drops new events. `Mothtrap-Rate-Limits` can stop one item type for a time. The SDK also reads the old names `Rustybar-Rate-Limits` and `Rustybar-Protocol` of a server older than Mothtrap v0.5.0.
+- After `413`, the SDK splits the batch in two halves one time.
+- After `401`, `403`, `404` or `405`, the SDK drops the queue and sends nothing more in this process. It logs one error with the fix.
+- The SDK never throws into the app. It logs its own errors one time to the console, with the prefix `[mothtrap]`.
+- `captureException` of the same error object two times sends it one time. Thus an error that `errorHandler` sent and that the app logs with `captureException` gives one event.
+
+## Uncaught errors and the exit
+
+A listener for `uncaughtException` or `unhandledRejection` changes the behavior of Node: Node does not exit any more. Thus the SDK does what Node does with no listener. The option `exitMode` sets this behavior:
+
+| `exitMode` | After an uncaught exception | After an unhandled rejection |
+|---|---|---|
+| `node` (default) | The SDK sends the error, prints it to stderr, sends the queue (at most `shutdownTimeout`) and exits with code 1. If the app has its own `uncaughtException` listener, the process does not exit. | The same, as with `--unhandled-rejections=throw`. If the app has its own `unhandledRejection` listener, the process does not exit. The SDK obeys the `--unhandled-rejections` flag: `strict` exits, `warn` prints a warning, `warn-with-error-code` sets the exit code to 1, `none` does nothing. |
+| `always` | The SDK sends the error and exits with code 1, also when the app has its own listener. | The same. |
+| `never` | The SDK sends the error. The process does not exit. | The same. |
+
+After an uncaught exception, the state of the process is not known. Use `never` only when another part of the app stops the process.
+
+The SDK cannot send the queue after `process.exit()`. Before you call `process.exit()`, call `await Mothtrap.flush()`.
+
+## HTTPS and internal hosts
+
+The SDK sends the key in each request. Thus the URL must start with `https://`. The SDK accepts `http://` only for an internal host:
+
+| Host | Example |
+|---|---|
+| `localhost` | `http://localhost:8000` |
+| A name with no dot, for example a Docker Compose service name | `http://mothtrap:8000` |
+| A name that ends in `.localhost`, `.test`, `.internal` or `.local` | `http://mothtrap.internal`, `http://host.docker.internal` |
+| A loopback or private IPv4 address: `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` | `http://172.18.0.5:8000` |
+| The IPv6 loopback `::1`, or a unique local IPv6 address (`fc00::/7`) | `http://[fd00::5]:8000` |
+
+A link-local address (`169.254.0.0/16`, `fe80::/10`) is not internal, because cloud metadata services use it. The SDK reads the host from the URL text only. It does no DNS lookup.
+
+## Troubleshooting
+
+The SDK logs one line for each problem, with the prefix `[mothtrap]`. Set `debug: true` to see each capture and each answer of the server.
+
+| Code or message | Cause | Fix |
+|---|---|---|
+| "The SDK has no URL or no key" | `MOTHTRAP_URL` or `MOTHTRAP_KEY` is not set. | Set both variables, or the `url` and `key` options. |
+| "The URL must start with https://" | The URL uses `http://` for a host that is not internal. | Use `https://`, or an internal host name (see "HTTPS and internal hosts"). |
+| "The URL has user info" | The URL has a user name or a password. | Remove them from the URL. |
+| `missing_key`, `malformed_key` | The key is empty or has the wrong form. | Copy the server key (`mts_` and 32 hex characters) from the Keys page. |
+| `invalid_key` | The key is not known, or it was rotated. | Copy the current server key from the Keys page. |
+| `key_disabled` | The key is disabled. | Turn on the key on the Keys page, or use another key. |
+| `server_key_in_browser` | The request had an `Origin` header. | A Node app does not send `Origin`. Look for a proxy that adds it. |
+| `unknown_version`, or a plain `404` | The server is older than v0.4.0, or the URL is wrong. | Upgrade Mothtrap, or correct `MOTHTRAP_URL`. |
+| `rate_limited` | The key is over its limit. | The SDK waits and sends again. Raise the limit of the key on the Keys page, or use `sampleRate`. |
+| "The SDK read RUSTYBAR_URL" | The app uses an old variable name. | Rename the variable to `MOTHTRAP_URL`. The old names work until Mothtrap v1.0.0. |
+| An event has few frames | Node keeps 10 frames by default. | Set `Error.stackTraceLimit = 50` at the start of the app. |
+| An event has no source lines | The frame is in `node_modules`, the file is larger than 1 MiB, or the file is not on the disk (for example a bundle with no copy of the source). | Deploy the source files, or use `inAppInclude`. |
+| Events are lost at the end of a script | The script calls `process.exit()`. | Call `await Mothtrap.flush()` before `process.exit()`. |
+
+## License
+
+MIT
