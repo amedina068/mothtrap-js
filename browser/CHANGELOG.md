@@ -4,6 +4,14 @@ All notable changes to `@rustybar/browser` are in this file. The format is based
 
 ## [Unreleased]
 
+### Added
+
+- The types have the protocol fields that a server SDK sends: `server_name` and `trace` in `MothtrapEvent`, `context` in `Frame`, and `method`, `query`, `body` and `body_omitted` in the new type `RequestData`. The new type `BaseOptions` has the options that `@mothtrap/browser` and `@mothtrap/node` share.
+
+### Changed
+
+- The code that does not use the browser moved to the private workspace `core`, so `@mothtrap/node` can use the same code. The build bundles this code, so the package has no new dependency. The API and the behavior do not change. The build is 0.08 KiB larger (gzip).
+
 ## [0.3.0] - 2026-12-18
 
 ### Added

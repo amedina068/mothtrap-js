@@ -49,5 +49,8 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit && tsc --noEmit -p test",
     "check:package": "publint --strict"
+  },
+  "devDependencies": {
+    "@mothtrap/core": "0.0.0"
   }
 }
