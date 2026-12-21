@@ -1,0 +1,399 @@
+// The Node driver of the contract suite. It runs one scenario with the build
+// of @mothtrap/node. contract/README.md of mothtrap-protocol describes what
+// each scenario does. The last line on stdout is the JSON output.
+import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const self = fileURLToPath(import.meta.url);
+const Mothtrap = await import(pathToFileURL(join(here, "../../../node/dist/index.js")).href);
+
+const scenario = process.argv[2] ?? "";
+const env = process.env;
+const output = { ok: true };
+
+/** Starts the SDK with the server key of the runner. */
+function init(options = {}) {
+  return Mothtrap.init({ key: env.MOTHTRAP_SERVER_KEY, ...options });
+}
+
+async function flush() {
+  // A long wait, so that the retries of the retry scenarios end.
+  await Mothtrap.flush(15_000);
+}
+
+/** The line of the first source line that contains the marker. */
+function lineOf(marker) {
+  const lines = readFileSync(self, "utf8").split("\n");
+  return lines.findIndex((line) => line.includes(marker) && !line.includes("lineOf(")) + 1;
+}
+
+function contractInner() {
+  throw new Error("contract frame_names"); // marker: inner
+}
+
+function contractOuter() {
+  contractInner(); // marker: outer
+}
+
+function contractFail(message) {
+  throw new Error(message);
+}
+
+/** Runs the scenario in a child process that ends with an uncaught exception. */
+function child(name) {
+  return new Promise((resolve) => {
+    const process_ = spawn(process.execPath, [self, name, "--child"], { env, stdio: "ignore" });
+    process_.on("close", (code) => resolve(code));
+  });
+}
+
+/**
+ * Serves one request with a small model of Express: requestHandler, a JSON
+ * body parser, a route that fails, and errorHandler.
+ */
+async function serveOneRequest(headers, body) {
+  const json = (req, _res, next) => {
+    let text = "";
+    req.on("data", (chunk) => {
+      text += chunk;
+    });
+    req.on("end", () => {
+      req.body = text ? JSON.parse(text) : undefined;
+      next();
+    });
+  };
+  const route = () => contractFail("contract request failed");
+  const stack = [Mothtrap.requestHandler(), json, route];
+  const onError = Mothtrap.errorHandler();
+  const server = createServer((req, res) => {
+    const fail = (error) =>
+      onError(error, req, res, () => {
+        res.statusCode = 500;
+        res.end("error");
+      });
+    const run = (index) => {
+      try {
+        stack[index]?.(req, res, (error) => (error ? fail(error) : run(index + 1)));
+      } catch (error) {
+        fail(error);
+      }
+    };
+    run(0);
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  await fetch(`http://127.0.0.1:${port}/checkout/77?coupon=summer`, {
+    method: "POST",
+    headers,
+    body,
+  });
+  server.close();
+}
+
+const scenarios = {
+  async exception_basic() {
+    if (process.argv.includes("--child")) {
+      init();
+      setTimeout(() => contractFail("contract exception_basic"), 1);
+      setInterval(() => {}, 1000);
+      return "child";
+    }
+    // The default handler exits with code 1, as Node does.
+    output.child_exit_code = await child("exception_basic");
+  },
+  async handled_exception() {
+    init();
+    try {
+      contractFail("contract handled_exception");
+    } catch (error) {
+      Mothtrap.captureException(error);
+    }
+    await flush();
+  },
+  async frame_names() {
+    init();
+    try {
+      contractOuter();
+    } catch (error) {
+      Mothtrap.captureException(error);
+    }
+    await flush();
+    output.expect = {
+      frames: [
+        { function: "contractInner", line: lineOf("marker: inner") },
+        { function: "contractOuter", line: lineOf("marker: outer") },
+      ],
+    };
+  },
+  async exception_chain() {
+    init();
+    Mothtrap.captureException(new Error("outer", { cause: new TypeError("inner") }));
+    await flush();
+  },
+  async message_template() {
+    init();
+    Mothtrap.captureMessage("Order {order} failed", "error", { params: { order: 42 } });
+    await flush();
+  },
+  async log_levels() {
+    init();
+    for (const level of ["debug", "info", "warning", "error", "critical", "fatal"]) {
+      Mothtrap.captureMessage(`A ${level} message`, level);
+    }
+    await flush();
+  },
+  async release_environment() {
+    // init reads MOTHTRAP_RELEASE and MOTHTRAP_ENVIRONMENT.
+    init();
+    Mothtrap.captureMessage("Release check");
+    await flush();
+  },
+  async user_default() {
+    init();
+    Mothtrap.setUser({ id: 42, email: "ana@example.com", name: "Ana" });
+    Mothtrap.captureMessage("User check");
+    await flush();
+  },
+  async user_opt_in() {
+    init({ sendUserEmail: true });
+    Mothtrap.setUser({ id: 42, email: "ana@example.com", name: "Ana" });
+    Mothtrap.captureMessage("User check");
+    await flush();
+  },
+  async request_allow_list() {
+    init();
+    await serveOneRequest(requestHeaders("request_allow_list"), '{"name":"Ana"}');
+    await flush();
+  },
+  async pii_server_scrub() {
+    init({ requestBody: "always" });
+    await serveOneRequest(requestHeaders("pii_server_scrub"), requestBodyWithSecret());
+    await flush();
+  },
+  async breadcrumbs_context() {
+    init();
+    Mothtrap.addBreadcrumb({ message: "first step", category: "app" });
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    Mothtrap.addBreadcrumb({ message: "second step", category: "app" });
+    Mothtrap.setTag("contract", "yes");
+    Mothtrap.setContext("order", { id: 7 });
+    Mothtrap.captureMessage("Breadcrumbs check");
+    await flush();
+  },
+  async fingerprint_override() {
+    init();
+    Mothtrap.setFingerprint(["contract-group"]);
+    Mothtrap.captureException(new Error("first"));
+    Mothtrap.captureException(new TypeError("second"));
+    await flush();
+  },
+  async dedupe() {
+    init();
+    let last;
+    for (let n = 0; n < 10; n++) {
+      try {
+        contractFail("contract dedupe");
+      } catch (error) {
+        Mothtrap.captureException(error);
+        last = error;
+      }
+    }
+    Mothtrap.captureException(last);
+    await flush();
+  },
+  async batching() {
+    init();
+    for (const n of [1, 2, 3]) Mothtrap.captureMessage(`Item ${n}`);
+    await flush();
+  },
+  async gzip() {
+    init();
+    Mothtrap.setExtra("text", "x".repeat(1000));
+    Mothtrap.setExtra("more", "y".repeat(1000));
+    Mothtrap.captureMessage("Large");
+    await flush();
+  },
+  async idempotent_retry() {
+    init();
+    Mothtrap.captureMessage("Retry me");
+    await flush();
+  },
+  async retry_5xx() {
+    init();
+    Mothtrap.captureMessage("Retry me");
+    await flush();
+  },
+  async retry_after() {
+    init();
+    Mothtrap.captureMessage("Retry me later");
+    await flush();
+  },
+  async retry_limit() {
+    init();
+    Mothtrap.captureMessage("Never accepted");
+    await flush();
+  },
+  async rate_limit() {
+    init();
+    for (const n of [1, 2, 3, 4]) {
+      Mothtrap.captureMessage(`Limited ${n}`);
+      // The 429 asks for a wait of many seconds. The driver does not wait for
+      // the retry: the process ends first, and the retry timer does not keep
+      // it alive.
+      await Mothtrap.flush(1000);
+    }
+  },
+  async unsupported_type() {
+    init();
+    for (const n of [1, 2]) {
+      Mothtrap.captureMessage(`Unsupported ${n}`);
+      await flush();
+    }
+  },
+  async unsupported_type_legacy_header() {
+    init();
+    for (const n of [1, 2]) {
+      Mothtrap.captureMessage(`Unsupported ${n}`);
+      await flush();
+    }
+  },
+  async protocol_header() {
+    init();
+    Mothtrap.captureMessage("Protocol check");
+    await flush();
+  },
+  async invalid_key() {
+    let errors = 0;
+    const error = console.error;
+    console.error = (...args) => {
+      if (String(args[0]).startsWith("[mothtrap]")) errors++;
+    };
+    init({ key: env.MOTHTRAP_DISABLED_SERVER_KEY });
+    for (const n of [1, 2, 3]) {
+      Mothtrap.captureMessage(`Disabled ${n}`);
+      await flush();
+    }
+    console.error = error;
+    output.sdk_errors = errors;
+  },
+  async too_large() {
+    init();
+    for (const n of [1, 2, 3, 4]) {
+      Mothtrap.withScope(() => {
+        Mothtrap.setExtra("a", "a".repeat(1000));
+        Mothtrap.setExtra("b", "b".repeat(1000));
+        Mothtrap.setExtra("c", "c".repeat(1000));
+        Mothtrap.captureMessage(`Large ${n}`);
+      });
+    }
+    await flush();
+  },
+  async payload_budget() {
+    init();
+    let deep = "leaf";
+    for (let n = 0; n < 20; n++) deep = { [`level${n}`]: deep };
+    const wide = {};
+    for (let n = 0; n < 2000; n++) wide[`key${n}`] = "v".repeat(2000);
+    Mothtrap.setExtra("deep", deep);
+    Mothtrap.setExtra("wide", wide);
+    Mothtrap.setExtra("long", "x".repeat(1_000_000));
+    Mothtrap.setExtra(
+      "list",
+      Array.from({ length: 10_000 }, (_, n) => n),
+    );
+    Mothtrap.captureMessage("Budget");
+    await flush();
+  },
+  async sdk_never_throws() {
+    const timeout = 1000;
+    const cases = [];
+    const error = console.error;
+    console.error = () => {};
+    for (const [name, url] of [
+      ["down", env.MOTHTRAP_DOWN_URL],
+      ["slow", env.MOTHTRAP_URL],
+      ["html", env.MOTHTRAP_URL],
+    ]) {
+      const start = Date.now();
+      let ok = true;
+      try {
+        const client = init({ url, timeout, globalHandlers: false });
+        client.captureMessage(`Never throws ${name}`);
+        await client.flush(timeout);
+        // close stops the retries, so a retry of one case does not take the
+        // fault of the next case.
+        await Mothtrap.close(0);
+      } catch {
+        ok = false;
+      }
+      cases.push({ name, ms: Date.now() - start, ok });
+    }
+    console.error = error;
+    output.timeout_ms = timeout;
+    output.cases = cases;
+  },
+  async queue_job() {
+    init();
+    const job = (name, work) =>
+      Mothtrap.withScope(async () => {
+        Mothtrap.setTransaction(name);
+        Mothtrap.setContext("job", { name, queue: "default" });
+        try {
+          await work();
+        } catch (error) {
+          Mothtrap.captureException(error, { mechanism: { type: "queue.job", handled: false } });
+        }
+      });
+    await job("FirstJob", async () => {
+      Mothtrap.addBreadcrumb({ message: "first-job-crumb", category: "queue.job" });
+      contractFail("FirstJob failed");
+    });
+    await job("SecondJob", async () => contractFail("SecondJob failed"));
+    await flush();
+  },
+  async log_no_double() {
+    init();
+    try {
+      contractFail("contract log_no_double");
+    } catch (error) {
+      // The error handler of the app reports the error. Then its logger
+      // reports the same error object. The SDK sends it one time.
+      Mothtrap.captureException(error, {
+        mechanism: { type: "app.error_handler", handled: false },
+      });
+      Mothtrap.captureException(error);
+    }
+    await flush();
+  },
+};
+
+// The secrets of the PII scenarios are here, far from the frames of the
+// request, so that the source lines of the frames do not show them.
+
+function requestHeaders(name) {
+  const secrets = {
+    Authorization: "Bearer secret-auth-token",
+    Cookie: "session=session-secret-cookie",
+    "Content-Type": "application/json",
+  };
+  if (name === "pii_server_scrub") return secrets;
+  return { ...secrets, "X-Custom": "custom", Accept: "text/html", "User-Agent": "contract" };
+}
+
+function requestBodyWithSecret() {
+  return JSON.stringify({ email: "ana@example.com", password: "hunter2-secret" });
+}
+
+const run = scenarios[scenario];
+if (!run) {
+  process.stderr.write(`Unknown scenario: ${scenario}\n`);
+  process.exit(2);
+}
+if ((await run()) !== "child") {
+  await Mothtrap.close(0);
+  console.log(JSON.stringify(output));
+}
