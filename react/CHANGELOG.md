@@ -1,0 +1,23 @@
+# Changelog
+
+All notable changes to `@mothtrap/react` are in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The package uses [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+
+- The first version of `@mothtrap/react`. It releases with `@mothtrap/browser` and `@mothtrap/vue`, with the same version.
+- `init(options)`: starts `@mothtrap/browser` with the SDK name `mothtrap.javascript.react`, the packages `npm:@mothtrap/react` and `npm:@mothtrap/browser`, and the integrations `react.error_boundary` and `react.error_handler`.
+- `ErrorBoundary`: catches the errors of its children and sends them with `mechanism.type` `react.error_boundary`. The props are `fallback` (a node or a function), `onError`, `onReset`, `tags` and `contexts`.
+- `contexts.framework` with the React version, the name of the component that failed and the React component stack (`component_stack`).
+- `withErrorBoundary(Component, options)`: wraps a component in an `ErrorBoundary`.
+- `reactErrorHandler(options)`: the options `onUncaughtError`, `onCaughtError` and `onRecoverableError` for `createRoot` and `hydrateRoot` of React 19. An error that an `ErrorBoundary` of this package caught goes to Mothtrap one time, from the boundary.
+- `instrumentInertia(router, options)` in `@mothtrap/react/inertia`: navigation breadcrumbs, the transaction from the page component, the user from the page props, and error breadcrumbs for failed visits. The code is the same as the helper of `@mothtrap/vue/inertia`.
+- SSR safety: no access to `window` at import. On the server, `init` starts nothing and the boundary renders its children.
+- The re-export of the `@mothtrap/browser` API.
+- React 18 and React 19. The tests run on both versions.
+
+### Security
+
+- The message of the `inertia.exception` breadcrumb has no query string, no fragment and no user info in its URLs. They can hold tokens.
+- The boundary sends no props and no state of a component.
