@@ -1,7 +1,7 @@
 // Automatic breadcrumbs: console, fetch, XMLHttpRequest, navigation, clicks.
 // Each patch keeps the function of the app and calls it.
 
-import { cutString, isSensitiveKey, normalize } from "./serialize";
+import { cutString, isSensitiveKey, normalize } from "@mothtrap/core";
 import type { Breadcrumb, BreadcrumbOptions, ConsoleLevel, Level } from "./types";
 
 type Add = (breadcrumb: Breadcrumb) => void;

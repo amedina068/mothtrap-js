@@ -1,0 +1,16 @@
+{
+  "name": "@mothtrap/core",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The internal code that @mothtrap/browser and @mothtrap/node share. Each SDK bundles it. It is never on npm.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "sideEffects": false,
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p test"
+  }
+}

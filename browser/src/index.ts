@@ -1,8 +1,8 @@
 import { Client } from "./client";
 import type { Breadcrumb, CaptureContext, Level, Options, User } from "./types";
 
+export { parseStack } from "@mothtrap/core";
 export { Client } from "./client";
-export { parseStack } from "./stack";
 export type * from "./types";
 export { SDK_VERSION } from "./version";
 

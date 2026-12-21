@@ -1,0 +1,162 @@
+import { readFileSync, statSync } from "node:fs";
+import { isAbsolute, relative, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { cutString, type ExceptionValue, type Frame } from "@mothtrap/core";
+
+/** A source file larger than this has no context lines. */
+export const MAX_SOURCE_BYTES: number = 1024 * 1024;
+const MAX_CACHED_FILES = 50;
+const MAX_CONTEXT_FRAMES = 50;
+
+/** A path of a stack frame as a file path: file:///app/a.mjs becomes /app/a.mjs. */
+export function framePath(raw: string): string {
+  if (!raw.startsWith("file://")) return raw;
+  try {
+    return fileURLToPath(raw);
+  } catch {
+    return raw;
+  }
+}
+
+/**
+ * The in-app rule of the Mothtrap server (docs/event-model.md, "In-app
+ * frames"). A frame of node_modules or of the Node internals is not in-app.
+ */
+export function isInApp(path: string): boolean {
+  const unix = path.replaceAll("\\", "/");
+  if (/\/(node_modules|vendor|site-packages|dist-packages)\//.test(unix)) return false;
+  if (unix.startsWith("/usr/lib/") || unix.startsWith("/usr/local/lib/")) return false;
+  return !(unix.startsWith("<") || unix.startsWith("node:"));
+}
+
+/** Reads the source lines around a line from disk. It keeps the newest 50 files. */
+export class SourceReader {
+  private readonly cache = new Map<string, string[] | null>();
+
+  context(path: string, line: number, count: number): Frame["context"] | undefined {
+    if (count <= 0 || line < 1) return undefined;
+    const lines = this.lines(path);
+    const index = line - 1;
+    if (!lines || index >= lines.length) return undefined;
+    const start = Math.max(0, index - count);
+    const context: NonNullable<Frame["context"]> = { line: lines[index]! };
+    const pre = lines.slice(start, index);
+    const post = lines.slice(index + 1, index + 1 + count);
+    if (pre.length > 0) context.pre = pre;
+    if (post.length > 0) context.post = post;
+    return context;
+  }
+
+  private lines(path: string): string[] | null {
+    if (this.cache.has(path)) {
+      const lines = this.cache.get(path) ?? null;
+      // Move the file to the end: the cache drops the oldest file first.
+      this.cache.delete(path);
+      this.cache.set(path, lines);
+      return lines;
+    }
+    let lines: string[] | null = null;
+    try {
+      const stat = statSync(path);
+      if (stat.isFile() && stat.size <= MAX_SOURCE_BYTES) {
+        lines = readFileSync(path, "utf8")
+          .split("\n")
+          .map((text) => cutString(text.replace(/\r$/, ""), 1024));
+      }
+    } catch {
+      // The file is not there or cannot be read. The frame gets no context.
+    }
+    if (this.cache.size >= MAX_CACHED_FILES) {
+      this.cache.delete(this.cache.keys().next().value as string);
+    }
+    this.cache.set(path, lines);
+    return lines;
+  }
+}
+
+/**
+ * The value patterns of the PHP SDK for free text. A source line can hold a
+ * secret, for example a token in a test file. With scrub, each match becomes
+ * [Filtered].
+ */
+const SECRET_PATTERNS: [RegExp, string][] = [
+  // The password in the user info of a URL: scheme://user:password@host.
+  [/\b([a-z][a-z0-9+.-]*:\/\/[^\s/:@]*):[^\s/@]+@/gi, "$1:[Filtered]@"],
+  // A Mothtrap key: mts_ and mtp_, or rbs_ and rbp_ from before the rename.
+  [/\b(?:mt|rb)[sp]_[0-9a-f]{32}\b/g, "[Filtered]"],
+  // A JSON Web Token.
+  [/\beyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g, "[Filtered]"],
+  // A bearer token of 8 or more characters with a digit or a symbol.
+  [/\b(bearer)\s+(?=[A-Za-z0-9._~+/=|-]*[0-9._~+/=|-])[A-Za-z0-9._~+/=|-]{8,}/gi, "$1 [Filtered]"],
+];
+
+/** Replaces the secrets of the value patterns in a line with [Filtered]. */
+export function scrubText(text: string): string {
+  let out = text;
+  for (const [pattern, replacement] of SECRET_PATTERNS) out = out.replace(pattern, replacement);
+  return out;
+}
+
+export interface FrameOptions {
+  projectRoot: string;
+  contextLines: number;
+  inAppInclude: string[];
+  inAppExclude: string[];
+  scrub: boolean;
+}
+
+function matchesPrefix(path: string, prefix: string, root: string): boolean {
+  if (path.startsWith(prefix)) return true;
+  return !isAbsolute(prefix) && path.startsWith(`${root}${sep}${prefix}`);
+}
+
+/**
+ * The explicit in-app rule of the app, or undefined when no rule matches.
+ * With no rule, the frame has no in_app and the server applies its rule.
+ */
+function explicitInApp(path: string, options: FrameOptions): boolean | undefined {
+  if (options.inAppExclude.some((prefix) => matchesPrefix(path, prefix, options.projectRoot)))
+    return false;
+  if (options.inAppInclude.some((prefix) => matchesPrefix(path, prefix, options.projectRoot)))
+    return true;
+  return undefined;
+}
+
+function scrubContext(context: NonNullable<Frame["context"]>): NonNullable<Frame["context"]> {
+  const out: NonNullable<Frame["context"]> = {};
+  if (context.pre) out.pre = context.pre.map(scrubText);
+  if (context.line !== undefined) out.line = scrubText(context.line);
+  if (context.post) out.post = context.post.map(scrubText);
+  return out;
+}
+
+/**
+ * Changes the frames of Node: a file URL becomes a path, file is relative to
+ * the project root, and an in-app frame gets its source lines.
+ */
+export function prepareFrames(
+  exceptions: ExceptionValue[],
+  options: FrameOptions,
+  reader: SourceReader,
+): void {
+  let read = 0;
+  for (const exception of exceptions) {
+    for (const frame of exception.frames ?? []) {
+      if (!frame.abs_path) continue;
+      const path = framePath(frame.abs_path);
+      frame.abs_path = path;
+      frame.file = path;
+      if (isAbsolute(path)) {
+        const local = relative(options.projectRoot, path);
+        if (local && !local.startsWith("..") && !isAbsolute(local)) frame.file = local;
+      }
+      const inApp = explicitInApp(path, options);
+      if (inApp !== undefined) frame.in_app = inApp;
+      if ((inApp ?? isInApp(path)) && isAbsolute(path) && frame.line && read < MAX_CONTEXT_FRAMES) {
+        read++;
+        const context = reader.context(path, frame.line, options.contextLines);
+        if (context) frame.context = options.scrub ? scrubContext(context) : context;
+      }
+    }
+  }
+}

@@ -49,8 +49,11 @@ function walk(value: unknown, depth: number, state: State): unknown {
     return Number.isNaN(object.getTime()) ? "Invalid Date" : object.toISOString();
   if (object instanceof Error)
     return { name: object.name, message: cutString(String(object.message)) };
-  if (typeof Node !== "undefined" && object instanceof Node) return `[${object.nodeName}]`;
-  if (typeof Window !== "undefined" && object instanceof Window) return "[Window]";
+  // The DOM types come from globalThis, so this file compiles with no DOM lib.
+  const dom = globalThis as { Node?: new () => object; Window?: new () => object };
+  if (dom.Node && object instanceof dom.Node)
+    return `[${(object as { nodeName: string }).nodeName}]`;
+  if (dom.Window && object instanceof dom.Window) return "[Window]";
   state.seen.add(object);
   try {
     if (Array.isArray(object)) {
