@@ -1,11 +1,11 @@
 # Releasing mothtrap-js
 
-`release.yml` publishes `@mothtrap/browser`, `@mothtrap/vue` and `@mothtrap/react` to npm from a tag `vX.Y.Z` on `main`. Nothing is on npm yet. The owner must do the one-time setup first. Until then, a tag runs the checks and publishes nothing.
+`release.yml` publishes `@mothtrap/browser`, `@mothtrap/vue`, `@mothtrap/react` and `@mothtrap/node` to npm from a tag `vX.Y.Z` on `main`. Nothing is on npm yet. The owner must do the one-time setup first. Until then, a tag runs the checks and publishes nothing.
 
 ## One-time setup (the owner)
 
 1. On [npmjs.com](https://www.npmjs.com), create the organization `mothtrap`. The owner decided on the scope `@mothtrap` on 2026-12-17.
-2. For each package (`@mothtrap/browser`, `@mothtrap/vue` and `@mothtrap/react`), add a trusted publisher in the package settings:
+2. For each package (`@mothtrap/browser`, `@mothtrap/vue`, `@mothtrap/react` and `@mothtrap/node`), add a trusted publisher in the package settings:
    - Provider: GitHub Actions.
    - Organization or user: `amedina068`.
    - Repository: `mothtrap-js` (the full name is `amedina068/mothtrap-js`).
@@ -24,7 +24,8 @@ The repo has no npm token. The publish job gets a short-lived token through OIDC
 ## Versions and tags
 
 - All the packages release together with one version. The tag is `vX.Y.Z`, for example `v0.2.0`.
-- A new package gets the version of the other packages. Its CHANGELOG has only `## [Unreleased]` until the next release. `@mothtrap/react` has the version `0.3.0` in its files, but it was not in the release `0.3.0`. Its first release is the next version.
+- A new package gets the version of the other packages. Its CHANGELOG has only `## [Unreleased]` until the next release. `@mothtrap/react` and `@mothtrap/node` have the version `0.3.0` in their files, but they were not in the release `0.3.0`. Their first release is the next version.
+- The workspace `core` (`@mothtrap/core`) is private. It has the code that `@mothtrap/browser` and `@mothtrap/node` share. Their builds bundle it, so it is never on npm, it needs no trusted publisher, and its version stays `0.0.0`.
 - A version with a suffix, for example `v0.2.0-beta.1`, gets the npm dist-tag `next`. Every other version gets `latest`.
 - `1.0.0` comes after two owner apps ran the SDKs in production for two weeks (`PLAN.md`, section 4).
 
@@ -35,6 +36,7 @@ The repo has no npm token. The publish job gets a short-lived token through OIDC
    - `browser/package.json` and `browser/src/version.ts`
    - `vue/package.json`, `vue/src/version.ts`, and the dependency of `@mothtrap/vue` on `@mothtrap/browser`
    - `react/package.json`, `react/src/version.ts`, and the dependency of `@mothtrap/react` on `@mothtrap/browser`
+   - `node/package.json` and `node/src/version.ts`
 3. Run `npm install` to update `package-lock.json`.
 4. In the same pull request, move the `Unreleased` entries of each CHANGELOG to a new section `## [x.y.z] - YYYY-MM-DD`.
 5. Run `node scripts/check-versions.mjs x.y.z`.
@@ -49,7 +51,7 @@ The repo has no npm token. The publish job gets a short-lived token through OIDC
 8. `release.yml` runs these jobs:
    1. `version` validates the tag name, makes sure that the tag is on `main`, and makes sure that each package has the version of the tag.
    2. `ci` and `contract` run all the checks, the tests and the contract suite.
-   3. `build` installs the dependencies with `--ignore-scripts`, builds and packs the three packages, and uploads the tarballs. It has read permission only.
+   3. `build` installs the dependencies with `--ignore-scripts`, builds and packs the four packages, and uploads the tarballs. It has read permission only.
    4. `publish` waits for the approval of the `npm` environment. Then it downloads the tarballs and runs `npm publish --provenance`. It runs only when `NPM_PUBLISH_READY` is `true`.
 9. Make a GitHub release for the tag. Copy the CHANGELOG sections into it.
 10. Add the SRI hash of the IIFE build to the GitHub release. The `<script>` snippet of the browser README tells users to get it there. Download the tarballs of the `build` job, then run these commands. The example is for `0.2.0`:

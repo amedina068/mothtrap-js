@@ -21,6 +21,7 @@ const match = (path, pattern) => {
 
 const vue = JSON.parse(read("vue/package.json"));
 const react = JSON.parse(read("react/package.json"));
+const node = JSON.parse(read("node/package.json"));
 const places = [
   ["browser/package.json", JSON.parse(read("browser/package.json")).version],
   ["browser/src/version.ts", match("browser/src/version.ts", /SDK_VERSION = "([^"]+)"/)],
@@ -36,8 +37,15 @@ const places = [
     "the dependency of react/package.json on @mothtrap/browser",
     react.dependencies["@mothtrap/browser"],
   ],
+  ["node/package.json", node.version],
+  ["node/src/version.ts", match("node/src/version.ts", /SDK_VERSION = "([^"]+)"/)],
 ];
-const changelogs = ["browser/CHANGELOG.md", "vue/CHANGELOG.md", "react/CHANGELOG.md"];
+const changelogs = [
+  "browser/CHANGELOG.md",
+  "vue/CHANGELOG.md",
+  "react/CHANGELOG.md",
+  "node/CHANGELOG.md",
+];
 
 const release = process.argv[2];
 const expected = release ?? places[0][1];

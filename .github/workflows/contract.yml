@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   suite:
-    name: Contract suite (browser, vue and react)
+    name: Contract suite (browser, vue, react and node)
     runs-on: ubuntu-latest
     steps:
       - name: Check out the code
