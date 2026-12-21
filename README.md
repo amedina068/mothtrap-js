@@ -10,10 +10,11 @@ Status: nothing is on npm yet. [`docs/RELEASING.md`](docs/RELEASING.md) lists th
 |---|---|---|
 | `@mothtrap/browser` | [`browser`](browser) | The browser core: global handlers, stack parser, breadcrumbs, transport with no preflight. |
 | `@mothtrap/vue` | [`vue`](vue) | The Vue 3 plugin and the Inertia helper. Safe for Inertia SSR. |
+| `@mothtrap/react` | [`react`](react) | The React error boundary, the React 19 root error handlers and the Inertia helper. Safe for Inertia SSR. Not released yet: it comes with the next version. |
 
 Each package README has the install steps, all the options, the privacy defaults and the troubleshooting list.
 
-The two packages are npm workspaces in one repo. They release together with one version.
+The packages are npm workspaces in one repo. They release together with one version.
 
 The protocol, the reference server and the contract suite are in [mothtrap-protocol](https://github.com/amedina068/mothtrap-protocol). The PHP SDKs are in [mothtrap-php](https://github.com/amedina068/mothtrap-php) and [mothtrap-laravel](https://github.com/amedina068/mothtrap-laravel).
 
@@ -41,7 +42,9 @@ npm run protocol
 | Tests | `npm test` |
 | Contract suite | `npm run contract` |
 
-The contract suite runs the `browser` and `vue` drivers of `contract/drivers/` against the scenarios of the pinned protocol tag. The drivers use Playwright with Chromium. Run `npx playwright install chromium`, or set `PW_EXECUTABLE_PATH` to a local Chromium or Chrome.
+The contract suite runs the `browser`, `vue` and `react` drivers of `contract/drivers/` against the scenarios of the pinned protocol tag. The drivers use Playwright with Chromium. Run `npx playwright install chromium`, or set `PW_EXECUTABLE_PATH` to a local Chromium or Chrome.
+
+The tests of `@mothtrap/react` run on React 19 and on React 18. React 19 is a devDependency of `react/`. React 18 is a devDependency of the root package, because npm cannot install two versions of React for one workspace.
 
 To test against a local checkout of mothtrap-protocol, replace `.mothtrap-protocol` with a symbolic link to that checkout.
 

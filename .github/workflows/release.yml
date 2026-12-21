@@ -1,16 +1,16 @@
-# Releases both packages from a tag vX.Y.Z on main. docs/RELEASING.md
+# Releases all the packages from a tag vX.Y.Z on main. docs/RELEASING.md
 # describes the steps.
 #
 # The build job has no write permission and no OIDC token. It installs the
-# dependencies with --ignore-scripts, builds and packs the two packages, and
+# dependencies with --ignore-scripts, builds and packs the three packages, and
 # uploads the tarballs. The publish job runs no install and no build. It
 # downloads the tarballs and publishes them with npm trusted publishing and
 # provenance. It runs only when the repository variable NPM_PUBLISH_READY is
 # "true", and the npm environment can require an approval.
 #
-# The packages are @mothtrap/browser and @mothtrap/vue. The trusted publisher
-# on npm is the repo amedina068/mothtrap-js, the workflow release.yml and the
-# environment npm.
+# The packages are @mothtrap/browser, @mothtrap/vue and @mothtrap/react. The
+# trusted publisher on npm is the repo amedina068/mothtrap-js, the workflow
+# release.yml and the environment npm.
 
 name: Release
 
@@ -103,7 +103,7 @@ jobs:
       - name: Pack the packages
         run: |
           mkdir packages
-          npm pack --workspace browser --workspace vue --pack-destination packages
+          npm pack --workspace browser --workspace vue --workspace react --pack-destination packages
           ls -l packages
 
       - name: Upload the tarballs
@@ -153,3 +153,4 @@ jobs:
           fi
           npm publish "packages/mothtrap-browser-$VERSION.tgz" --provenance --access public --tag "$dist_tag"
           npm publish "packages/mothtrap-vue-$VERSION.tgz" --provenance --access public --tag "$dist_tag"
+          npm publish "packages/mothtrap-react-$VERSION.tgz" --provenance --access public --tag "$dist_tag"
