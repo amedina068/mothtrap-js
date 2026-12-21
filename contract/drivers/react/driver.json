@@ -1,0 +1,12 @@
+{
+  "name": "react",
+  "kind": "browser",
+  "description": "A React 19 page with @mothtrap/react (a production bundle) in Chromium, plus an Inertia SSR render in Node.",
+  "setup": [
+    ["npm", "ci", "--no-audit", "--no-fund"],
+    ["npm", "run", "build"],
+    ["node", "contract/drivers/react/bundle.mjs"]
+  ],
+  "command": ["node", "contract/drivers/react/run.mjs"],
+  "scenarios": ["exception_basic", "breadcrumbs_context", "inertia_ssr", "protocol_header"]
+}
