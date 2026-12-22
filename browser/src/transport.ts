@@ -47,7 +47,7 @@ export class BrowserTransport extends Transport {
   constructor(options: BrowserTransportOptions) {
     const key = encodeURIComponent(options.key);
     super({
-      endpoint: `${options.url.replace(/\/+$/, "")}/api/ingest/v1/batch?key=${key}&protocol=1.1`,
+      endpoint: `${options.url.replace(/\/+$/, "")}/api/ingest/v1/batch?key=${key}&protocol=1.3`,
       headers: { "Content-Type": "text/plain;charset=UTF-8" },
       init: { credentials: "omit", mode: "cors" },
       ...(options.compress && typeof CompressionStream !== "undefined" ? { compress: gzip } : {}),

@@ -13,7 +13,7 @@ describe("the request", () => {
     await client.flush(1000);
     expect(sent).toHaveLength(1);
     expect(sent[0].url).toBe(
-      "https://errors.example.com/api/ingest/v1/batch?key=mtp_fedcba9876543210fedcba9876543210&protocol=1.1",
+      "https://errors.example.com/api/ingest/v1/batch?key=mtp_fedcba9876543210fedcba9876543210&protocol=1.3",
     );
     expect(sent[0].init).toMatchObject({
       method: "POST",

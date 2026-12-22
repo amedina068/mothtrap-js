@@ -15,6 +15,7 @@ All notable changes to `@mothtrap/react` are in this file. The format is based o
 - `instrumentInertia(router, options)` in `@mothtrap/react/inertia`: navigation breadcrumbs, the transaction from the page component, the user from the page props, and error breadcrumbs for failed visits. The code is the same as the helper of `@mothtrap/vue/inertia`.
 - SSR safety: no access to `window` at import. On the server, `init` starts nothing and the boundary renders its children.
 - The re-export of the `@mothtrap/browser` API.
+- Protocol 1.3 from `@mothtrap/browser`: an event holds the cause of an error and the members of an `AggregateError` as a tree of linked errors.
 - React 18 and React 19. The tests run on both versions.
 
 ### Security

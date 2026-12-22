@@ -48,7 +48,7 @@ describe("the reference server", () => {
     expect(requests[0].status).toBe(202);
     expect(requests[0].schema_errors).toBeUndefined();
     expect(requests[0].key_source).toBe("header");
-    expect(requests[0].headers["mothtrap-protocol"]).toBe("1.1");
+    expect(requests[0].headers["mothtrap-protocol"]).toBe("1.3");
     expect(requests[0].response.accepted).toBe(3);
     const events = await reference.control("events");
     expect(events[0].data).toMatchObject({
@@ -62,6 +62,35 @@ describe("the reference server", () => {
       },
       trace: { trace_id: "0af7651916cd43dd8448eb211c80319c" },
     });
+  });
+
+  test("it accepts the exception tree of protocol 1.3", async () => {
+    const c = client();
+    c.captureException(
+      new AggregateError([new Error("first", { cause: new Error("root") }), "second"], "group", {
+        cause: new TypeError("group cause"),
+      }),
+    );
+    expect(await c.flush(3000)).toBe(true);
+    const [request] = await reference.control("requests");
+    expect(request.status).toBe(202);
+    expect(request.schema_errors).toBeUndefined();
+    const [event] = await reference.control("events");
+    expect(
+      event.data.exceptions.map((e: { mechanism: Record<string, unknown> }) => [
+        e.mechanism.source,
+        e.mechanism.exception_id,
+        e.mechanism.parent_id,
+      ]),
+    ).toEqual([
+      [undefined, 0, undefined],
+      ["errors[0]", 1, 0],
+      ["cause", 2, 1],
+      ["errors[1]", 3, 0],
+      ["cause", 4, 0],
+    ]);
+    expect(event.data.exceptions[0].mechanism.is_exception_group).toBe(true);
+    expect(event.data.exceptions[3].mechanism.synthetic).toBe(true);
   });
 
   test("a body larger than 1 KiB goes with gzip and the server reads it", async () => {

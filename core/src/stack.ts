@@ -79,38 +79,51 @@ function describe(value: unknown, scrub: boolean): string {
   }
 }
 
-/** The exception and its causes, newest first. */
+/**
+ * The exception and its linked exceptions (PROTOCOL.md, section 10, "Linked
+ * exceptions and exception groups"). The walk is depth first: the exception,
+ * then each member of an AggregateError, then the cause. With more than one
+ * exception, each one has an `exception_id`, and each linked exception has
+ * the type `chained`, a `parent_id` and a `source`.
+ */
 export function toExceptions(error: unknown, mechanism: Mechanism, scrub = true): ExceptionValue[] {
   const out: ExceptionValue[] = [];
   const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (
-    out.length < MAX_CHAIN &&
-    current !== undefined &&
-    current !== null &&
-    !seen.has(current)
-  ) {
-    seen.add(current);
+  const walk = (value: unknown, link: Mechanism): void => {
+    if (out.length >= MAX_CHAIN || value === undefined || value === null || seen.has(value)) return;
+    seen.add(value);
+    const id = out.length;
+    link.exception_id = id;
     if (
-      current instanceof Error ||
-      (typeof current === "object" && "stack" in current && "message" in current)
+      !(value instanceof Error) &&
+      !(typeof value === "object" && "stack" in value && "message" in value)
     ) {
-      const err = current as Error;
-      out.push({
-        type: cut(err.name || err.constructor?.name || "Error", 256),
-        message: cut(String(err.message ?? ""), 8192),
-        frames: parseStack(err.stack),
-      });
-      current = (err as { cause?: unknown }).cause;
-    } else {
       out.push({
         type: "Error",
-        message: cut(`Non-Error value: ${describe(current, scrub)}`, 8192),
-        mechanism: { ...mechanism, synthetic: true },
+        message: cut(`Non-Error value: ${describe(value, scrub)}`, 8192),
+        mechanism: { ...link, synthetic: true },
       });
-      break;
+      return;
     }
-  }
-  if (out[0]) out[0].mechanism = { ...mechanism, ...out[0].mechanism };
+    const err = value as Error & { cause?: unknown; errors?: unknown };
+    // AggregateError is ES2021, and the browser build targets ES2020.
+    const group = typeof AggregateError === "function" && err instanceof AggregateError;
+    if (group) link.is_exception_group = true;
+    out.push({
+      type: cut(err.name || err.constructor?.name || "Error", 256),
+      message: cut(String(err.message ?? ""), 8192),
+      mechanism: link,
+      frames: parseStack(err.stack),
+    });
+    if (group && Array.isArray(err.errors)) {
+      err.errors.forEach((member, index) => {
+        walk(member, { type: "chained", source: `errors[${index}]`, parent_id: id });
+      });
+    }
+    walk(err.cause, { type: "chained", source: "cause", parent_id: id });
+  };
+  walk(error, { ...mechanism });
+  // With one exception, the list is not a tree, so the SDK omits the id.
+  if (out.length === 1) delete out[0]!.mechanism!.exception_id;
   return out;
 }

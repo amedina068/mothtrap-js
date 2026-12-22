@@ -6,10 +6,16 @@ All notable changes to `@rustybar/browser` are in this file. The format is based
 
 ### Added
 
+- The SDK speaks protocol 1.3 (`protocol=1.3` in the query). An event with linked errors holds them as a tree (PROTOCOL.md, section 10). Each linked error has `mechanism.type` `chained`, `exception_id`, `parent_id` and `source`. The source of a cause is `cause`.
+- The SDK sends the members of an `AggregateError`, with the source `errors[<index>]`. The `AggregateError` has `mechanism.is_exception_group` true, also with no members. The list keeps the first 10 errors of a depth-first walk.
+- The types have the protocol 1.3 fields of `Mechanism`: `source`, `exception_id`, `parent_id` and `is_exception_group`.
 - The types have the protocol fields that a server SDK sends: `server_name` and `trace` in `MothtrapEvent`, `context` in `Frame`, and `method`, `query`, `body` and `body_omitted` in the new type `RequestData`. The new type `BaseOptions` has the options that `@mothtrap/browser` and `@mothtrap/node` share.
 
 ### Changed
 
+- A cause that is not an `Error` is now a linked error with `mechanism.type` `chained` and `synthetic` true. Before, it had a copy of the mechanism of the first error.
+- The contract suite uses the `mothtrap-protocol` tag `protocol-v1.3.0` (`.protocol-ref`). The browser driver runs the scenarios `exception_chain_source` and `exception_group`.
+- The build is 0.11 KiB larger (gzip), because of the AggregateError members and the 1.3 fields.
 - The code that does not use the browser moved to the private workspace `core`, so `@mothtrap/node` can use the same code. The build bundles this code, so the package has no new dependency. The API and the behavior do not change. The build is 0.10 KiB larger (gzip).
 
 ## [0.3.0] - 2026-12-18
