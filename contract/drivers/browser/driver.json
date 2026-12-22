@@ -35,5 +35,6 @@
     "browser_origin_not_allowed",
     "sdk_never_throws",
     "protocol_header"
-  ]
+  ],
+  "capabilities": ["exception_source", "exception_group"]
 }

@@ -134,6 +134,29 @@ const scenarios = {
     Mothtrap.captureException(new Error("outer", { cause: new TypeError("inner") }));
     await flush();
   },
+  async exception_chain_source() {
+    init();
+    const chains = [
+      { message: "contract exception_chain_source one", sources: ["cause"] },
+      { message: "contract exception_chain_source two", sources: ["cause", "cause"] },
+    ];
+    for (const chain of chains) {
+      let error;
+      chain.sources.forEach((_, index) => {
+        error = new Error(`cause ${index}`, { cause: error });
+      });
+      Mothtrap.captureException(new Error(chain.message, { cause: error }));
+    }
+    await flush();
+    output.expect = { chains };
+  },
+  async exception_group() {
+    init();
+    Mothtrap.captureException(
+      new AggregateError([new Error("first"), new TypeError("second")], "contract group"),
+    );
+    await flush();
+  },
   async message_template() {
     init();
     Mothtrap.captureMessage("Order {order} failed", "error", { params: { order: 42 } });

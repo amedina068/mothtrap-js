@@ -1,5 +1,7 @@
 import { describe, expect, test } from "vitest";
+import { exceptionTreeErrors } from "../../.mothtrap-protocol/contract/server/server.mjs";
 import { parseStack, toExceptions } from "../src/stack";
+import type { ExceptionValue } from "../src/types";
 
 describe("parseStack", () => {
   test("V8 frames, newest first", () => {
@@ -128,7 +130,19 @@ describe("parseStack", () => {
 });
 
 describe("toExceptions", () => {
-  test("the cause chain is newest first", () => {
+  // The tree rules of PROTOCOL.md, section 10, as the reference server checks them.
+  const valid = (exceptions: ExceptionValue[]) =>
+    expect(exceptionTreeErrors({ exceptions })).toEqual([]);
+  const links = (exceptions: ExceptionValue[]) =>
+    exceptions.map((e) => [e.message, e.mechanism?.source, e.mechanism?.parent_id]);
+
+  test("one exception has no source, no exception_id and no parent_id", () => {
+    const list = toExceptions(new Error("alone"), { type: "generic", handled: true });
+    expect(list).toHaveLength(1);
+    expect(list[0].mechanism).toEqual({ type: "generic", handled: true });
+  });
+
+  test("the cause chain is newest first, with the 1.3 fields", () => {
     const inner = new TypeError("inner");
     const outer = new Error("outer", { cause: inner });
     const list = toExceptions(outer, { type: "generic", handled: true });
@@ -136,21 +150,136 @@ describe("toExceptions", () => {
       ["Error", "outer"],
       ["TypeError", "inner"],
     ]);
-    expect(list[0].mechanism).toEqual({ type: "generic", handled: true });
-    expect(list[1].mechanism).toBeUndefined();
+    expect(list[0].mechanism).toEqual({ type: "generic", handled: true, exception_id: 0 });
+    expect(list[1].mechanism).toEqual({
+      type: "chained",
+      source: "cause",
+      exception_id: 1,
+      parent_id: 0,
+    });
+    valid(list);
+  });
+
+  test("the mechanism of the caller does not change", () => {
+    const mechanism = { type: "generic" };
+    toExceptions(new Error("a", { cause: new Error("b") }), mechanism);
+    expect(mechanism).toEqual({ type: "generic" });
+  });
+
+  test("an AggregateError is a group, and its members come in the order of the group", () => {
+    const group = new AggregateError([new Error("first"), new RangeError("second")], "group");
+    const list = toExceptions(group, { type: "onerror", handled: false });
+    expect(list[0].mechanism).toEqual({
+      type: "onerror",
+      handled: false,
+      exception_id: 0,
+      is_exception_group: true,
+    });
+    expect(list[0].type).toBe("AggregateError");
+    expect(links(list)).toEqual([
+      ["group", undefined, undefined],
+      ["first", "errors[0]", 0],
+      ["second", "errors[1]", 0],
+    ]);
+    expect(list[1].mechanism?.type).toBe("chained");
+    valid(list);
+  });
+
+  test("the walk is depth first: the members, then the cause", () => {
+    const group = new AggregateError(
+      [new Error("first", { cause: new Error("first cause") }), new Error("second")],
+      "group",
+      { cause: new Error("group cause") },
+    );
+    const list = toExceptions(group, { type: "generic" });
+    expect(links(list)).toEqual([
+      ["group", undefined, undefined],
+      ["first", "errors[0]", 0],
+      ["first cause", "cause", 1],
+      ["second", "errors[1]", 0],
+      ["group cause", "cause", 0],
+    ]);
+    expect(list.map((e) => e.mechanism?.exception_id)).toEqual([0, 1, 2, 3, 4]);
+    valid(list);
+  });
+
+  test("a group in a cause is also a group", () => {
+    const list = toExceptions(
+      new Error("outer", { cause: new AggregateError([new Error("member")], "inner group") }),
+      { type: "generic" },
+    );
+    expect(list[1].mechanism).toMatchObject({ source: "cause", is_exception_group: true });
+    expect(links(list)[2]).toEqual(["member", "errors[0]", 1]);
+    valid(list);
+  });
+
+  test("a group with no member still is a group", () => {
+    const list = toExceptions(new AggregateError([], "empty"), { type: "generic" });
+    expect(list).toHaveLength(1);
+    expect(list[0].mechanism).toEqual({ type: "generic", is_exception_group: true });
+  });
+
+  test("an error with an errors array that is not an AggregateError is not a group", () => {
+    const error = Object.assign(new Error("validation"), { errors: [{ field: "email" }] });
+    const list = toExceptions(error, { type: "generic" });
+    expect(list).toHaveLength(1);
+    expect(list[0].mechanism?.is_exception_group).toBeUndefined();
   });
 
   test("a cause loop stops", () => {
     const a = new Error("a");
     const b = new Error("b", { cause: a });
     (a as Error & { cause: unknown }).cause = b;
-    expect(toExceptions(a, { type: "generic" })).toHaveLength(2);
+    const list = toExceptions(a, { type: "generic" });
+    expect(list).toHaveLength(2);
+    valid(list);
+  });
+
+  test("an error in a group two times is added one time", () => {
+    const shared = new Error("shared");
+    const list = toExceptions(new AggregateError([shared, shared], "group", { cause: shared }), {
+      type: "generic",
+    });
+    expect(links(list)).toEqual([
+      ["group", undefined, undefined],
+      ["shared", "errors[0]", 0],
+    ]);
+    valid(list);
   });
 
   test("the chain stops at 10", () => {
     let error = new Error("0");
     for (let n = 1; n < 15; n++) error = new Error(String(n), { cause: error });
-    expect(toExceptions(error, { type: "generic" })).toHaveLength(10);
+    const list = toExceptions(error, { type: "generic" });
+    expect(list).toHaveLength(10);
+    valid(list);
+  });
+
+  test("a large group keeps the first 10 exceptions of the walk", () => {
+    const members = Array.from({ length: 12 }, (_, n) => new Error(`member ${n}`));
+    const list = toExceptions(new AggregateError(members, "group"), { type: "generic" });
+    expect(list).toHaveLength(10);
+    expect(list[9].mechanism?.source).toBe("errors[8]");
+    valid(list);
+  });
+
+  test("a cause that is not an Error is a synthetic linked exception", () => {
+    const list = toExceptions(new Error("outer", { cause: { code: 42 } }), {
+      type: "onerror",
+      handled: false,
+    });
+    expect(list[1]).toEqual({
+      type: "Error",
+      message: 'Non-Error value: {"code":42}',
+      mechanism: {
+        type: "chained",
+        source: "cause",
+        exception_id: 1,
+        parent_id: 0,
+        synthetic: true,
+      },
+    });
+    valid(list);
   });
 
   test("a value that is not an Error is synthetic", () => {

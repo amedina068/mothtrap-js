@@ -8,7 +8,7 @@ Mothtrap v0.9.0 stops the support of the Sentry SDKs. A Node app that used `@sen
 
 | SDK | Protocol | Oldest server |
 |---|---|---|
-| Next release (not on npm yet) | 1.1 | v0.4.0 |
+| Next release (not on npm yet) | 1.3 | v0.4.0. The fields of linked errors need a server with protocol 1.3. |
 
 - Node 18 and later. The SDK uses the `fetch` of Node and has no dependencies.
 - ES modules and CommonJS.
@@ -208,7 +208,7 @@ The server also applies its PII rules to each event.
 ## What the SDK sends
 
 - Errors that the app does not catch: `uncaughtException` (level `fatal`, `mechanism.type` `onuncaughtexception`) and `unhandledRejection` (level `error`, `mechanism.type` `onunhandledrejection`).
-- The cause chain of an error (`error.cause`), newest first, at most 10.
+- The linked errors of an error, at most 10 in all (protocol 1.3). The SDK follows the cause of an error (`error.cause`) and the members of an `AggregateError` (`error.errors`). The list is depth first: the error, then each member of a group, then the cause. With more than one error, each one has `mechanism.exception_id`. Each linked error has `mechanism.type` `chained`, `parent_id` and `source` (`cause` or `errors[<index>]`). An `AggregateError` has `is_exception_group` true. A cause or a member that is not an `Error` becomes a synthetic error with its value as text. A server older than protocol 1.3 drops these fields and reads the list as a chain.
 - The stack frames, newest first: the function, `abs_path`, `file` relative to `projectRoot`, the line and the column. A `file://` URL of an ES module becomes a path.
 - The source lines around the line of a frame, read from disk. The SDK reads them only for an in-app frame: not for `node_modules`, not for the Node internals (`node:`). A file larger than 1 MiB gets no source lines. A line has at most 1,024 characters.
 - `server_name` (the host name) and the contexts `runtime` (`node` and its version), `os` (the name and the kernel version) and `app` (the start time and the memory of the process).
@@ -218,7 +218,7 @@ The server also applies its PII rules to each event.
 ## How the SDK sends
 
 - The SDK name in each batch is `mothtrap.javascript.node`, with the package `npm:@mothtrap/node`.
-- One `POST` to `/api/ingest/v1/batch` with `Authorization: Bearer mts_...`, `Content-Type: application/json`, `Mothtrap-Protocol: 1.1` and `User-Agent: mothtrap.javascript.node/<version>`. The key is never in the URL.
+- One `POST` to `/api/ingest/v1/batch` with `Authorization: Bearer mts_...`, `Content-Type: application/json`, `Mothtrap-Protocol: 1.3` and `User-Agent: mothtrap.javascript.node/<version>`. The key is never in the URL.
 - The SDK collects events and sends them together: after 50 events, or 1 MiB of JSON, or 5 seconds after the first event.
 - The batch timer does not keep the process alive. When the event loop of Node is empty (`beforeExit`), the SDK sends the queue.
 - After a network error or `408`, `500`, `502`, `503` or `504`, the SDK waits and sends the same batch again, at most 3 times. The wait is random, up to 1, 2 and then 4 seconds. A retry keeps the event ids, so the server stores each event one time.

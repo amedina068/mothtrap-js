@@ -2,6 +2,12 @@
 
 All notable changes to `@rustybar/vue` are in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The package uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- The package uses the next `@mothtrap/browser`. It speaks protocol 1.3: an event holds the cause of an error and the members of an `AggregateError` as a tree of linked errors.
+
 ## [0.3.0] - 2026-12-18
 
 ### Changed

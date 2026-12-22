@@ -18,7 +18,7 @@ describe("the request", () => {
     expect(request!.headers).toMatchObject({
       Authorization: `Bearer ${KEYS.server}`,
       "Content-Type": "application/json",
-      "Mothtrap-Protocol": "1.1",
+      "Mothtrap-Protocol": "1.3",
       "User-Agent": expect.stringMatching(/^mothtrap\.javascript\.node\/\d+\.\d+\.\d+/),
     });
     expect(request!.headers["Rustybar-Protocol"]).toBeUndefined();

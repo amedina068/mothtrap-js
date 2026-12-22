@@ -13,8 +13,10 @@ All notable changes to `@mothtrap/node` are in this file. The format is based on
 - The queue goes out when the event loop is empty (`beforeExit`). The timers of the SDK do not keep the process alive.
 - Node stack frames: `abs_path`, `file` relative to `projectRoot`, the line, the column and the function. A `file://` URL becomes a path. An in-app frame gets its source lines from disk, from files of 1 MiB or less. The options `inAppInclude` and `inAppExclude` set `in_app`. With no rule, the server applies its rule.
 - `server_name` and the contexts `runtime`, `os` and `app`.
+- Linked errors of protocol 1.3 (PROTOCOL.md, section 10). The SDK follows `error.cause` (source `cause`) and the members of an `AggregateError` (source `errors[<index>]`), depth first, at most 10 errors. Each linked error has `mechanism.type` `chained`, `exception_id` and `parent_id`. An `AggregateError` has `is_exception_group` true.
+- The contract driver `node` runs the scenarios `exception_chain_source` and `exception_group` of `protocol-v1.3.0`.
 - `requestHandler()` and `errorHandler()` for Express and Connect, and `wrapRequestHandler()` for `node:http`. Each request runs in its own scope with `AsyncLocalStorage`, so the breadcrumbs and the user of one request do not go into another request.
-- The transport of protocol 1.1: the key in the `Authorization` header, `Mothtrap-Protocol: 1.1`, gzip for a body larger than 1 KiB, batches of 50 events or 1 MiB, `Retry-After`, `Mothtrap-Rate-Limits`, 3 retries, one split on `413` and a queue of at most `maxQueueSize` events.
+- The transport of protocol 1.3: the key in the `Authorization` header, `Mothtrap-Protocol: 1.3`, gzip for a body larger than 1 KiB, batches of 50 events or 1 MiB, `Retry-After`, `Mothtrap-Rate-Limits`, 3 retries, one split on `413` and a queue of at most `maxQueueSize` events.
 - The option `debug` logs each capture, each dropped event and each answer of the server.
 
 ### Security

@@ -17,6 +17,14 @@ export interface Mechanism {
   handled?: boolean;
   synthetic?: boolean;
   data?: Record<string, unknown>;
+  /** Protocol 1.3: the attribute of the parent that holds this exception, for example `cause` or `errors[0]`. */
+  source?: string;
+  /** Protocol 1.3: the position of this exception in the list, from 0. */
+  exception_id?: number;
+  /** Protocol 1.3: the `exception_id` of the parent exception. */
+  parent_id?: number;
+  /** Protocol 1.3: true for an `AggregateError`. */
+  is_exception_group?: boolean;
 }
 
 export interface ExceptionValue {
