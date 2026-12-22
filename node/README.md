@@ -2,8 +2,6 @@
 
 Mothtrap (formerly rustybar) is a self-hosted error tracker. This package is the Mothtrap SDK for Node.js. It sends errors, messages and breadcrumbs from a Node app to a self-hosted [Mothtrap](https://github.com/amedina068/mothtrap) instance.
 
-Mothtrap v0.9.0 stops the support of the Sentry SDKs. A Node app that used `@sentry/node` with Mothtrap uses this package.
-
 ## Support
 
 | SDK | Protocol | Oldest server |
