@@ -8,7 +8,7 @@ For a Vue 3 app, use [`@mothtrap/vue`](https://github.com/amedina068/mothtrap-js
 
 | SDK | Protocol | Oldest server |
 |---|---|---|
-| Next release (not on npm yet) | 1.3 | v0.4.0. The allowed origins of a browser key need v0.6.0. The fields of linked errors need a server with protocol 1.3. |
+| 0.4.0 | 1.3 | v0.4.0. The allowed origins of a browser key need v0.6.0. The fields of linked errors need a server with protocol 1.3. |
 | 0.3.0 | 1.1 | v0.4.0. The allowed origins of a browser key need v0.6.0. |
 | 0.2.0 | 1.1 | v0.4.0 |
 
@@ -35,8 +35,8 @@ A script from a CDN runs with the rights of your page. Pin the exact version, an
 The GitHub release of each version gives the hash. To get the hash yourself, get the file from npm and hash it:
 
 ```sh
-npm pack @mothtrap/browser@0.3.0
-tar -xzf mothtrap-browser-0.3.0.tgz package/dist/mothtrap.iife.js
+npm pack @mothtrap/browser@0.4.0
+tar -xzf mothtrap-browser-0.4.0.tgz package/dist/mothtrap.iife.js
 openssl dgst -sha384 -binary package/dist/mothtrap.iife.js | openssl base64 -A
 ```
 

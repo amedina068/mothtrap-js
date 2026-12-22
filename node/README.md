@@ -8,7 +8,7 @@ Mothtrap v0.9.0 stops the support of the Sentry SDKs. A Node app that used `@sen
 
 | SDK | Protocol | Oldest server |
 |---|---|---|
-| Next release (not on npm yet) | 1.3 | v0.4.0. The fields of linked errors need a server with protocol 1.3. |
+| 0.4.0 | 1.3 | v0.4.0. The fields of linked errors need a server with protocol 1.3. |
 
 - Node 18 and later. The SDK uses the `fetch` of Node and has no dependencies.
 - ES modules and CommonJS.
