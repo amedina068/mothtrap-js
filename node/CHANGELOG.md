@@ -4,6 +4,8 @@ All notable changes to `@mothtrap/node` are in this file. The format is based on
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-21
+
 ### Added
 
 - The first version of `@mothtrap/node`, the Mothtrap SDK for Node.js 18 and later. It releases with `@mothtrap/browser`, `@mothtrap/vue` and `@mothtrap/react`, with the same version.

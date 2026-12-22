@@ -4,6 +4,8 @@ All notable changes to `@mothtrap/react` are in this file. The format is based o
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-21
+
 ### Added
 
 - The first version of `@mothtrap/react`. It releases with `@mothtrap/browser` and `@mothtrap/vue`, with the same version.

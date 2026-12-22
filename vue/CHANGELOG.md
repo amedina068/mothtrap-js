@@ -4,6 +4,8 @@ All notable changes to `@rustybar/vue` are in this file. The format is based on 
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-21
+
 ### Added
 
 - The package uses the next `@mothtrap/browser`. It speaks protocol 1.3: an event holds the cause of an error and the members of an `AggregateError` as a tree of linked errors.

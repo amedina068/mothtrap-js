@@ -4,6 +4,8 @@ All notable changes to `@rustybar/browser` are in this file. The format is based
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-21
+
 ### Added
 
 - The SDK speaks protocol 1.3 (`protocol=1.3` in the query). An event with linked errors holds them as a tree (PROTOCOL.md, section 10). Each linked error has `mechanism.type` `chained`, `exception_id`, `parent_id` and `source`. The source of a cause is `cause`.
