@@ -1,6 +1,6 @@
 # Releasing mothtrap-js
 
-`release.yml` publishes `@mothtrap/browser`, `@mothtrap/vue`, `@mothtrap/react` and `@mothtrap/node` to npm from a tag `vX.Y.Z` on `main`. Nothing is on npm yet. The owner must do the one-time setup first. Until then, a tag runs the checks and publishes nothing.
+`release.yml` publishes `@mothtrap/browser`, `@mothtrap/vue`, `@mothtrap/react` and `@mothtrap/node` to npm from a tag `vX.Y.Z` on `main`. The one-time setup is done. The four packages are on npm, and each package has a trusted publisher. If `NPM_PUBLISH_READY` is not `true`, a tag runs the checks and publishes nothing.
 
 ## One-time setup (the owner)
 

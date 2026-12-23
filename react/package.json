@@ -1,6 +1,6 @@
 {
   "name": "@mothtrap/react",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "The Mothtrap SDK for React: an error boundary, the React 19 root error handlers and an Inertia helper.",
   "keywords": [
     "mothtrap",
@@ -60,7 +60,7 @@
     "check:package": "publint --strict"
   },
   "dependencies": {
-    "@mothtrap/browser": "0.4.0"
+    "@mothtrap/browser": "0.4.1"
   },
   "peerDependencies": {
     "@inertiajs/react": ">=1.0.0",

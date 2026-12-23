@@ -2,7 +2,7 @@
 
 Mothtrap (formerly rustybar) is a self-hosted error tracker. This repo has the JavaScript SDKs of [Mothtrap](https://github.com/amedina068/mothtrap). They send errors, messages and breadcrumbs with the Mothtrap ingest protocol v1.
 
-Status: nothing is on npm yet. [`docs/RELEASING.md`](docs/RELEASING.md) lists the steps before the first release.
+Status: the four packages are on npm. [`docs/RELEASING.md`](docs/RELEASING.md) gives the release steps.
 
 ## Packages
 
