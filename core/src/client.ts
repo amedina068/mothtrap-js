@@ -1,3 +1,4 @@
+import { hideKey } from "./key";
 import { newScope, type Scope } from "./scope";
 import { byteLength, cutString, normalize, normalizeMap, safeText } from "./serialize";
 import { toExceptions } from "./stack";
@@ -38,6 +39,15 @@ export function compact<T extends object>(value: T): T {
     }
   }
   return value;
+}
+
+/**
+ * Throws a RangeError when the stack has no space for this count of calls. In
+ * Node 22, a native function that fails on a full stack can stop the process,
+ * and no catch gets its error. This check is only JavaScript, so a catch does.
+ */
+function needStack(calls: number): number {
+  return calls && 1 + needStack(calls - 1);
 }
 
 /**
@@ -113,7 +123,9 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
 
   private print(level: "error" | "warn", message: string): void {
     try {
-      this.console[level](`[mothtrap] ${message}`);
+      this.console[level](
+        `[mothtrap] ${hideKey(message, (this.options as { key?: unknown }).key)}`,
+      );
     } catch {
       // The console is not available.
     }
@@ -134,6 +146,7 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
    * the event, so an event that it drops costs almost nothing.
    */
   private ready(): boolean {
+    needStack(500);
     return (
       this.enabled &&
       !this.inHook &&
@@ -156,8 +169,8 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
    * the error. Never throws.
    */
   captureException(error: unknown, context: CaptureContext = {}): string | undefined {
+    const known = error !== null && typeof error === "object" ? error : undefined;
     try {
-      const known = error !== null && typeof error === "object" ? error : undefined;
       if ((known && this.seen.has(known)) || !this.ready()) return undefined;
       if (known) this.seen.add(known);
       if (!this.sampled()) return undefined;
@@ -177,6 +190,8 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
       }
       return this.send({ level: context.level ?? "error", exceptions }, context, error);
     } catch (failure) {
+      // With a full stack, a frame that has more stack can send the error.
+      if (known) this.seen.delete(known);
       this.warn(`captureException failed: ${safeText(failure)}`);
       return undefined;
     }
@@ -200,7 +215,7 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
             const value = params[name];
             return typeof value === "string"
               ? value
-              : (JSON.stringify(normalize(value, false)) ?? safeText(value));
+              : (JSON.stringify(normalize(value, this.options.scrub !== false)) ?? safeText(value));
           })
         : text;
       const body: MothtrapEvent["message"] = { formatted: cutString(formatted, 8192) };

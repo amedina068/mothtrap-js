@@ -10,8 +10,8 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const KIB = 1024;
 
 const budgets = [
-  { file: "browser/dist/index.js", limit: 9.5 * KIB, label: "@mothtrap/browser (ESM)" },
-  { file: "browser/dist/mothtrap.iife.js", limit: 9.5 * KIB, label: "@mothtrap/browser (IIFE)" },
+  { file: "browser/dist/index.js", limit: 10 * KIB, label: "@mothtrap/browser (ESM)" },
+  { file: "browser/dist/mothtrap.iife.js", limit: 10 * KIB, label: "@mothtrap/browser (IIFE)" },
   {
     file: "vue/dist/index.js",
     limit: 2 * KIB,

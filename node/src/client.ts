@@ -10,6 +10,7 @@ import {
   type ExceptionValue,
   fetchSend,
   forkScope,
+  keyProblem,
   type Level,
   type MothtrapEvent,
   type Scope,
@@ -140,13 +141,14 @@ export class NodeClient extends BaseClient<NodeOptions> {
         `The SDK read RUSTYBAR_${name}. Rename it to MOTHTRAP_${name}. The old name works until Mothtrap v1.0.0.`,
       );
     }
-    const problem = !url || !resolved.key ? "no-config" : urlProblem(url);
+    const badKey = keyProblem(resolved.key);
+    const problem = !url || !resolved.key ? "no-config" : (badKey ?? urlProblem(url));
     if (problem) {
       this.transport.disabled = true;
       this.warn(
         problem === "no-config"
           ? "The SDK has no URL or no key. It sends nothing. Set MOTHTRAP_URL and MOTHTRAP_KEY, or the url and key options."
-          : `${problem} The SDK sends nothing.`,
+          : (badKey ?? `${problem} The SDK sends nothing.`),
       );
     }
   }
@@ -165,10 +167,15 @@ export class NodeClient extends BaseClient<NodeOptions> {
         left -= performance.now() - started;
       });
     };
+    // The app can call process.exit() while events wait to send.
+    const onExit = () => this.transport.tellLost(this.transport.waiting);
     process.on("beforeExit", onBeforeExit);
+    process.on("exit", onExit);
     this.cleanups.push(() => {
       // A closed client can still send its last batch.
-      if (this.transport.idle) process.off("beforeExit", onBeforeExit);
+      if (!this.transport.idle) return;
+      process.off("beforeExit", onBeforeExit);
+      process.off("exit", onExit);
     });
     if (this.options.globalHandlers !== false) {
       this.cleanups.push(

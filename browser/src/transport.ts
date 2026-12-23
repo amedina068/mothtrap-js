@@ -83,27 +83,32 @@ export class BrowserTransport extends Transport {
     const items = this.newest(KEEPALIVE_BYTES);
     if (!items.length) return;
     this.leaving = true;
-    let refused = false;
-    const { fetch } = this.browser;
-    const send = fetchSend(fetch, this.endpoint, { ...SIMPLE, keepalive: true });
-    const result = await this.request(items, {
-      timeout: KEEPALIVE_TIMEOUT_MS,
-      send: async (body, headers, signal) => {
-        try {
-          return await send(body, headers, signal);
-        } catch (error) {
-          // The browser can refuse a keepalive request, for example when the
-          // app uses the keepalive quota. Then send with sendBeacon.
-          if (!signal.aborted) {
-            refused = true;
-            navigator.sendBeacon?.(this.endpoint, new Blob([body as string], { type: TEXT }));
+    try {
+      let refused = false;
+      const { fetch } = this.browser;
+      const send = fetchSend(fetch, this.endpoint, { ...SIMPLE, keepalive: true });
+      const result = await this.request(items, {
+        timeout: KEEPALIVE_TIMEOUT_MS,
+        send: async (body, headers, signal) => {
+          try {
+            return await send(body, headers, signal);
+          } catch (error) {
+            // The browser can refuse a keepalive request, for example when the
+            // app uses the keepalive quota. Then send with sendBeacon.
+            if (!signal.aborted) {
+              refused = true;
+              navigator.sendBeacon?.(this.endpoint, new Blob([body as string], { type: TEXT }));
+            }
+            throw error;
           }
-          throw error;
-        }
-      },
-    });
-    this.leaving = false;
-    // A refusal of the browser is not an outage of the server.
-    if (result.next !== "done" && result.why && !refused) this.pause(result.why, result.wait);
+        },
+      });
+      // A refusal of the browser is not an outage of the server.
+      if (result.next !== "done" && result.why && !refused) this.pause(result.why, result.wait);
+    } catch {
+      // The stack of the app is full.
+    } finally {
+      this.leaving = false;
+    }
   }
 }

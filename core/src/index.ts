@@ -1,6 +1,7 @@
 // The code that @mothtrap/browser and @mothtrap/node share. This package is
 // private. Each SDK bundles it into its own build, so it is never on npm.
 export { BaseClient, compact, iso, matches } from "./client";
+export { hideKey, keyProblem } from "./key";
 export { forkScope, newScope, type Scope } from "./scope";
 export {
   byteLength,

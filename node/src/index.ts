@@ -1,4 +1,11 @@
-import type { Breadcrumb, CaptureContext, Level, User } from "@mothtrap/core";
+import {
+  type Breadcrumb,
+  type CaptureContext,
+  hideKey,
+  type Level,
+  safeText,
+  type User,
+} from "@mothtrap/core";
 import { NodeClient } from "./client";
 import { getClient, setClient } from "./current";
 import type { NodeOptions } from "./types";
@@ -30,7 +37,7 @@ export function init(options: NodeOptions = {}): NodeClient | undefined {
     setClient(client);
     return client;
   } catch (error) {
-    console.error("[mothtrap] init failed:", error);
+    console.error(`[mothtrap] init failed: ${hideKey(safeText(error), options?.key)}`);
     setClient(undefined);
     return undefined;
   }

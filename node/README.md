@@ -185,7 +185,7 @@ Mothtrap.captureMessage("Order {order} failed", "error", { params: { order: 42 }
 | `shutdownTimeout` | `2000` | The time limit of the last send before the process ends, in milliseconds. |
 | `compress` | `true` | Compresses a body larger than 1 KiB with gzip. |
 | `outagePause` | `60000` | The length of the outage pause, in milliseconds. See "When Mothtrap is down". |
-| `maxQueueSize` | `100` | The most events that wait to send, retries included. When the queue is full, the SDK drops a new event. |
+| `maxQueueSize` | `100` | The most events that wait to send, retries included. A queue with this count goes out at once. While the queue is full, the SDK drops each new event. |
 | `maxQueueBytes` | `10485760` | The most bytes of the events that wait to send, retries included. |
 | `timeout` | `5000` | The time limit of one request with its answer, in milliseconds. The maximum is 10000. |
 | `fetch` | none | A function with the form of `fetch` that sends the requests. Without it, the SDK uses `node:http` or `node:https`. |
@@ -254,6 +254,12 @@ The SDK writes one line to the console when a pause starts, for example:
 [mothtrap] errors.example.com: the server answered 503. The SDK drops the events and sends nothing for 60 seconds.
 ```
 
+The SDK also writes one line in these cases, not one line for each event:
+
+- A rate limit starts. The line gives the status and the length of the wait.
+- The queue is full.
+- The process ends and events were not sent. The line gives the count and the cause. If the app calls `process.exit()`, call `await Mothtrap.flush()` before it.
+
 The option `outagePause` changes the length of the pause. If the server sends a longer `Retry-After`, the longer time applies.
 
 These limits also protect the app:
@@ -305,6 +311,7 @@ The SDK logs one line for each problem, with the prefix `[mothtrap]`. Set `debug
 | "The SDK has no URL or no key" | `MOTHTRAP_URL` or `MOTHTRAP_KEY` is not set. | Set both variables, or the `url` and `key` options. |
 | "The URL must start with https://" | The URL uses `http://` for a host that is not internal. | Use `https://`, or an internal host name (see "HTTPS and internal hosts"). |
 | "The URL has user info" | The URL has a user name or a password. | Remove them from the URL. |
+| "The key has a space, a line break or another bad character" | The variable has more than the key, for example a line break at its end. | Copy the key again. |
 | `missing_key`, `malformed_key` | The key is empty or has the wrong form. | Copy the server key (`mts_` and 32 hex characters) from the Keys page. |
 | `invalid_key` | The key is not known, or it was rotated. | Copy the current server key from the Keys page. |
 | `key_disabled` | The key is disabled. | Turn on the key on the Keys page, or use another key. |

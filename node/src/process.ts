@@ -80,20 +80,22 @@ export function installHandlers(client: Reporter, mode: ExitMode, timeoutMs: num
     client.finish(timeoutMs).then(done, done);
   };
 
-  // The monitor runs before the listeners, so it also sees a listener of the
-  // app that process.once() removes.
-  const onMonitor = () => {
+  // The monitor runs before the listeners. So the SDK captures the crash before
+  // a listener of the app does it as a handled error. The monitor also sees a
+  // listener of the app that process.once() removes.
+  const onMonitor = (error: unknown, origin?: string) => {
     alone = process.listeners("uncaughtException").every((listener) => listener === onException);
-  };
-
-  const onException = (error: unknown, origin?: string) => {
-    if (exiting) return;
+    if (exiting || process.hasUncaughtExceptionCaptureCallback()) return;
     client.captureException(
       error,
       origin === REJECTION
         ? { mechanism: { type: "onunhandledrejection", handled: false } }
         : { level: "fatal", mechanism: { type: "onuncaughtexception", handled: false } },
     );
+  };
+
+  const onException = (error: unknown) => {
+    if (exiting) return;
     if (mode === "always" || (mode === "node" && alone)) exit(error);
   };
 
@@ -108,7 +110,7 @@ export function installHandlers(client: Reporter, mode: ExitMode, timeoutMs: num
   const own = () => process.listeners(REJECTION).filter((listener) => listener === onRejection);
   const watch = (event: string | symbol, listener: unknown) => {
     if (event === REJECTION && listener !== onRejection && !own().length) {
-      process.on(REJECTION, onRejection);
+      process.prependListener(REJECTION, onRejection);
     }
   };
   const unwatch = (event: string | symbol) => {
@@ -117,12 +119,12 @@ export function installHandlers(client: Reporter, mode: ExitMode, timeoutMs: num
     }
   };
 
-  process.on("uncaughtExceptionMonitor", onMonitor);
+  process.prependListener("uncaughtExceptionMonitor", onMonitor);
   process.on("uncaughtException", onException);
   if (rejections === "warn" || rejections === "none") {
-    process.on(REJECTION, onRejection);
+    process.prependListener(REJECTION, onRejection);
   } else if (rejections !== "strict") {
-    if (process.listenerCount(REJECTION)) process.on(REJECTION, onRejection);
+    if (process.listenerCount(REJECTION)) process.prependListener(REJECTION, onRejection);
     process.on("newListener", watch);
     process.on("removeListener", unwatch);
   }

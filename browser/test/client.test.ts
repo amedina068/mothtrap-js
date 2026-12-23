@@ -485,3 +485,10 @@ describe("the request of an event (J8)", () => {
     }
   });
 });
+
+test("a sensitive key in a parameter of a message is filtered in the text also", async () => {
+  const { client, sent } = makeClient();
+  client.captureMessage("login {user}", "info", { params: { user: { password: "hunter2" } } });
+  const [event] = await sentEvents(client, sent);
+  expect(event!.message!.formatted).toBe('login {"password":"[Filtered]"}');
+});

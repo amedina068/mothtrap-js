@@ -7,6 +7,9 @@ import { cutString, type ExceptionValue, type Frame } from "@mothtrap/core";
 export const MAX_SOURCE_BYTES: number = 1024 * 1024;
 const MAX_CACHED_FILES = 50;
 const MAX_CONTEXT_FRAMES = 50;
+/** The scrubber reads more of a line than the event gets. Else it misses a secret at the cut. */
+const MAX_LINE_READ = 8192;
+const MAX_LINE = 1024;
 
 /** A path of a stack frame as a file path: file:///app/a.mjs becomes /app/a.mjs. */
 export function framePath(raw: string): string {
@@ -61,7 +64,7 @@ export class SourceReader {
       if (stat.isFile() && stat.size <= MAX_SOURCE_BYTES) {
         lines = readFileSync(path, "utf8")
           .split("\n")
-          .map((text) => cutString(text.replace(/\r$/, ""), 1024));
+          .map((text) => text.replace(/\r$/, "").slice(0, MAX_LINE_READ));
       }
     } catch {
       // The file is not there or cannot be read. The frame gets no context.
@@ -145,11 +148,16 @@ function explicitInApp(path: string, options: FrameOptions): boolean | undefined
   return undefined;
 }
 
-function scrubContext(context: NonNullable<Frame["context"]>): NonNullable<Frame["context"]> {
+/** Scrubs each line, then cuts it. */
+function cleanContext(
+  context: NonNullable<Frame["context"]>,
+  scrub: boolean,
+): NonNullable<Frame["context"]> {
+  const clean = (line: string) => cutString(scrub ? scrubText(line) : line, MAX_LINE);
   const out: NonNullable<Frame["context"]> = {};
-  if (context.pre) out.pre = context.pre.map(scrubText);
-  if (context.line !== undefined) out.line = scrubText(context.line);
-  if (context.post) out.post = context.post.map(scrubText);
+  if (context.pre) out.pre = context.pre.map(clean);
+  if (context.line !== undefined) out.line = clean(context.line);
+  if (context.post) out.post = context.post.map(clean);
   return out;
 }
 
@@ -178,7 +186,7 @@ export function prepareFrames(
       if ((inApp ?? isInApp(path)) && isAbsolute(path) && frame.line && read < MAX_CONTEXT_FRAMES) {
         read++;
         const context = reader.context(path, frame.line, options.contextLines);
-        if (context) frame.context = options.scrub ? scrubContext(context) : context;
+        if (context) frame.context = cleanContext(context, options.scrub);
       }
     }
   }

@@ -1,7 +1,8 @@
 // Mothtrap is down, slow or behind a broken proxy (PROTOCOL.md, section 7,
 // "The outage pause"). The SDK must not hold, slow or break the page.
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { makeClient, thrown } from "./helpers";
+import { init } from "../src/index";
+import { KEYS, makeClient, thrown } from "./helpers";
 
 const PAUSE = 60_000;
 const down = { status: 503, headers: { "retry-after": "0" } };
@@ -78,6 +79,7 @@ describe("the outage pause", () => {
     const { client, sent } = makeClient({}, down4());
     client.captureMessage("first");
     client.transport.flushQueue();
+    await Promise.resolve();
     client.captureMessage("waiting");
     await vi.advanceTimersByTimeAsync(PAUSE + 100);
     await send(client, "back");
@@ -223,7 +225,7 @@ describe("a server that does not answer", () => {
     const { client } = stuck();
     const ids = Array.from({ length: 300 }, (_, n) => client.captureMessage(`m${n}`));
     expect(ids.filter(Boolean)).toHaveLength(100);
-    expect(client.transport.dropped).toBe(200);
+    expect(client.transport.overflow).toBe(200);
   });
 
   test("the queue has a limit by bytes", async () => {
@@ -233,6 +235,45 @@ describe("a server that does not answer", () => {
     );
     const ids = Array.from({ length: 10 }, () => client.captureMessage("m", "info", { extra }));
     expect(ids.filter(Boolean)).toHaveLength(3);
+  });
+
+  test("the limit by bytes counts the batch that sends now", async () => {
+    const { client, state } = stuck({ maxQueueBytes: 100_000 });
+    const extra = Object.fromEntries(
+      Array.from({ length: 30 }, (_, n) => [`k${n}`, "x".repeat(1000)]),
+    );
+    const capture = () => client.captureMessage("m", "info", { extra });
+    const first = [capture(), capture()];
+    client.transport.flushQueue();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(state.open).toBe(1);
+    expect([...first, capture(), capture()].filter(Boolean)).toHaveLength(3);
+  });
+
+  test("two flushes in the same tick open one request", async () => {
+    const { client, state } = stuck();
+    for (let n = 0; n < 40; n++) client.captureMessage(`m${n}`);
+    client.transport.flushQueue();
+    client.transport.flushQueue();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(state.most).toBe(1);
+  });
+
+  test("a pause that starts during the wait of a retry stops the retry", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0.9);
+    const { client, sent } = makeClient(
+      {},
+      [down4()[0]!, { status: 522 }].map((reply) => ({
+        ...reply,
+        headers: {},
+      })),
+    );
+    await send(client, "first");
+    client.captureMessage("the page goes away");
+    client.transport.flushQueue(true);
+    await vi.advanceTimersByTimeAsync(PAUSE - 1000);
+    expect(texts(sent)).toEqual(["first", "the page goes away"]);
+    expect(client.transport.dropped).toBeGreaterThan(0);
   });
 
   test("flush resolves false at once when the next retry is after its time limit", async () => {
@@ -324,6 +365,18 @@ describe("the page hide", () => {
     await client.close(0);
   });
 
+  test("while a keepalive request is open, a second page hide starts no other", async () => {
+    const fetch = vi.fn(() => new Promise<Response>(() => {}));
+    const { client } = makeClient({ fetch });
+    client.install();
+    for (let n = 0; n < 19; n++) client.captureMessage(`m${n}`, "info", big);
+    hide();
+    hide();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await client.close(0);
+  });
+
   test("the SDK gives the quota back after 3 seconds when the server does not answer", async () => {
     const signals: AbortSignal[] = [];
     const fetch = ((_url: string, init: RequestInit) => {
@@ -353,5 +406,147 @@ describe("the page hide", () => {
     await vi.advanceTimersByTimeAsync(100);
     expect(sent).toHaveLength(before);
     await client.close(0);
+  });
+});
+
+describe("the wait after a rate limit", () => {
+  const limited = (seconds: number) => ({
+    status: 429,
+    headers: { "retry-after": String(seconds) },
+  });
+
+  test("a 429 writes one line, and the line is not a breadcrumb", async () => {
+    const { client, sent } = makeClient({ breadcrumbs: { console: true } }, [limited(30)]);
+    client.install();
+    await send(client, "first");
+    for (let n = 0; n < 20; n++) await send(client, `lost ${n}`);
+    expect(warn).toHaveBeenCalledTimes(1);
+    const [line] = warn.mock.calls[0]!;
+    expect(line).toMatch(/^\[mothtrap\] errors\.example\.com: .*429.*drops.*30 seconds\.$/);
+    await vi.advanceTimersByTimeAsync(31_000);
+    await send(client, "after");
+    expect(sent.at(-1)!.batch.items[0]!.data.breadcrumbs ?? []).toEqual([]);
+    await client.close(0);
+  });
+
+  test("the retries of one batch write one line, and a longer wait writes one more", async () => {
+    const { client } = makeClient({}, [limited(1), limited(1), limited(600)]);
+    await send(client, "first");
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(warn.mock.calls[1]![0]).toContain("600 seconds");
+  });
+
+  test("after a good answer, a new wait of the same length writes a new line", async () => {
+    const { client } = makeClient({}, [limited(1), { status: 202 }, limited(1)]);
+    await send(client, "first");
+    await vi.advanceTimersByTimeAsync(1100);
+    await send(client, "second");
+    expect(warn).toHaveBeenCalledTimes(2);
+  });
+
+  test("a wait that Mothtrap asks for has no limit of one hour, and a very long wait never runs at once", async () => {
+    for (const [seconds, early] of [
+      [7200, 7100],
+      [9_999_999_999, 100_000],
+    ] as const) {
+      const body = { error: { code: "overloaded", message: "x" } };
+      const headers = { "retry-after": String(seconds) };
+      const { client, sent } = makeClient({}, [{ status: 503, headers, body }]);
+      await send(client, "first");
+      await vi.advanceTimersByTimeAsync(early * 1000);
+      expect(sent).toHaveLength(1);
+      if (seconds > 7200) continue;
+      await vi.advanceTimersByTimeAsync(200_000);
+      expect(sent).toHaveLength(2);
+    }
+  });
+
+  test("a limit in a good answer writes one line, but not for a type that the SDK does not send", async () => {
+    const answer = (limits: string) => ({
+      status: 202,
+      headers: { "mothtrap-rate-limits": limits },
+    });
+    const { client } = makeClient({}, [answer("60:transaction"), answer("60:event")]);
+    await send(client, "first");
+    expect(warn).not.toHaveBeenCalled();
+    await send(client, "second");
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the key", () => {
+  const secret = KEYS.browser;
+  test.each(["\n", " ", "\t", "\u0000", "\u00e9", "\ud800"])(
+    "a key with a bad character (%j) turns the SDK off with one line that does not show it",
+    async (bad) => {
+      const lines = [error, warn].map((spy) => spy.mockClear());
+      const fetch = vi.fn();
+      const key = `${secret.slice(0, 20)}${bad}${secret.slice(20)}`;
+      const client = init({ url: "https://errors.example.com", key, fetch });
+      client?.captureMessage("x");
+      await client?.flush(100);
+      const all = lines.flatMap((spy) => spy.mock.calls.flat().map(String));
+      expect(all).toHaveLength(1);
+      expect(all[0]).toMatch(/^\[mothtrap\] The key/);
+      expect(all[0]).not.toContain(secret.slice(0, 12));
+      expect(fetch).not.toHaveBeenCalled();
+      await client?.close(0);
+    },
+  );
+
+  test("the encoded key of the query string does not go into a log line", async () => {
+    const key = "mtp_a+b/c=d&0123456789";
+    const beforeSend = () => {
+      throw new Error(`bad URL ?key=${encodeURIComponent(key)}`);
+    };
+    const client = init({ url: "https://errors.example.com", key, beforeSend });
+    client!.captureMessage("x");
+    expect(String(error.mock.calls[0]![0])).toContain("?key=[Filtered]");
+    await client!.close(0);
+  });
+
+  test("the key in the text of an error does not go into a log line", async () => {
+    const client = init({
+      url: "https://errors.example.com",
+      key: secret,
+      beforeSend: () => {
+        throw new Error(`bad header Bearer ${secret}`);
+      },
+    });
+    client!.captureMessage("x");
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(String(error.mock.calls[0]![0])).toContain("Bearer [Filtered]");
+    await client!.close(0);
+  });
+});
+
+describe("a full queue", () => {
+  test("a small maxQueueSize sends at once when the queue has this count", async () => {
+    const { client, sent } = makeClient({ maxQueueSize: 3 });
+    for (let n = 0; n < 3; n++) client.captureMessage(`m${n}`);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(texts(sent)).toEqual(["m0", "m1", "m2"]);
+  });
+
+  test("an event that does not fit in maxQueueBytes sends the queue at once", async () => {
+    const { client, sent } = makeClient({ maxQueueBytes: 3000 });
+    const extra = { text: "x".repeat(900) };
+    for (let n = 0; n < 10; n++) client.captureMessage(`m${n}`, "info", { extra });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(texts(sent).length).toBeGreaterThan(0);
+    expect(client.transport.overflow).toBe(10 - texts(sent).length);
+  });
+
+  test("it has its own counter and one line, until the queue is empty again", async () => {
+    const { client } = makeClient({ maxQueueSize: 3 });
+    for (let round = 1; round <= 2; round++) {
+      for (let n = 0; n < 10; n++) client.captureMessage(`m${n}`);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(warn).toHaveBeenCalledTimes(round);
+      expect(client.transport.overflow).toBe(7 * round);
+    }
+    expect(warn.mock.calls[0]![0]).toContain("the queue is full");
+    expect(client.transport.dropped).toBe(0);
   });
 });

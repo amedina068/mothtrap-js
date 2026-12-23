@@ -1,3 +1,4 @@
+import { hideKey, safeText } from "@mothtrap/core";
 import { Client } from "./client";
 import type { Breadcrumb, CaptureContext, Level, Options, User } from "./types";
 
@@ -21,7 +22,7 @@ export function init(options: Options): Client | undefined {
     current.install();
     return current;
   } catch (error) {
-    console.error("[mothtrap] init failed:", error);
+    console.error(`[mothtrap] init failed: ${hideKey(safeText(error), options?.key)}`);
     current = undefined;
     return undefined;
   }

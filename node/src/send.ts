@@ -4,7 +4,6 @@
 // and reads a body with no limit. With node:http, the SDK can unref the
 // socket, limit the time of the connection and close it at any time.
 
-import { AsyncResource } from "node:async_hooks";
 import * as dns from "node:dns";
 import { readFileSync } from "node:fs";
 import * as http from "node:http";
@@ -80,39 +79,26 @@ export function httpSend(endpoint: string): Send {
   // The proxy of NODE_USE_ENV_PROXY, from Node 24.
   const { proxyEnv } = (globalAgent as { options?: { proxyEnv?: unknown } }).options ?? {};
   const agent = new Agent((proxyEnv ? { proxyEnv } : {}) as http.AgentOptions);
-  // The request does not run in the async context of the app. With
-  // --unhandled-rejections=strict, Node 22.12 gives a context that is not
-  // valid to the listener, and a socket of that context stops the process.
-  const context = new AsyncResource("MothtrapRequest");
-  const run = (
-    [body, headers, signal]: Parameters<Send>,
-    resolve: (answer: Answer) => void,
-    reject: (error: Error) => void,
-  ) => {
-    const req = request(endpoint, { method: "POST", agent, headers, lookup });
-    const timer = later(() => req.destroy(tooSlow()), CONNECT_MS);
-    signal.addEventListener("abort", () => req.destroy(), { once: true });
-    if (signal.aborted) req.destroy();
-    req.on("socket", (socket) => {
-      // A request never keeps the process alive.
-      socket.unref();
-      if (socket.connecting) socket.once("connect", () => clearTimeout(timer));
-      else clearTimeout(timer);
-    });
-    req.on("response", (response) => {
-      // Without this listener, a broken connection can throw into the app.
-      response.on("error", () => {});
-      resolve(toAnswer(response));
-    });
-    req.on("error", reject);
-    req.on("close", () => {
-      clearTimeout(timer);
-      reject(new Error("The server closed the connection."));
-    });
-    req.end(body as string | Uint8Array);
-  };
-  return (...args) =>
+  return (body, headers, signal) =>
     new Promise((resolve, reject) => {
-      context.runInAsyncScope(run, undefined, args, resolve, reject);
+      const req = request(endpoint, { method: "POST", agent, headers, lookup });
+      const timer = later(() => req.destroy(tooSlow()), CONNECT_MS);
+      signal.addEventListener("abort", () => req.destroy(), { once: true });
+      if (signal.aborted) req.destroy();
+      req.on("socket", (socket) => {
+        // A request never keeps the process alive.
+        socket.unref();
+        if (socket.connecting) socket.once("connect", () => clearTimeout(timer));
+        else clearTimeout(timer);
+      });
+      req.on("response", (response) => {
+        resolve(toAnswer(response));
+      });
+      req.on("error", reject);
+      req.on("close", () => {
+        clearTimeout(timer);
+        reject(new Error("The server closed the connection."));
+      });
+      req.end(body as string | Uint8Array);
     });
 }

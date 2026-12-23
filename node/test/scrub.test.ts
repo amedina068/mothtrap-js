@@ -1,8 +1,12 @@
 // The scrubber of the source lines has patterns that are fast on each input.
 // A faster scrubber must not lose a secret, so these tests compare it with the
 // first patterns of the SDK.
+
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { scrubText } from "../src/frames";
+import { prepareFrames, SourceReader, scrubText } from "../src/frames";
 
 const FIRST_PATTERNS: [RegExp, string][] = [
   [/\b([a-z][a-z0-9+.-]*:\/\/[^\s/:@]*):[^\s/@]+@/gi, "$1:[Filtered]@"],
@@ -91,4 +95,33 @@ describe("scrubText", () => {
     }
     expect(Date.now() - started).toBeLessThan(5000);
   });
+});
+
+test("a secret that crosses the cut of a long line does not go out", () => {
+  const folder = mkdtempSync(join(tmpdir(), "mothtrap-scrub-"));
+  const file = join(folder, "long.js");
+  const secrets = ["postgres://app:hunter2hunter2hunter2@db/app", KEY];
+  try {
+    for (const secret of secrets) {
+      for (let shift = 0; shift <= secret.length; shift++) {
+        writeFileSync(file, `${`x${" ".repeat(1020 - shift)}`}${secret} tail`);
+        const exceptions = [
+          { type: "Error", message: "x", frames: [{ abs_path: file, line: 1, in_app: true }] },
+        ];
+        const options = {
+          projectRoot: folder,
+          contextLines: 1,
+          inAppInclude: [],
+          inAppExclude: [],
+        };
+        prepareFrames(exceptions, { ...options, scrub: true }, new SourceReader());
+        const { context } = exceptions[0]!.frames[0] as { context?: { line?: string } };
+        const line = context?.line ?? "";
+        expect(line.length).toBeLessThanOrEqual(1024);
+        expect(line, `${secret} ${shift}`).not.toMatch(/hunter|mts_0/);
+      }
+    }
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });

@@ -57,7 +57,10 @@ export interface TransportOptions {
   batchItems: number;
   /** The limit of the bytes of one batch. */
   batchBytes: number;
-  /** Drops a new item when this count of items waits to send, retries included. */
+  /**
+   * Drops a new item when this count of items waits to send, retries included.
+   * A queue with this count goes out at once.
+   */
   maxQueue: number;
   /** Drops a new item when the items that wait have this count of bytes, retries included. */
   maxQueueBytes: number;
@@ -73,8 +76,10 @@ const TURN_OFF = [401, 403, 404, 405];
 const RETRY = [408, 500, 502, 503, 504];
 /** The most time of one request, for each value of the timeout option. */
 const MAX_TIMEOUT_MS = 10_000;
-/** The longest wait before a retry, and the longest Retry-After of a proxy. */
+/** The longest Retry-After of a proxy. */
 const MAX_WAIT_SECONDS = 3600;
+/** A longer timer runs at once. */
+const MAX_TIMER_SECONDS = 2_147_483;
 /** The answer to 100 items is smaller. A longer body is not from Mothtrap. */
 export const MAX_ANSWER_BYTES: number = 64 * 1024;
 
@@ -176,6 +181,8 @@ export class Transport {
   /** The bytes of the queue. */
   private bytes = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  /** When the timer sends the queue. */
+  private timerAt = 0;
   /** The batch that sends now or waits for a retry. */
   private held: Item[] = [];
   private heldBytes = 0;
@@ -197,8 +204,16 @@ export class Transport {
   disabled = false;
   /** True after close(). The SDK takes no event and does no retry. */
   closed = false;
-  /** The count of items that the SDK dropped because of a pause, a rate limit or a full queue. */
+  /** The count of items that the SDK dropped because of a pause, a rate limit or a failed send. */
   dropped = 0;
+  /** The count of items that the SDK dropped because of a full queue. */
+  overflow = 0;
+  /** True after the log line of a full queue, until the queue is empty. */
+  private full = false;
+  /** The length of the last wait in the log, in seconds. Zero after a good answer. */
+  private waitLogged = 0;
+  /** Why the last send failed. Empty after a good answer. */
+  protected cause = "";
   /** The protocol version of the server, from the last answer. */
   serverProtocol: string | undefined;
 
@@ -230,17 +245,31 @@ export class Transport {
    */
   accepts(type: string, size = 0): boolean {
     if (this.disabled || this.closed) return false;
-    const { maxQueue, maxQueueBytes } = this.options;
-    if (
-      !this.paused &&
-      !this.isBlocked(type) &&
-      this.queue.length + this.held.length < maxQueue &&
-      this.bytes + this.heldBytes + size <= maxQueueBytes
-    ) {
-      return true;
+    if (this.paused || this.isBlocked(type)) {
+      this.dropped++;
+      return false;
     }
-    this.dropped++;
+    const { maxQueue, maxQueueBytes } = this.options;
+    const count = this.waiting;
+    if (count < maxQueue && this.bytes + this.heldBytes + size <= maxQueueBytes) return true;
+    this.overflow++;
+    if (!this.full) {
+      this.full = true;
+      this.tell(`the queue is full (${count} events). The SDK drops the new events.`);
+    }
+    // A full queue goes out at once.
+    this.schedule(0);
     return false;
+  }
+
+  /** Writes a log line that starts with the host of Mothtrap. */
+  protected tell(text: string): void {
+    this.options.warn(`${hostOf(this.endpoint) || "Mothtrap"}: ${text}`);
+  }
+
+  /** The count of the items that wait to send, retries included. */
+  get waiting(): number {
+    return this.queue.length + this.held.length;
   }
 
   /** Returns false when the SDK dropped the item. */
@@ -248,12 +277,27 @@ export class Transport {
     if (!this.accepts(item.type, item.size)) return false;
     this.queue.push(item);
     this.bytes += item.size;
-    if (this.queue.length >= this.options.batchItems || this.bytes >= this.options.batchBytes) {
-      this.flushQueue();
+    const { batchItems, batchBytes, maxQueue } = this.options;
+    if (this.queue.length >= Math.min(batchItems, maxQueue) || this.bytes >= batchBytes) {
+      this.schedule(0);
     } else {
-      this.timer ??= later(() => this.flushQueue(), BATCH_DELAY_MS);
+      this.schedule(BATCH_DELAY_MS);
     }
     return true;
+  }
+
+  /**
+   * Sends the queue after this time, or before. A capture always uses a timer:
+   * the app can capture with a full stack, and Node 22 can stop the process
+   * when code makes a promise on a full stack.
+   */
+  private schedule(ms: number): void {
+    const at = now() + ms;
+    if (this.timer && this.timerAt <= at) return;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = undefined;
+    this.timer = later(() => this.flushQueue(), ms);
+    this.timerAt = at;
   }
 
   /** Removes the oldest items of the queue that fit in one batch. One item always fits. */
@@ -294,11 +338,14 @@ export class Transport {
     this.timer = undefined;
     if (this.disabled || !this.queue.length) return;
     this.due = true;
-    if (!this.busy) void this.run();
+    // The app can flush with a full stack. The send starts in a microtask,
+    // which has an empty stack, so no fault leaves the flag busy on.
+    if (!this.busy) void Promise.resolve().then(() => this.run());
   }
 
   /** Sends one batch after the other. It never rejects. */
   private async run(): Promise<void> {
+    if (this.busy) return;
     this.busy = true;
     while (this.due) {
       this.held = this.take();
@@ -313,6 +360,7 @@ export class Transport {
       this.heldBytes = 0;
     }
     this.busy = false;
+    this.full = false;
   }
 
   /** Sends a batch until it ends: accepted, dropped, or no retry remains. */
@@ -337,7 +385,7 @@ export class Transport {
         1000 *
           (wait === undefined
             ? Math.random() * 2 ** attempt
-            : Math.min(Math.ceil(wait), MAX_WAIT_SECONDS)),
+            : Math.min(Math.ceil(wait), MAX_TIMER_SECONDS)),
       );
       if (this.ending || this.closed) {
         this.dropped += items.length;
@@ -456,6 +504,8 @@ export class Transport {
       wait ??= 60;
       if (!limited) this.blocked[""] = Math.max(this.blocked[""] ?? 0, now() + wait * 1000);
       this.probe = false;
+      this.cause = why;
+      this.tellWait(status);
       return { next: "retry", wait };
     }
     if (down) return { next: RETRY.includes(status) ? "retry" : "pause", wait, why };
@@ -465,6 +515,9 @@ export class Transport {
       return { next: "pause", wait, why: `${why} The answer is not from Mothtrap.` };
     }
     this.probe = false;
+    this.cause = "";
+    if (limited) this.tellWait(status);
+    else this.waitLogged = 0;
     if (status === 413 || code === "too_many_items") return { next: "split" };
     if (refusal) this.turnOff(status, code);
     else if (status >= 400 && status !== 422) {
@@ -473,6 +526,17 @@ export class Transport {
       );
     }
     return { next: "done" };
+  }
+
+  /** Writes one line for a rate limit. A retry with the same wait writes no line. */
+  private tellWait(status: number): void {
+    const until = Math.max(this.blocked[""] ?? 0, this.blocked.event ?? 0);
+    const seconds = Math.ceil((until - now()) / 1000);
+    if (seconds <= this.waitLogged) return;
+    this.waitLogged = seconds;
+    this.tell(
+      `the server answered ${status} with a rate limit. The SDK drops the events for ${seconds} seconds.`,
+    );
   }
 
   /** Drops the items that wait to send. */
@@ -500,9 +564,12 @@ export class Transport {
     const ms = Math.max(this.options.outagePause, wait * 1000);
     this.pausedUntil = Math.max(this.pausedUntil, now() + ms);
     this.probe = true;
+    this.cause = why;
     this.drop();
-    this.options.warn(
-      `${hostOf(this.endpoint) || "Mothtrap"}: ${why} The SDK drops the events and sends nothing for ${Math.ceil(ms / 1000)} seconds.`,
+    // At the end of the process, one line gives the cause and the lost events.
+    if (this.ending) return;
+    this.tell(
+      `${why} The SDK drops the events and sends nothing for ${Math.ceil(ms / 1000)} seconds.`,
     );
   }
 

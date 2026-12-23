@@ -81,7 +81,7 @@ describe("the queue bound", () => {
     for (let n = 0; n < 3; n++) client.captureMessage(`kept ${n}`);
     client.transport.flushQueue();
     client.captureMessage("dropped");
-    expect(client.transport.dropped).toBe(1);
+    expect(client.transport.overflow).toBe(1);
     release();
     await client.flush(2000);
     client.captureMessage("after");
@@ -168,6 +168,8 @@ describe("the answers", () => {
   });
 
   test("a network error never throws into the app", async () => {
+    // The first retry comes after the flush.
+    vi.spyOn(Math, "random").mockReturnValue(0.9);
     const { client } = makeClient({}, [new TypeError("fetch failed")]);
     expect(() => client.captureMessage("offline")).not.toThrow();
     expect(await client.flush(50)).toBe(false);

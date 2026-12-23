@@ -105,6 +105,30 @@ type Stored = {
 const events = async (): Promise<Stored[]> => reference.control("events");
 
 describe("the uncaughtException handler", () => {
+  test("the SDK does not report an error that the capture callback of the app gets", async () => {
+    const body =
+      'process.setUncaughtExceptionCaptureCallback(() => console.log("mine")); setTimeout(() => { throw new Error("x"); }, 1);';
+    expect(await run("callback", body, "")).toMatchObject({ code: 0, stdout: "mine\n" });
+    expect(await events()).toEqual([]);
+  });
+
+  test("a listener that the app installed before the SDK cannot make a crash a handled event", async () => {
+    const listeners = ["uncaughtExceptionMonitor", "uncaughtException", "unhandledRejection"]
+      .map((name) => `process.on("${name}", (error) => Mothtrap.captureException(error));`)
+      .join("\n");
+    const faults =
+      'setTimeout(() => { throw new Error("one"); }, 1); setTimeout(() => { Promise.reject(new Error("two")); }, 50);';
+    expect((await run("app-first", faults, "", [], listeners)).code).toBe(0);
+    const mechanisms = (await events()).map(({ data }) => [
+      data.exceptions![0]!.message,
+      data.exceptions![0]!.mechanism,
+    ]);
+    expect(Object.fromEntries(mechanisms)).toEqual({
+      one: { type: "onuncaughtexception", handled: false },
+      two: { type: "onunhandledrejection", handled: false },
+    });
+  });
+
   test("by default it reports, prints the error and exits with code 1", async () => {
     const result = await run(
       "uncaught",
@@ -327,6 +351,12 @@ describe("the end of the process", () => {
     const body = `Mothtrap.captureMessage("first client");\n${again}\nMothtrap.captureMessage("second client");`;
     expect((await run("second-init", body, "")).code).toBe(0);
     expect(await events()).toHaveLength(2);
+  });
+
+  test("a client that the app closed still sends its last events", async () => {
+    const body = 'Mothtrap.captureMessage("last"); void Mothtrap.close(0);';
+    expect((await run("closed", body, "")).code).toBe(0);
+    expect(await events()).toHaveLength(1);
   });
 
   test("the queue goes out when the event loop is empty, with no flush", async () => {

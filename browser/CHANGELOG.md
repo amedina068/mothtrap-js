@@ -10,6 +10,7 @@ A Mothtrap server that is down, slow or behind a broken proxy does not affect th
 
 - The outage pause (PROTOCOL.md, section 7). When a send fails and no retry remains, the SDK drops the events and opens no connection for 60 seconds. Then one request is the probe. The option `outagePause` sets the length. One log line gives the host, the cause and the length.
 - The option `maxQueueBytes` (default 2 MiB) limits the bytes of the events that wait to send. The option `maxQueueSize` (default 100) sets the limit by count.
+- One log line tells about a rate limit, and one about a full queue.
 - The contract suite uses the `mothtrap-protocol` tag `protocol-v1.3.2` (`.protocol-ref`). The driver runs the scenarios `outage_*` with the capabilities `outage_pause` and `background_queue`.
 
 ### Changed
@@ -18,9 +19,10 @@ A Mothtrap server that is down, slow or behind a broken proxy does not affect th
 - An answer that is not from Mothtrap starts a pause with no retry: a `2xx` or `3xx` with no valid body, or a `401`, `403`, `404` or `405` with no Mothtrap error code. A `5xx` that is not in the retry list does the same. Before, a `404` page of a proxy turned the SDK off for the page.
 - The SDK does not follow a redirect.
 - `timeout` is 10 seconds at most. `Retry-After` is one hour at most when the answer has no Mothtrap error code.
+- A small `maxQueueSize` sends the queue when it has this count. Before, the queue waited for the timer and dropped events.
 - `flush` resolves `false` at once when the next retry comes after its time limit.
 - When the page goes away, the SDK sends the newest events that fit in 30 KiB, and closes the request after 3 seconds. Before, it used up to 60 KiB of the 64 KiB of the page, with no time limit. Then the browser refused the beacons of the app. The other events stay in the queue.
-- The build is 1.55 KiB larger (gzip). Its budget is now 9.5 KiB.
+- The build is 1.96 KiB larger (gzip). Its budget is now 10 KiB.
 
 ### Fixed
 
@@ -31,6 +33,10 @@ A Mothtrap server that is down, slow or behind a broken proxy does not affect th
 - A `beforeSend` or a `beforeBreadcrumb` that captures or logs does not call itself again.
 - A typed array or an `ArrayBuffer` becomes its type and its size, for example `[Uint8Array 10000000]`. Before, 10 MB blocked the app for 2 seconds. One capture keeps 256 KiB of text at most from each value.
 - A stack line with many parentheses does not take seconds.
+- A key with a space, a line break or another bad character turns the SDK off with one setup line. The SDK also removes the key from each line that it logs. In v0.4.1, the text of an error can show the key.
+- `captureException(null)` and a promise that is rejected with no reason make an event. Before, the SDK lost them.
+- The text of `captureMessage` filters the sensitive keys in an object parameter. Before, only `params` had the filter.
+- The SDK sends a stack overflow that the app captures in each frame. Before, a capture that failed with a full stack marked the error as sent, so the SDK dropped it.
 - A log of a reactive value of Vue in a render does not render the component again. A console breadcrumb runs no getter of an object.
 - An `XMLHttpRequest` object with many requests makes one breadcrumb for each request.
 - The `pagehide` handler encodes no event. Before, it encoded the batch again for each event that it dropped.

@@ -92,13 +92,16 @@ export function toExceptions(error: unknown, mechanism: Mechanism, scrub = true)
   const out: ExceptionValue[] = [];
   const seen = new Set<unknown>();
   const walk = (value: unknown, link: Mechanism): void => {
-    if (out.length >= MAX_CHAIN || value === undefined || value === null || seen.has(value)) return;
+    const empty = value === undefined || value === null;
+    // An app can throw null, or reject a promise with no reason.
+    if (out.length >= MAX_CHAIN || (empty && out.length) || seen.has(value)) return;
     seen.add(value);
     const id = out.length;
     link.exception_id = id;
     if (
-      !(value instanceof Error) &&
-      !(typeof value === "object" && "stack" in value && "message" in value)
+      empty ||
+      (!(value instanceof Error) &&
+        !(typeof value === "object" && "stack" in value && "message" in value))
     ) {
       out.push({
         type: "Error",

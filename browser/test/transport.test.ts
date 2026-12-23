@@ -101,6 +101,8 @@ describe("page hide fallback (J14)", () => {
       const [url, blob] = beacon.mock.calls[0] as unknown as [string, Blob];
       expect(url).toBe(client.transport.endpoint);
       expect(await blob.text()).toContain("last words");
+      // The browser refused the request, so this is not an outage.
+      expect(client.transport.paused).toBe(false);
       await client.close(0);
     } finally {
       delete (navigator as { sendBeacon?: unknown }).sendBeacon;
@@ -287,6 +289,7 @@ describe("origin_not_allowed (PROTOCOL.md, section 4)", () => {
     const { client, sent } = makeClient({}, [refused]);
     client.captureMessage("one");
     client.transport.flushQueue();
+    await Promise.resolve();
     client.captureMessage("two");
     expect(queueOf(client)).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(10);

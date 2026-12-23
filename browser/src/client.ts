@@ -4,6 +4,7 @@ import {
   compact,
   cutString,
   type Frame,
+  keyProblem,
   matches,
   type RequestData,
 } from "@mothtrap/core";
@@ -37,7 +38,8 @@ export class Client extends BaseClient<Options> {
       (log, warn) =>
         new BrowserTransport({
           url: options.url,
-          key: options.key,
+          // A key with a problem never goes out. See below.
+          key: keyProblem(options.key) ? "" : options.key,
           sdk: options.sdk ?? {
             name: "mothtrap.javascript.browser",
             version: SDK_VERSION,
@@ -55,7 +57,11 @@ export class Client extends BaseClient<Options> {
     );
     // A server key is a secret. Send nothing, so that the key does not go
     // into the query string and the server logs.
-    if (isServerKey(options.key)) {
+    const problem = keyProblem(options.key);
+    if (problem) {
+      this.transport.disabled = true;
+      this.warn(problem);
+    } else if (isServerKey(options.key)) {
       this.transport.disabled = true;
       this.warn(
         "The key is a server key (mts_ or rbs_). The SDK sends nothing. Use the browser key (mtp_ or rbp_) in the front end, and rotate the server key.",

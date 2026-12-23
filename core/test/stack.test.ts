@@ -321,3 +321,12 @@ describe("toExceptions", () => {
     );
   });
 });
+
+test.each([null, undefined])(
+  "an error with the value %s is an event, not a fault of the SDK",
+  (value) => {
+    const [first, ...rest] = toExceptions(value, { type: "generic", handled: true });
+    expect(first).toMatchObject({ type: "Error", message: `Non-Error value: ${value}` });
+    expect(rest).toEqual([]);
+  },
+);

@@ -132,7 +132,7 @@ Mothtrap.captureMessage("Order {order} failed", "error", { params: { order: 42 }
 | `enabled` | `true` | `false` turns off all sends, for tests. |
 | `timeout` | `10000` | The time limit of one request with its answer, in milliseconds. The maximum is 10000. |
 | `outagePause` | `60000` | The length of the outage pause, in milliseconds. See "When Mothtrap is down". |
-| `maxQueueSize` | `100` | The most events that wait to send, retries included. When the queue is full, the SDK drops a new event. |
+| `maxQueueSize` | `100` | The most events that wait to send, retries included. A queue with this count goes out at once. While the queue is full, the SDK drops each new event. |
 | `maxQueueBytes` | `2097152` | The most bytes of the events that wait to send, retries included. |
 | `globalHandlers` | `true` | Installs the `error` and `unhandledrejection` handlers. |
 | `breadcrumbs` | all on | `{ console, fetch, xhr, navigation, clicks, urlQuery }`. `console` is `true`, `false` or a list of methods. The default list is `["warn", "error"]`. `urlQuery` is `false` by default. See "What the SDK sends". |
@@ -145,6 +145,7 @@ Mothtrap.captureMessage("Order {order} failed", "error", { params: { order: 42 }
 - The stack frames, newest first, from the V8, SpiderMonkey and JavaScriptCore stack formats. `file` and `abs_path` are the script URL with no query string and no fragment, so `?v=` and `?t=` of the Vite dev server do not change them. The server removes the content hash of a bundle name, so `app-3f9c2a1b.js` and `app-9d8e7f6a.js` give the same issue.
 - Breadcrumbs: console warnings and errors, `fetch` and `XMLHttpRequest` (method, URL, status), navigation (`pushState`, `replaceState`, `popstate`) and clicks (a short CSS selector, never the text of an element or the value of an input).
 - A console breadcrumb has the arguments as text. The SDK cuts each object argument to the budget (depth 5, 100 keys, 1,024 characters for each string, 16 KiB in all) and scrubs its sensitive keys. It does not run the getters of an object. The SDK does not scrub strings. Thus `console.error("Bearer abc")` sends `Bearer abc`. To remove such text, use `beforeBreadcrumb`, or set `breadcrumbs: { console: false }`.
+- The SDK wraps `console.warn` and `console.error`. Thus the developer tools can show the file of the SDK as the source of a line. To see the source of your app, add the SDK file to the ignore list of the developer tools. As an alternative, set `breadcrumbs: { console: false }`.
 - The page URL and the `Referer` with no query string and no fragment, and the `User-Agent`.
 - The URL of a `fetch` or `XMLHttpRequest` breadcrumb is the origin and the path. The SDK removes the query string, the fragment and the user info, because they can hold tokens and signed URLs. With `breadcrumbs: { urlQuery: true }`, the SDK keeps the query string. Then `scrub` replaces the values of sensitive parameters, for example `token`, with `[Filtered]`.
 - The user id. The email, the names and the IP address only with the options above.
@@ -184,6 +185,11 @@ The SDK writes one line to the console when a pause starts, for example:
 ```text
 [mothtrap] errors.example.com: the server answered 503. The SDK drops the events and sends nothing for 60 seconds.
 ```
+
+The SDK also writes one line in these cases, not one line for each event:
+
+- A rate limit starts. The line gives the status and the length of the wait.
+- The queue is full.
 
 The option `outagePause` changes the length of the pause. If the server sends a longer `Retry-After`, the longer time applies.
 
