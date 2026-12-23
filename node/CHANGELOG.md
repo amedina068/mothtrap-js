@@ -4,6 +4,13 @@ All notable changes to `@mothtrap/node` are in this file. The format is based on
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-23
+
+### Changed
+
+- The first version that `release.yml` publishes to npm with trusted publishing (OIDC) and provenance. The code does not change.
+- The README does not mention the Sentry SDKs. Mothtrap v0.9.0 and later accept only the Mothtrap SDKs.
+
 ## [0.4.0] - 2026-12-21
 
 ### Added

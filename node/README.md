@@ -6,7 +6,7 @@ Mothtrap (formerly rustybar) is a self-hosted error tracker. This package is the
 
 | SDK | Protocol | Oldest server |
 |---|---|---|
-| 0.4.0 | 1.3 | v0.4.0. The fields of linked errors need a server with protocol 1.3. |
+| 0.4.x | 1.3 | v0.4.0. The fields of linked errors need a server with protocol 1.3. |
 
 - Node 18 and later. The SDK uses the `fetch` of Node and has no dependencies.
 - ES modules and CommonJS.

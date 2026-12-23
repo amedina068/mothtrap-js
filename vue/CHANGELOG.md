@@ -4,6 +4,13 @@ All notable changes to `@rustybar/vue` are in this file. The format is based on 
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-23
+
+### Changed
+
+- The first version that `release.yml` publishes to npm with trusted publishing (OIDC) and provenance. The code does not change.
+- `@mothtrap/vue` depends on `@mothtrap/browser` `0.4.1`.
+
 ## [0.4.0] - 2026-12-21
 
 ### Added
