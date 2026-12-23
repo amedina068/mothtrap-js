@@ -14,11 +14,26 @@ const Mothtrap = await import(pathToFileURL(join(here, "../../../node/dist/index
 const scenario = process.argv[2] ?? "";
 const env = process.env;
 const output = { ok: true };
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const outage = env.MOTHTRAP_OUTAGE_PAUSE_MS
+  ? { outagePause: Number(env.MOTHTRAP_OUTAGE_PAUSE_MS) }
+  : {};
 
 /** Starts the SDK with the server key of the runner. */
 function init(options = {}) {
-  return Mothtrap.init({ key: env.MOTHTRAP_SERVER_KEY, ...options });
+  return Mothtrap.init({ key: env.MOTHTRAP_SERVER_KEY, ...outage, ...options });
 }
+
+/** Sends each message with one capture and one flush. */
+async function sendEach(...texts) {
+  for (const text of texts) {
+    Mothtrap.captureMessage(text);
+    await Mothtrap.flush(15_000);
+  }
+}
+
+/** Waits until the outage pause is over. */
+const pauseEnd = () => sleep(outage.outagePause + 500);
 
 async function flush() {
   // A long wait, so that the retries of the retry scenarios end.
@@ -392,7 +407,53 @@ const scenarios = {
     }
     await flush();
   },
+  // The outage scenarios (PROTOCOL.md, section 7, "The outage pause").
+  async outage_pause() {
+    init();
+    await sendEach("outage first");
+    const started = performance.now();
+    await sendEach("outage paused 1", "outage paused 2", "outage paused 3");
+    output.paused_ms = Math.round(performance.now() - started);
+  },
+  async outage_probe() {
+    init();
+    await sendEach("outage first");
+    await pauseEnd();
+    await sendEach("outage probe", "outage paused 1", "outage paused 2");
+  },
+  async outage_recovery() {
+    init();
+    await sendEach("outage first", "outage paused 1");
+    await pauseEnd();
+    await sendEach("outage back 1", "outage back 2", "outage back 3");
+  },
+  async outage_foreign_refusal() {
+    init();
+    await sendEach("outage first", "outage paused 1");
+    await pauseEnd();
+    await sendEach("outage probe", "outage paused 2");
+    await pauseEnd();
+    await sendEach("outage back");
+  },
+  async outage_queue() {
+    init();
+    Mothtrap.captureMessage("outage first");
+    const first = Mothtrap.flush(15_000);
+    await sleep(200);
+    for (const n of [1, 2, 3]) Mothtrap.captureMessage(`outage waiting ${n}`);
+    await first;
+    await pauseEnd();
+    await sendEach("outage back");
+  },
 };
+
+// The steps are the same. Only the answers of the server are different.
+scenarios.outage_proxy_error = scenarios.outage_pause;
+scenarios.outage_html_answer = scenarios.outage_recovery;
+scenarios.outage_redirect = scenarios.outage_recovery;
+scenarios.outage_key_refused = scenarios.outage_recovery;
+scenarios.outage_large_answer = scenarios.outage_recovery;
+scenarios.outage_retry_after = scenarios.outage_recovery;
 
 // The secrets of the PII scenarios are here, far from the frames of the
 // request, so that the source lines of the frames do not show them.

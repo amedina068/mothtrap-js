@@ -36,5 +36,5 @@
     "sdk_never_throws",
     "protocol_header"
   ],
-  "capabilities": ["exception_source", "exception_group"]
+  "capabilities": ["exception_source", "exception_group", "outage_pause", "background_queue"]
 }

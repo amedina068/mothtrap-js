@@ -14,8 +14,8 @@ let current: Client | undefined;
  */
 export function init(options: Options): Client | undefined {
   if (typeof window === "undefined" || typeof document === "undefined") return undefined;
-  if (options.enabled === false) return undefined;
   try {
+    if (options.enabled === false) return undefined;
     if (current) void current.close(0);
     current = new Client(options);
     current.install();

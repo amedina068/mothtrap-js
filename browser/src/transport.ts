@@ -3,15 +3,18 @@
 // It sends a "simple" request with no preflight: POST, text/plain, the key in
 // the query. On page hide it sends with keepalive, and with sendBeacon when
 // the browser refuses the keepalive request. core/src/transport.ts has the
-// batches, the retries and the rate limits.
+// batches, the retries, the rate limits and the outage pause.
 
-import { byteLength, errorCode, type Item, Transport } from "@mothtrap/core";
-import type { SdkInfo } from "./types";
+import { fetchSend, Transport, type TransportOptions } from "@mothtrap/core";
 
 export { answerHeader, retryAfterSeconds } from "@mothtrap/core";
 
-const KEEPALIVE_BYTES = 60 * 1024;
-const TURN_OFF = [401, 403, 404, 405];
+const TEXT = "text/plain;charset=UTF-8";
+// A browser gives 64 KiB to all the keepalive requests and beacons of a page
+// that have no answer. The SDK takes less than half, for a short time, so that
+// the app can always send its own beacon.
+const KEEPALIVE_BYTES = 30 * 1024;
+const KEEPALIVE_TIMEOUT_MS = 3000;
 
 function refused(status: number, code: string): string {
   if (code === "origin_not_allowed") {
@@ -33,90 +36,74 @@ function gzip(body: string): Promise<ArrayBuffer> {
   return new Response(stream).arrayBuffer();
 }
 
-export interface BrowserTransportOptions {
+export interface BrowserTransportOptions
+  extends Pick<
+    TransportOptions,
+    "sdk" | "timeout" | "log" | "warn" | "maxQueue" | "maxQueueBytes" | "outagePause"
+  > {
   url: string;
   key: string;
-  sdk: SdkInfo;
-  timeout: number;
   compress: boolean;
   fetch: typeof fetch;
-  log: (message: string) => void;
 }
 
+const SIMPLE: RequestInit = { credentials: "omit", mode: "cors" };
+
 export class BrowserTransport extends Transport {
-  constructor(options: BrowserTransportOptions) {
-    const key = encodeURIComponent(options.key);
+  /** True while a keepalive request has no answer. */
+  private leaving = false;
+
+  constructor(private readonly browser: BrowserTransportOptions) {
+    const { url, key, compress, fetch, ...options } = browser;
+    const endpoint = `${url.replace(/\/+$/, "")}/api/ingest/v1/batch?key=${encodeURIComponent(key)}&protocol=1.3`;
     super({
-      endpoint: `${options.url.replace(/\/+$/, "")}/api/ingest/v1/batch?key=${key}&protocol=1.3`,
-      headers: { "Content-Type": "text/plain;charset=UTF-8" },
-      init: { credentials: "omit", mode: "cors" },
-      ...(options.compress && typeof CompressionStream !== "undefined" ? { compress: gzip } : {}),
-      sdk: options.sdk,
-      timeout: options.timeout,
-      fetch: options.fetch,
-      log: options.log,
+      ...options,
+      endpoint,
+      headers: { "Content-Type": TEXT },
+      send: fetchSend(fetch, endpoint, SIMPLE),
+      ...(compress && typeof CompressionStream !== "undefined" ? { compress: gzip } : {}),
       batchItems: 20,
+      batchBytes: 1024 * 1024,
       refused,
     });
   }
 
   /** Sends the queue now. With keepalive, the request outlives the page. */
   override flushQueue(keepalive = false): void {
-    if (!keepalive) {
-      super.flushQueue();
-      return;
-    }
-    const items = this.take();
-    if (items.length > 0 && !this.disabled) this.sendKeepalive(items);
+    if (keepalive) void this.sendKeepalive();
+    else super.flushQueue();
   }
 
-  private sendKeepalive(items: Item[]): void {
-    // The browser limits the keepalive bodies of a page to 64 KiB. Drop the
-    // oldest items until the body is 60 KiB or less.
-    let body = this.body(items);
-    while (items.length > 1 && byteLength(body) > KEEPALIVE_BYTES) {
-      items.shift();
-      body = this.body(items);
-    }
-    if (byteLength(body) > KEEPALIVE_BYTES) return;
-    // The browser can refuse a keepalive request at once or later, for
-    // example when the keepalive quota is full. Then send with sendBeacon.
-    const beacon = () => {
-      try {
-        navigator.sendBeacon?.(
-          this.endpoint,
-          new Blob([body], { type: "text/plain;charset=UTF-8" }),
-        );
-      } catch {
-        // Nothing more to do on page hide.
-      }
-    };
-    // sendBeacon gives no answer. A keepalive fetch can give an answer, for
-    // example after visibilitychange when the page stays open. Then a refusal
-    // of the key or the origin turns the transport off.
-    try {
-      void this.options
-        .fetch(this.endpoint, {
-          method: "POST",
-          body,
-          headers: this.options.headers,
-          credentials: "omit",
-          mode: "cors",
-          keepalive: true,
-        })
-        .then((response) => this.readKeepalive(response), beacon);
-    } catch {
-      beacon();
-    }
-  }
-
-  private async readKeepalive(response: Response): Promise<void> {
-    try {
-      if (TURN_OFF.includes(response.status)) {
-        this.turnOff(response.status, await errorCode(response));
-      }
-    } catch (error) {
-      this.options.log(`The transport failed: ${String(error)}`);
-    }
+  /**
+   * Sends the newest events that fit in KEEPALIVE_BYTES, in one request. The
+   * other events stay in the queue, because the page can stay open.
+   */
+  private async sendKeepalive(): Promise<void> {
+    if (this.disabled || this.paused || this.leaving || this.isBlocked("event")) return;
+    const items = this.newest(KEEPALIVE_BYTES);
+    if (!items.length) return;
+    this.leaving = true;
+    let refused = false;
+    const { fetch } = this.browser;
+    const send = fetchSend(fetch, this.endpoint, { ...SIMPLE, keepalive: true });
+    const result = await this.request(items, {
+      timeout: KEEPALIVE_TIMEOUT_MS,
+      send: async (body, headers, signal) => {
+        try {
+          return await send(body, headers, signal);
+        } catch (error) {
+          // The browser can refuse a keepalive request, for example when the
+          // app uses the keepalive quota. Then send with sendBeacon.
+          if (!signal.aborted) {
+            refused = true;
+            navigator.sendBeacon?.(this.endpoint, new Blob([body as string], { type: TEXT }));
+          }
+          throw error;
+        }
+      },
+    });
+    this.leaving = false;
+    // A refusal of the browser is not an outage of the server.
+    if (result.next !== "done" && result.why && !refused) this.pause(result.why, result.wait);
   }
 }

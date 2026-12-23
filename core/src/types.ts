@@ -140,9 +140,24 @@ export interface BaseOptions {
   enabled?: boolean;
   /** The time limit of one request, in milliseconds. */
   timeout?: number;
+  /**
+   * The length of the outage pause, in milliseconds. After a send that failed,
+   * the SDK drops the events and opens no connection for this time. Default: 60000.
+   */
+  outagePause?: number;
+  /**
+   * The most events that wait to send, retries included. The SDK drops a new
+   * event when the queue is full. Default: 100.
+   */
+  maxQueueSize?: number;
+  /**
+   * The most bytes of the events that wait to send, retries included. Default:
+   * 2 MiB in a browser, 10 MiB in Node.
+   */
+  maxQueueBytes?: number;
   /** Replace the values of sensitive keys with [Filtered]. Default: true. */
   scrub?: boolean;
-  /** A fetch function for tests. Default: the global fetch. */
+  /** A function that sends the requests. Default: the global fetch in a browser, node:http in Node. */
   fetch?: typeof fetch;
   /** Used by framework packages, for example @mothtrap/vue. */
   sdk?: SdkInfo;

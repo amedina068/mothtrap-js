@@ -3,19 +3,23 @@ import { hostname, release, type } from "node:os";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import {
+  atLeast,
   BaseClient,
   type CaptureContext,
   cutString,
   type ExceptionValue,
+  fetchSend,
   forkScope,
   type Level,
   type MothtrapEvent,
   type Scope,
-  Transport,
+  type Send,
 } from "@mothtrap/core";
 import { prepareFrames, SourceReader } from "./frames";
 import { installHandlers } from "./process";
 import { collectRequest, type RequestLike } from "./request";
+import { httpSend } from "./send";
+import { NodeTransport } from "./transport";
 import type { NodeOptions } from "./types";
 import { urlProblem } from "./url";
 import { PROTOCOL_VERSION, SDK_VERSION } from "./version";
@@ -28,6 +32,7 @@ interface NodeScope extends Scope {
 const GZIP_OVER_BYTES = 1024;
 const BATCH_ITEMS = 50;
 const BATCH_BYTES = 1024 * 1024;
+const QUEUE_BYTES = 10 * 1024 * 1024;
 const compress = promisify(gzip);
 const START_TIME = new Date(Date.now() - process.uptime() * 1000).toISOString();
 
@@ -77,6 +82,7 @@ function refused(status: number, code: string): string {
 }
 
 export class NodeClient extends BaseClient<NodeOptions> {
+  declare readonly transport: NodeTransport;
   protected readonly platform: string = "node";
   private readonly storage = new AsyncLocalStorage<NodeScope>();
   private readonly reader = new SourceReader();
@@ -90,17 +96,18 @@ export class NodeClient extends BaseClient<NodeOptions> {
       packages: [{ name: "npm:@mothtrap/node", version: SDK_VERSION }],
     };
     const url = resolved.url ?? "";
-    super(resolved, (log) => {
-      const base = resolved.fetch ?? globalThis.fetch.bind(globalThis);
-      const fetch: typeof globalThis.fetch = resolved.debug
-        ? async (input, init) => {
-            const response = await base(input, init);
-            console.debug(`[mothtrap] debug: the server answered ${response.status}.`);
-            return response;
+    super(resolved, (log, warn) => {
+      const endpoint = `${url.replace(/\/+$/, "")}/api/ingest/v1/batch`;
+      const base = resolved.fetch ? fetchSend(resolved.fetch, endpoint) : httpSend(endpoint);
+      const send: Send = resolved.debug
+        ? async (...request) => {
+            const answer = await base(...request);
+            console.debug(`[mothtrap] debug: the server answered ${answer.status}.`);
+            return answer;
           }
         : base;
-      return new Transport({
-        endpoint: `${url.replace(/\/+$/, "")}/api/ingest/v1/batch`,
+      return new NodeTransport({
+        endpoint,
         headers: {
           Authorization: `Bearer ${resolved.key ?? ""}`,
           "Content-Type": "application/json",
@@ -116,12 +123,15 @@ export class NodeClient extends BaseClient<NodeOptions> {
                   : undefined,
             }),
         sdk,
-        timeout: resolved.timeout ?? 5000,
-        fetch,
+        timeout: atLeast(resolved.timeout, 5000),
+        send,
         log,
+        warn,
         batchItems: BATCH_ITEMS,
         batchBytes: BATCH_BYTES,
-        maxQueue: resolved.maxQueueSize ?? 100,
+        maxQueue: atLeast(resolved.maxQueueSize, 100),
+        maxQueueBytes: atLeast(resolved.maxQueueBytes, QUEUE_BYTES),
+        outagePause: atLeast(resolved.outagePause, 60_000),
         refused,
       });
     });
@@ -144,20 +154,36 @@ export class NodeClient extends BaseClient<NodeOptions> {
   /** Installs the process handlers. */
   install(): void {
     if (this.transport.disabled) return;
-    // When the event loop is empty, send the queue. The batch timer does not
-    // keep the process alive.
-    const onBeforeExit = () => this.transport.flushQueue();
+    // A request and a timer of the SDK do not keep the process alive. When the
+    // event loop is empty, send the queue. Node emits beforeExit again after
+    // each flush, so the time limit is for all of them together.
+    let left = atLeast(this.options.shutdownTimeout, 2000);
+    const onBeforeExit = () => {
+      if (this.transport.idle || left <= 0) return;
+      const started = performance.now();
+      void this.transport.finish(left).then(() => {
+        left -= performance.now() - started;
+      });
+    };
     process.on("beforeExit", onBeforeExit);
-    this.cleanups.push(() => process.off("beforeExit", onBeforeExit));
+    this.cleanups.push(() => {
+      // A closed client can still send its last batch.
+      if (this.transport.idle) process.off("beforeExit", onBeforeExit);
+    });
     if (this.options.globalHandlers !== false) {
       this.cleanups.push(
         installHandlers(
           this,
           this.options.exitMode ?? "node",
-          this.options.shutdownTimeout ?? 2000,
+          atLeast(this.options.shutdownTimeout, 2000),
         ),
       );
     }
+  }
+
+  /** The last flush before the process ends: no retry, and no wait during an outage pause. */
+  finish(timeoutMs: number): Promise<void> {
+    return this.transport.finish(timeoutMs);
   }
 
   /**

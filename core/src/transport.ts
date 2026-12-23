@@ -1,48 +1,68 @@
 // The transport of protocol v1 (PROTOCOL.md, sections 2 to 7).
 //
-// It batches items, obeys Retry-After and Mothtrap-Rate-Limits, retries 3
-// times with full jitter, splits a batch one time on 413, and turns itself off
-// when the server refuses the key. Each SDK gives the form of the request: the
-// browser SDK puts the key in the query, the Node SDK puts the key in the
-// Authorization header.
+// It is a background sender: it never holds the code of the app. It sends one
+// request at a time, so a server that does not answer costs one connection.
+// It obeys Retry-After and Mothtrap-Rate-Limits, retries 3 times with full
+// jitter, splits a batch one time on 413, and turns itself off when Mothtrap
+// refuses the key. When a send fails and no retry remains, it starts an outage
+// pause: it drops the events and opens no connection. Each SDK gives the
+// function that sends one request.
 
-import { byteLength } from "./serialize";
-import type { MothtrapEvent, SdkInfo } from "./types";
+import { safeText } from "./serialize";
+import type { SdkInfo } from "./types";
 
 /** A request body, for example a string or bytes. */
 export type Body = NonNullable<RequestInit["body"]>;
 
+/** An event as JSON. The transport never encodes an event a second time. */
 export interface Item {
   type: string;
   id: string;
-  data: MothtrapEvent;
+  json: string;
+  /** The bytes of `json`. */
+  size: number;
 }
 
-interface Batch {
-  items: Item[];
-  attempt: number;
-  split: boolean;
+/** The status and the headers of an answer. The body comes later, or never. */
+export interface Answer {
+  /** 0 is an answer that the browser hides: a redirect. */
+  status: number;
+  header: (name: string) => string | null | undefined;
+  /** Reads the body. A body longer than MAX_ANSWER_BYTES gives "". */
+  text: () => Promise<string>;
 }
+
+/** Sends one request. It rejects after a network error. The signal closes the connection. */
+export type Send = (
+  body: Body,
+  headers: Record<string, string>,
+  signal: AbortSignal,
+) => Promise<Answer>;
 
 export interface TransportOptions {
   /** The URL of the batch endpoint. */
   endpoint: string;
   /** The headers of each request. */
   headers: Record<string, string>;
-  /** More fields for fetch, for example credentials. */
-  init?: RequestInit;
+  send: Send;
   /** Compresses a body with gzip. Returns undefined to send the body as it is. */
   compress?: (body: string) => Promise<Body | undefined>;
   sdk: SdkInfo;
+  /** The time limit of one request, with the body of the answer. */
   timeout: number;
-  fetch: typeof fetch;
   log: (message: string) => void;
-  /** Sends the queue when it has this count of items. */
+  /** Writes one line for each outage pause. */
+  warn: (message: string) => void;
+  /** Sends the queue when it has this count of items. It is also the limit of one batch. */
   batchItems: number;
-  /** Sends the queue when its JSON has this count of bytes. Default: no limit. */
-  batchBytes?: number;
-  /** Drops a new item when this count of items waits to send. Default: no limit. */
-  maxQueue?: number;
+  /** The limit of the bytes of one batch. */
+  batchBytes: number;
+  /** Drops a new item when this count of items waits to send, retries included. */
+  maxQueue: number;
+  /** Drops a new item when the items that wait have this count of bytes, retries included. */
+  maxQueueBytes: number;
+  /** The length of the outage pause, in milliseconds. */
+  outagePause: number;
   /** The text of the error after the server refused the key. */
   refused: (status: number, code: string) => string;
 }
@@ -51,16 +71,25 @@ const BATCH_DELAY_MS = 5000;
 const MAX_RETRIES = 3;
 const TURN_OFF = [401, 403, 404, 405];
 const RETRY = [408, 500, 502, 503, 504];
-// setTimeout runs a delay of more than 2^31-1 ms at once. Wait one hour at most.
+/** The most time of one request, for each value of the timeout option. */
+const MAX_TIMEOUT_MS = 10_000;
+/** The longest wait before a retry, and the longest Retry-After of a proxy. */
 const MAX_WAIT_SECONDS = 3600;
+/** The answer to 100 items is smaller. A longer body is not from Mothtrap. */
+export const MAX_ANSWER_BYTES: number = 64 * 1024;
 
-const now = () => Date.now();
+// A change of the system clock must not make a pause longer.
+const now = () => performance.now();
+
+/** The option when it is a number that is not negative, else the default. */
+export const atLeast = (option: unknown, fallback: number): number =>
+  typeof option === "number" && option >= 0 ? option : fallback;
 
 /**
  * A timer that does not keep a Node process alive. In a browser, unref does
  * not exist and the timer is a usual timer.
  */
-function later(run: () => void, ms: number): ReturnType<typeof setTimeout> {
+export function later(run: () => void, ms: number): ReturnType<typeof setTimeout> {
   const timer = setTimeout(run, ms);
   (timer as { unref?: () => void }).unref?.();
   return timer;
@@ -71,39 +100,104 @@ function later(run: () => void, ms: number): ReturnType<typeof setTimeout> {
  * does not have the new name. A server older than Mothtrap v0.5.0 sends only
  * the old names Rustybar-Rate-Limits and Rustybar-Protocol.
  */
-export function answerHeader(headers: Headers, name: "rate-limits" | "protocol"): string | null {
-  return headers.get(`mothtrap-${name}`) ?? headers.get(`rustybar-${name}`);
+export function answerHeader(
+  headers: { get(name: string): string | null | undefined },
+  name: "rate-limits" | "protocol",
+): string | null {
+  return headers.get(`mothtrap-${name}`) ?? headers.get(`rustybar-${name}`) ?? null;
 }
 
-export function retryAfterSeconds(value: string | null): number | undefined {
-  if (!value) return undefined;
-  if (/^\d+$/.test(value.trim())) return Number(value.trim());
-  const date = Date.parse(value);
-  return Number.isNaN(date) ? undefined : Math.max(0, (date - now()) / 1000);
+/** The seconds of a Retry-After header: an integer or an HTTP date. */
+export function retryAfterSeconds(value: string | null | undefined): number | undefined {
+  const text = value?.trim() ?? "";
+  if (/^\d+$/.test(text)) return Number(text);
+  // Date.parse also reads "-5" and "1.5". An HTTP date starts with a day.
+  const time = /^(mon|tue|wed|thu|fri|sat|sun)/i.test(text) ? Date.parse(text) : Number.NaN;
+  return Number.isNaN(time) ? undefined : Math.max(0, (time - Date.now()) / 1000);
 }
 
-/** The error code of the answer, or "" when the answer is not JSON from a Mothtrap server. */
-export async function errorCode(response: Response): Promise<string> {
+/** The host of an absolute URL, with no user info and no key. */
+function hostOf(url: string | null | undefined): string {
   try {
-    return ((await response.json()) as { error?: { code?: string } }).error?.code ?? "";
+    return new URL(url as string).host;
   } catch {
     return "";
   }
 }
 
+/** Sends with a fetch function. It does not follow a redirect. */
+export function fetchSend(
+  fetch: typeof globalThis.fetch,
+  endpoint: string,
+  init?: RequestInit,
+): Send {
+  return async (body, headers, signal) => {
+    const response = await fetch(endpoint, {
+      ...init,
+      method: "POST",
+      body,
+      headers,
+      signal,
+      redirect: "manual",
+    });
+    return {
+      status: response.status,
+      header: (name) => response.headers.get(name),
+      text: async () => {
+        // A fetch function of the app can give an answer with no stream.
+        if (!response.body) return response.text();
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let text = "";
+        let size = 0;
+        while (size <= MAX_ANSWER_BYTES) {
+          const { done, value } = await reader.read();
+          if (done) return text;
+          size += value.length;
+          text += decoder.decode(value, { stream: true });
+        }
+        return "";
+      },
+    };
+  };
+}
+
+/** What the transport does after one request. */
+interface Result {
+  next: "done" | "split" | "retry" | "pause";
+  /** The wait that the server asked for, in seconds. */
+  wait?: number | undefined;
+  /** The reason of a pause, for the log. A retry with no reason starts no pause. */
+  why?: string;
+}
+
 export class Transport {
   private queue: Item[] = [];
+  /** The bytes of the queue. */
   private bytes = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
-  private pending = 0;
-  /** The items of the batches that did not end: they send, or they wait for a retry. */
-  private held = 0;
+  /** The batch that sends now or waits for a retry. */
+  private held: Item[] = [];
+  private heldBytes = 0;
+  private busy = false;
+  /** True when the queue goes out as soon as the current batch ends. */
+  private due = false;
+  /** Closes the connection of the request in progress. */
+  protected stop: (() => void) | undefined;
+  /** Ends the wait before a retry. */
+  protected wake: (() => void) | undefined;
+  protected retryAt = 0;
+  /** True while the process ends: a batch gets no retry. */
+  protected ending = false;
+  private pausedUntil = 0;
+  /** True from the start of a pause until Mothtrap answers again. */
+  private probe = false;
   private blocked: Record<string, number> = {};
   /** True after the server refused the key or the origin. The SDK sends nothing more. */
   disabled = false;
-  /** True after close(). Scheduled retries do not send. */
+  /** True after close(). The SDK takes no event and does no retry. */
   closed = false;
-  /** The count of items that the SDK dropped because of a rate limit or a full queue. */
+  /** The count of items that the SDK dropped because of a pause, a rate limit or a full queue. */
   dropped = 0;
   /** The protocol version of the server, from the last answer. */
   serverProtocol: string | undefined;
@@ -114,104 +208,213 @@ export class Transport {
     return this.options.endpoint;
   }
 
+  /** True during an outage pause. */
+  get paused(): boolean {
+    return this.pausedUntil > now();
+  }
+
+  /** True when nothing sends and nothing waits to send. */
+  get idle(): boolean {
+    return !this.busy && !this.queue.length;
+  }
+
   isBlocked(type: string): boolean {
     const time = now();
     return (this.blocked[""] ?? 0) > time || (this.blocked[type] ?? 0) > time;
   }
 
-  add(item: Item): void {
-    if (this.disabled) return;
-    const { maxQueue = Infinity, batchBytes } = this.options;
-    if (this.isBlocked(item.type) || this.queue.length + this.held >= maxQueue) {
-      this.dropped++;
-      return;
+  /**
+   * True when add() can take an item of this type and size. If not, it counts
+   * a dropped item. The client asks before it builds an event, so a dropped
+   * event costs almost nothing.
+   */
+  accepts(type: string, size = 0): boolean {
+    if (this.disabled || this.closed) return false;
+    const { maxQueue, maxQueueBytes } = this.options;
+    if (
+      !this.paused &&
+      !this.isBlocked(type) &&
+      this.queue.length + this.held.length < maxQueue &&
+      this.bytes + this.heldBytes + size <= maxQueueBytes
+    ) {
+      return true;
     }
+    this.dropped++;
+    return false;
+  }
+
+  /** Returns false when the SDK dropped the item. */
+  add(item: Item): boolean {
+    if (!this.accepts(item.type, item.size)) return false;
     this.queue.push(item);
-    if (batchBytes) this.bytes += byteLength(JSON.stringify(item.data));
-    if (this.queue.length >= this.options.batchItems || (batchBytes && this.bytes >= batchBytes)) {
+    this.bytes += item.size;
+    if (this.queue.length >= this.options.batchItems || this.bytes >= this.options.batchBytes) {
       this.flushQueue();
     } else {
       this.timer ??= later(() => this.flushQueue(), BATCH_DELAY_MS);
     }
+    return true;
   }
 
-  /** Clears the batch timer and returns the items that wait to send. */
-  protected take(): Item[] {
+  /** Removes the oldest items of the queue that fit in one batch. One item always fits. */
+  private take(): Item[] {
+    const { batchItems, batchBytes } = this.options;
+    let size = 0;
+    let count = 0;
+    for (const item of this.queue) {
+      size += item.size;
+      if (count >= batchItems || (count > 0 && size > batchBytes)) break;
+      count++;
+    }
+    return this.remove(0, count);
+  }
+
+  /** Removes the newest items of the queue that fit in one body of this size. */
+  protected newest(bytes: number): Item[] {
+    // The envelope of the body, and the envelope of each item.
+    let size = 1024;
+    let start = this.queue.length;
+    while (start > 0) {
+      size += this.queue[start - 1]!.size + 100;
+      if (size > bytes) break;
+      start--;
+    }
+    return this.remove(start, Infinity);
+  }
+
+  private remove(start: number, count: number): Item[] {
+    const items = this.queue.splice(start, count);
+    for (const item of items) this.bytes -= item.size;
+    return items;
+  }
+
+  /** Sends the queue now, or after the batch that sends now. */
+  flushQueue(): void {
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
-    this.bytes = 0;
-    return this.queue.splice(0);
+    if (this.disabled || !this.queue.length) return;
+    this.due = true;
+    if (!this.busy) void this.run();
   }
 
-  /** Sends the queue now. */
-  flushQueue(): void {
-    const items = this.take();
-    if (items.length === 0 || this.disabled) return;
-    this.held += items.length;
-    void this.send({ items, attempt: 0, split: true });
+  /** Sends one batch after the other. It never rejects. */
+  private async run(): Promise<void> {
+    this.busy = true;
+    while (this.due) {
+      this.held = this.take();
+      this.due = this.queue.length > 0;
+      this.heldBytes = this.held.reduce((sum, item) => sum + item.size, 0);
+      try {
+        await this.deliver(this.held, true);
+      } catch (error) {
+        this.options.log(`The transport failed: ${safeText(error)}`);
+      }
+      this.held = [];
+      this.heldBytes = 0;
+    }
+    this.busy = false;
   }
 
-  /** Resolves true when nothing waits to send, or false after the timeout. */
-  flush(timeoutMs = 5000): Promise<boolean> {
-    this.flushQueue();
-    const end = now() + timeoutMs;
+  /** Sends a batch until it ends: accepted, dropped, or no retry remains. */
+  private async deliver(items: Item[], canSplit: boolean): Promise<void> {
+    for (let attempt = 0; !this.disabled && !this.paused; attempt++) {
+      const { next, wait, why } = await this.request(items, this.options);
+      if (next === "done") return;
+      if (next === "split") {
+        if (!canSplit || items.length < 2) return;
+        const half = Math.ceil(items.length / 2);
+        await this.deliver(items.slice(0, half), false);
+        await this.deliver(items.slice(half), false);
+        return;
+      }
+      const last = attempt >= MAX_RETRIES || this.probe || this.ending || this.closed;
+      if (next === "pause" || last) {
+        this.dropped += items.length;
+        if (why) this.pause(why, wait);
+        return;
+      }
+      await this.delay(
+        1000 *
+          (wait === undefined
+            ? Math.random() * 2 ** attempt
+            : Math.min(Math.ceil(wait), MAX_WAIT_SECONDS)),
+      );
+      if (this.ending || this.closed) {
+        this.dropped += items.length;
+        if (why) this.pause(why, wait);
+        return;
+      }
+    }
+    this.dropped += items.length;
+  }
+
+  /** The wait before a retry. wake() ends it. */
+  private delay(ms: number): Promise<void> {
+    this.retryAt = now() + ms;
     return new Promise((resolve) => {
-      const poll = () => {
-        if (this.pending === 0 && this.queue.length === 0) resolve(true);
-        else if (now() >= end) resolve(false);
-        else setTimeout(poll, 20);
+      const timer = later(resolve, ms);
+      this.wake = () => {
+        clearTimeout(timer);
+        resolve();
       };
-      poll();
     });
   }
 
   protected body(items: Item[]): string {
-    return JSON.stringify({ sent_at: new Date().toISOString(), sdk: this.options.sdk, items });
+    const head = JSON.stringify({ sent_at: new Date().toISOString(), sdk: this.options.sdk });
+    const list = items.map(
+      ({ type, id, json }) => `{"type":"${type}","id":"${id}","data":${json}}`,
+    );
+    return `${head.slice(0, -1)},"items":[${list.join()}]}`;
   }
 
-  private end(batch: Batch): void {
-    this.held -= batch.items.length;
-  }
-
-  private async send(batch: Batch): Promise<void> {
-    if (this.disabled || this.closed) {
-      this.end(batch);
-      return;
-    }
-    this.pending++;
-    try {
+  /**
+   * Sends one request. The time limit covers the connection, the headers and
+   * the body of the answer. At the end, the connection is closed in each case.
+   */
+  protected async request(
+    items: Item[],
+    { compress, send, timeout }: Pick<TransportOptions, "compress" | "send" | "timeout">,
+  ): Promise<Result> {
+    const controller = new AbortController();
+    let stop: () => void = () => {};
+    const stopped = new Promise<undefined>((resolve) => {
+      stop = () => {
+        controller.abort();
+        resolve(undefined);
+      };
+    });
+    this.stop = stop;
+    let why = "the request timed out.";
+    const timer = later(stop, Math.min(timeout, MAX_TIMEOUT_MS));
+    const open = async () => {
       const headers = { ...this.options.headers };
-      const text = this.body(batch.items);
-      let body: Body = text;
-      const compressed = await this.options.compress?.(text);
-      if (compressed !== undefined) {
-        body = compressed;
-        headers["Content-Encoding"] = "gzip";
-      }
-      let response: Response;
-      const controller = typeof AbortController !== "undefined" ? new AbortController() : undefined;
-      const timer = setTimeout(() => controller?.abort(), this.options.timeout);
+      const text = this.body(items);
+      let packed: Body | undefined;
       try {
-        response = await this.options.fetch(this.endpoint, {
-          ...this.options.init,
-          method: "POST",
-          body,
-          headers,
-          ...(controller ? { signal: controller.signal } : {}),
-        });
+        // With no compress, the request starts now. A page hide needs this.
+        if (compress) packed = await compress(text);
       } catch {
-        this.retry(batch, undefined);
-        return;
-      } finally {
-        clearTimeout(timer);
+        // Send the text.
       }
-      await this.handle(batch, response);
+      if (packed !== undefined) headers["Content-Encoding"] = "gzip";
+      return send(packed ?? text, headers, controller.signal);
+    };
+    try {
+      const answer = await Promise.race([open(), stopped]);
+      if (answer) {
+        return await this.handle(answer, () => Promise.race([answer.text(), stopped]));
+      }
     } catch (error) {
-      this.end(batch);
-      this.options.log(`The transport failed: ${String(error)}`);
+      if (!controller.signal.aborted) {
+        const { code, cause } = (error ?? {}) as { code?: string; cause?: { code?: string } };
+        why = `the connection failed (${code ?? cause?.code ?? "network error"}).`;
+      }
     } finally {
-      this.pending--;
+      clearTimeout(timer);
+      stop();
     }
+    return { next: "retry", why };
   }
 
   private block(header: string | null): boolean {
@@ -227,40 +430,55 @@ export class Transport {
     return true;
   }
 
-  private async handle(batch: Batch, response: Response): Promise<void> {
-    const status = response.status;
-    this.serverProtocol = answerHeader(response.headers, "protocol") ?? this.serverProtocol;
-    const limited = this.block(answerHeader(response.headers, "rate-limits"));
-    if (status === 202 || status === 422) {
-      this.end(batch);
-      return;
+  private async handle(
+    { status, header }: Answer,
+    read: () => Promise<string | undefined>,
+  ): Promise<Result> {
+    const headers = { get: header };
+    this.serverProtocol = answerHeader(headers, "protocol") ?? this.serverProtocol;
+    const limited = this.block(answerHeader(headers, "rate-limits"));
+    let wait = retryAfterSeconds(header("retry-after"));
+    const target = hostOf(header("location"));
+    const why = `the server answered ${status || "with a redirect"}${target && ` with a redirect to ${target}`}.`;
+    const down = status >= 500 || status === 408;
+    let json: { items?: unknown; error?: { code?: unknown } } | null | undefined;
+    // The body of an outage tells nothing, except who asks for a long wait.
+    if (!(down || status === 429) || (wait ?? 0) > MAX_WAIT_SECONDS) {
+      try {
+        json = JSON.parse((await read()) ?? "");
+      } catch {
+        // The body has no end, is too long or is not JSON.
+      }
     }
-    const wait = retryAfterSeconds(response.headers.get("retry-after"));
+    const code = typeof json?.error?.code === "string" ? json.error.code : "";
+    if (wait !== undefined && !code) wait = Math.min(wait, MAX_WAIT_SECONDS);
     if (status === 429) {
-      if (!limited) this.blocked[""] = now() + (wait ?? 60) * 1000;
-      this.retry(batch, wait ?? 60);
-      return;
+      wait ??= 60;
+      if (!limited) this.blocked[""] = Math.max(this.blocked[""] ?? 0, now() + wait * 1000);
+      this.probe = false;
+      return { next: "retry", wait };
     }
-    if (RETRY.includes(status)) {
-      this.retry(batch, wait);
-      return;
+    if (down) return { next: RETRY.includes(status) ? "retry" : "pause", wait, why };
+    const refusal = TURN_OFF.includes(status);
+    // The page of a proxy, a redirect, or a refusal that is not from Mothtrap.
+    if (refusal ? !code : status < 400 && !Array.isArray(json?.items)) {
+      return { next: "pause", wait, why: `${why} The answer is not from Mothtrap.` };
     }
-    const code = await errorCode(response);
-    if ((status === 413 || code === "too_many_items") && batch.split && batch.items.length > 1) {
-      // Each half ends on its own, so the batch does not end here.
-      const half = Math.ceil(batch.items.length / 2);
-      void this.send({ items: batch.items.slice(0, half), attempt: 0, split: false });
-      void this.send({ items: batch.items.slice(half), attempt: 0, split: false });
-      return;
+    this.probe = false;
+    if (status === 413 || code === "too_many_items") return { next: "split" };
+    if (refusal) this.turnOff(status, code);
+    else if (status >= 400 && status !== 422) {
+      this.options.log(
+        `The server refused a batch (${status} ${code || "no code"}). The SDK dropped it.`,
+      );
     }
-    this.end(batch);
-    if (TURN_OFF.includes(status)) {
-      this.turnOff(status, code);
-      return;
-    }
-    this.options.log(
-      `The server refused a batch (${status} ${code || "no code"}). The SDK dropped it.`,
-    );
+    return { next: "done" };
+  }
+
+  /** Drops the items that wait to send. */
+  protected drop(): void {
+    this.dropped += this.remove(0, Infinity).length;
+    this.due = false;
   }
 
   /**
@@ -269,24 +487,46 @@ export class Transport {
    */
   protected turnOff(status: number, code: string): void {
     this.disabled = true;
-    this.take();
+    this.drop();
     this.options.log(this.options.refused(status, code));
   }
 
-  private retry(batch: Batch, waitSeconds: number | undefined): void {
-    if (batch.attempt >= MAX_RETRIES || this.disabled) {
-      this.end(batch);
-      return;
-    }
-    const attempt = batch.attempt + 1;
-    const delay =
-      waitSeconds !== undefined
-        ? Math.min(waitSeconds, MAX_WAIT_SECONDS) * 1000
-        : Math.random() * Math.min(60_000, 1000 * 2 ** (attempt - 1));
-    this.pending++;
-    later(() => {
-      this.pending--;
-      void this.send({ ...batch, attempt });
-    }, delay);
+  /**
+   * Starts an outage pause. The SDK drops the queue and the new events, and
+   * opens no connection. After the pause, one request with no retry is the
+   * probe. If it fails, a new pause starts.
+   */
+  protected pause(why: string, wait = 0): void {
+    const ms = Math.max(this.options.outagePause, wait * 1000);
+    this.pausedUntil = Math.max(this.pausedUntil, now() + ms);
+    this.probe = true;
+    this.drop();
+    this.options.warn(
+      `${hostOf(this.endpoint) || "Mothtrap"}: ${why} The SDK drops the events and sends nothing for ${Math.ceil(ms / 1000)} seconds.`,
+    );
+  }
+
+  /**
+   * Resolves true when nothing waits to send. Resolves false after the
+   * timeout, or at once when the next retry comes after the timeout.
+   */
+  flush(timeoutMs = 5000): Promise<boolean> {
+    const end = now() + timeoutMs;
+    return new Promise((resolve) => {
+      const poll = () => {
+        // The app can capture more events during the flush.
+        this.flushQueue();
+        if (this.idle) resolve(true);
+        else if (now() >= end || this.retryAt > end) resolve(false);
+        else setTimeout(poll, 20);
+      };
+      poll();
+    });
+  }
+
+  /** Takes no more events and does no more retries. The current request can end. */
+  close(): void {
+    this.closed = true;
+    this.wake?.();
   }
 }

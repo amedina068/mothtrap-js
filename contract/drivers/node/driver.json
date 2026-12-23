@@ -36,5 +36,5 @@
     "queue_job",
     "log_no_double"
   ],
-  "capabilities": ["exception_source", "exception_group"]
+  "capabilities": ["exception_source", "exception_group", "outage_pause", "background_queue"]
 }

@@ -2,27 +2,42 @@
 //
 // A listener for one of these events changes the behavior of Node: Node does
 // not exit any more. Thus, by default, the SDK does what Node does with no
-// listener. It reports the error, prints it, sends the queue with a time
-// limit, then exits with code 1. If the app has its own listener, Node does
-// not exit, so the SDK does not exit either.
+// SDK. It reports the error, prints it, sends the queue with a time limit,
+// then exits with code 1. If the app has a listener that keeps the process
+// alive, the SDK does not exit either.
+//
+// For a rejection, the rule of Node depends on --unhandled-rejections:
+//
+// - throw (the default): if the app has no unhandledRejection listener, Node
+//   raises the reason as an uncaught exception.
+// - strict: Node always raises the reason as an uncaught exception first.
+// - warn, none: a listener changes nothing.
+// - warn-with-error-code: a listener removes the warning and the exit code.
+//
+// An uncaught exception goes to the uncaughtException listener of the SDK. So
+// the SDK has its own unhandledRejection listener only when that listener
+// changes nothing: in the modes warn and none, or while the app has one.
 
 import { inspect } from "node:util";
+import { isMainThread } from "node:worker_threads";
 import type { CaptureContext } from "@mothtrap/core";
 import type { ExitMode } from "./types";
 
 interface Reporter {
   captureException(error: unknown, context?: CaptureContext): string | undefined;
-  flush(timeoutMs?: number): Promise<boolean>;
+  /** Sends the queue with no retry, before the process ends. */
+  finish(timeoutMs: number): Promise<void>;
 }
 
 /** The --unhandled-rejections mode of Node: throw (the default), strict, warn, none or warn-with-error-code. */
 export function rejectionMode(): string {
-  const flags = [...process.execArgv, ...(process.env.NODE_OPTIONS ?? "").split(/\s+/)];
+  // A flag of the command line wins over NODE_OPTIONS.
+  const flags = [...(process.env.NODE_OPTIONS ?? "").split(/\s+/), ...process.execArgv];
   let mode = "throw";
-  for (const flag of flags) {
-    const match = /^--unhandled-rejections=(.+)$/.exec(flag);
-    if (match) mode = match[1]!;
-  }
+  flags.forEach((flag, index) => {
+    const match = /^--unhandled[-_]rejections(?:=(.+))?$/.exec(flag);
+    if (match) mode = match[1] ?? flags[index + 1] ?? mode;
+  });
   return mode;
 }
 
@@ -35,34 +50,51 @@ function print(error: unknown): void {
   }
 }
 
-function others(event: "uncaughtException" | "unhandledRejection", own: unknown): boolean {
-  const listeners: unknown[] =
-    event === "uncaughtException"
-      ? process.listeners("uncaughtException")
-      : process.listeners("unhandledRejection");
-  return listeners.some((listener) => listener !== own);
-}
+const REJECTION = "unhandledRejection";
 
 /** Installs the handlers and returns the function that removes them. */
 export function installHandlers(client: Reporter, mode: ExitMode, timeoutMs: number): () => void {
+  const rejections = rejectionMode();
   let exiting = false;
+  /** True when the app has no uncaughtException listener. */
+  let alone = true;
+
   const exit = (error: unknown) => {
-    if (exiting) return;
     exiting = true;
-    print(error);
-    const done = () => process.exit(1);
-    client.flush(timeoutMs).then(done, done);
+    const native = !isMainThread && alone;
+    // With no SDK, the process is dead now. Do not run the rejection
+    // listeners of the app, and let no other rejection stop the last send.
+    process.off("removeListener", unwatch);
+    process.removeAllListeners(REJECTION);
+    process.on(REJECTION, () => {});
+    // In a worker thread, the parent gets the error and prints it.
+    if (isMainThread) print(error);
+    const done = () => {
+      if (!native) process.exit(1);
+      // Node gives the error to the "error" event of the Worker.
+      process.off("uncaughtException", onException);
+      setImmediate(() => {
+        throw error;
+      });
+    };
+    client.finish(timeoutMs).then(done, done);
   };
 
-  const onException = (error: unknown) => {
+  // The monitor runs before the listeners, so it also sees a listener of the
+  // app that process.once() removes.
+  const onMonitor = () => {
+    alone = process.listeners("uncaughtException").every((listener) => listener === onException);
+  };
+
+  const onException = (error: unknown, origin?: string) => {
     if (exiting) return;
-    client.captureException(error, {
-      level: "fatal",
-      mechanism: { type: "onuncaughtexception", handled: false },
-    });
-    if (mode === "always" || (mode === "node" && !others("uncaughtException", onException))) {
-      exit(error);
-    }
+    client.captureException(
+      error,
+      origin === REJECTION
+        ? { mechanism: { type: "onunhandledrejection", handled: false } }
+        : { level: "fatal", mechanism: { type: "onuncaughtexception", handled: false } },
+    );
+    if (mode === "always" || (mode === "node" && alone)) exit(error);
   };
 
   const onRejection = (reason: unknown) => {
@@ -70,24 +102,35 @@ export function installHandlers(client: Reporter, mode: ExitMode, timeoutMs: num
     client.captureException(reason, {
       mechanism: { type: "onunhandledrejection", handled: false },
     });
-    if (mode === "never") return;
-    const node = rejectionMode();
-    if (
-      mode === "always" ||
-      node === "strict" ||
-      (node === "throw" && !others("unhandledRejection", onRejection))
-    ) {
-      exit(reason);
-    } else if (node === "warn" || node === "warn-with-error-code") {
-      print(reason);
-      if (node === "warn-with-error-code") process.exitCode = 1;
+    if (mode === "always") exit(reason);
+  };
+
+  const own = () => process.listeners(REJECTION).filter((listener) => listener === onRejection);
+  const watch = (event: string | symbol, listener: unknown) => {
+    if (event === REJECTION && listener !== onRejection && !own().length) {
+      process.on(REJECTION, onRejection);
+    }
+  };
+  const unwatch = (event: string | symbol) => {
+    if (event === REJECTION && process.listenerCount(REJECTION) === own().length) {
+      process.off(REJECTION, onRejection);
     }
   };
 
+  process.on("uncaughtExceptionMonitor", onMonitor);
   process.on("uncaughtException", onException);
-  process.on("unhandledRejection", onRejection);
+  if (rejections === "warn" || rejections === "none") {
+    process.on(REJECTION, onRejection);
+  } else if (rejections !== "strict") {
+    if (process.listenerCount(REJECTION)) process.on(REJECTION, onRejection);
+    process.on("newListener", watch);
+    process.on("removeListener", unwatch);
+  }
   return () => {
+    process.off("removeListener", unwatch);
+    process.off("newListener", watch);
+    process.off(REJECTION, onRejection);
     process.off("uncaughtException", onException);
-    process.off("unhandledRejection", onRejection);
+    process.off("uncaughtExceptionMonitor", onMonitor);
   };
 }

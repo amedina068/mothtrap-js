@@ -130,7 +130,10 @@ Mothtrap.captureMessage("Order {order} failed", "error", { params: { order: 42 }
 | `sendUserIp` | `false` | Asks the server to fill `user.ip_address` from the address of the request (`infer_ip`). |
 | `compress` | `false` | Compresses the body with gzip. The header `Content-Encoding` makes the browser send a preflight. |
 | `enabled` | `true` | `false` turns off all sends, for tests. |
-| `timeout` | `10000` | The time limit of one request, in milliseconds. |
+| `timeout` | `10000` | The time limit of one request with its answer, in milliseconds. The maximum is 10000. |
+| `outagePause` | `60000` | The length of the outage pause, in milliseconds. See "When Mothtrap is down". |
+| `maxQueueSize` | `100` | The most events that wait to send, retries included. When the queue is full, the SDK drops a new event. |
+| `maxQueueBytes` | `2097152` | The most bytes of the events that wait to send, retries included. |
 | `globalHandlers` | `true` | Installs the `error` and `unhandledrejection` handlers. |
 | `breadcrumbs` | all on | `{ console, fetch, xhr, navigation, clicks, urlQuery }`. `console` is `true`, `false` or a list of methods. The default list is `["warn", "error"]`. `urlQuery` is `false` by default. See "What the SDK sends". |
 | `scrub` | `true` | Replaces the values of sensitive keys (`password`, `token`, `secret`, `cookie`, `session` and more) with `[Filtered]` in extra, contexts, breadcrumb data, the object arguments of console breadcrumbs and a thrown value that is not an `Error`. The SDK does not scrub strings. |
@@ -141,7 +144,7 @@ Mothtrap.captureMessage("Order {order} failed", "error", { params: { order: 42 }
 - The linked errors of an error, at most 10 in all (protocol 1.3). The SDK follows the cause of an error (`error.cause`) and the members of an `AggregateError` (`error.errors`). The list is depth first: the error, then each member of a group, then the cause. With more than one error, each one has `mechanism.exception_id`. Each linked error has `mechanism.type` `chained`, `parent_id` and `source` (`cause` or `errors[<index>]`). An `AggregateError` has `is_exception_group` true. A cause or a member that is not an `Error` becomes a synthetic error with its value as text. A server older than protocol 1.3 drops these fields and reads the list as a chain.
 - The stack frames, newest first, from the V8, SpiderMonkey and JavaScriptCore stack formats. `file` and `abs_path` are the script URL with no query string and no fragment, so `?v=` and `?t=` of the Vite dev server do not change them. The server removes the content hash of a bundle name, so `app-3f9c2a1b.js` and `app-9d8e7f6a.js` give the same issue.
 - Breadcrumbs: console warnings and errors, `fetch` and `XMLHttpRequest` (method, URL, status), navigation (`pushState`, `replaceState`, `popstate`) and clicks (a short CSS selector, never the text of an element or the value of an input).
-- A console breadcrumb has the arguments as text. The SDK cuts each object argument to the budget (depth 5, 100 keys, 1,024 characters for each string) and scrubs its sensitive keys. The SDK does not scrub strings. Thus `console.error("Bearer abc")` sends `Bearer abc`. To remove such text, use `beforeBreadcrumb`, or set `breadcrumbs: { console: false }`.
+- A console breadcrumb has the arguments as text. The SDK cuts each object argument to the budget (depth 5, 100 keys, 1,024 characters for each string, 16 KiB in all) and scrubs its sensitive keys. It does not run the getters of an object. The SDK does not scrub strings. Thus `console.error("Bearer abc")` sends `Bearer abc`. To remove such text, use `beforeBreadcrumb`, or set `breadcrumbs: { console: false }`.
 - The page URL and the `Referer` with no query string and no fragment, and the `User-Agent`.
 - The URL of a `fetch` or `XMLHttpRequest` breadcrumb is the origin and the path. The SDK removes the query string, the fragment and the user info, because they can hold tokens and signed URLs. With `breadcrumbs: { urlQuery: true }`, the SDK keeps the query string. Then `scrub` replaces the values of sensitive parameters, for example `token`, with `[Filtered]`.
 - The user id. The email, the names and the IP address only with the options above.
@@ -151,12 +154,45 @@ Mothtrap.captureMessage("Order {order} failed", "error", { params: { order: 42 }
 - The SDK name in each batch is `mothtrap.javascript.browser`, with the package `npm:@mothtrap/browser`. `@mothtrap/vue` sends its own name.
 - One `POST` to `/api/ingest/v1/batch?key=mtp_...&protocol=1.3` with `Content-Type: text/plain;charset=UTF-8` and `credentials: "omit"`. This is a "simple" request, so the browser sends no preflight. The protocol version is in the query, not in a `Mothtrap-Protocol` header, because a custom header makes a preflight. A server older than Mothtrap v0.5.0 does not allow that header in its preflight answer.
 - The SDK collects events and sends them together: after 20 events, or 5 seconds after the first event, or when the page goes away.
-- When the page goes away (`pagehide`, or `visibilitychange` to hidden), the SDK sends with `keepalive`. The browser limits keepalive bodies to 64 KiB, so the SDK sends at most 60 KiB and drops the oldest events over that size. If the browser refuses the keepalive request, the SDK sends the body with `navigator.sendBeacon`.
-- After a network error or `408`, `500`, `502`, `503` or `504`, the SDK waits and sends the same batch again, at most 3 times. The wait is random, up to 1, 2 and then 4 seconds. A retry keeps the event ids, so the server stores each event one time.
-- After `429`, the SDK waits for `Retry-After`, but one hour at most. Until then it drops new events. `Mothtrap-Rate-Limits` can stop one item type for a time. A server older than Mothtrap v0.5.0 sends this header with the old name `Rustybar-Rate-Limits`. The SDK reads both names.
+- When the page goes away (`pagehide`, or `visibilitychange` to hidden), the SDK sends with `keepalive`. The browser limits all the keepalive bodies of the page to 64 KiB, also those of the app. Thus the SDK sends the newest events that fit in 30 KiB. The other events stay in the queue, and the SDK sends them if the page stays open. If the browser refuses the keepalive request, the SDK sends the body with `navigator.sendBeacon`.
+- After a network error, a timeout, or `408`, `500`, `502`, `503` or `504`, the SDK sends the same batch again, at most 3 times. The wait before each retry is random, up to 1, 2 and then 4 seconds. A retry keeps the event ids, so the server stores each event one time. If the last retry fails, an outage pause starts (see "When Mothtrap is down").
+- The SDK sends one request at a time.
+- After `429`, the SDK waits for `Retry-After` and drops new events until then. If the answer has no Mothtrap error code, the wait is one hour at most. `Mothtrap-Rate-Limits` can stop one item type for a time. A server older than Mothtrap v0.5.0 sends this header with the old name `Rustybar-Rate-Limits`. The SDK reads both names.
 - After `413`, the SDK splits the batch in two halves one time.
 - The SDK never throws into the app. It logs its own errors one time to the console, with the prefix `[mothtrap]`.
 - An error that the page did not catch and that repeats inside one second counts as one event. `captureException` of the same error object two times sends it one time.
+
+## When Mothtrap is down
+
+A Mothtrap server that is down, slow or behind a broken proxy does not affect the page. The SDK sends in the background, and no function of the SDK waits for the server, except `flush` and `close`.
+
+When a send fails and no retry remains, an outage pause of 60 seconds starts:
+
+1. The SDK drops the events that wait to send. It never sends them later.
+2. During the pause, the SDK drops each new event and opens no connection.
+3. After the pause, the next event is a probe: one request with no retry. If the probe fails, a new pause starts. If the server accepts the probe, the SDK works as before.
+
+| Answer | What the SDK does |
+|---|---|
+| A network error, a timeout, `408`, `500`, `502`, `503`, `504` | At most 3 retries, then a pause. |
+| Another `5xx`, for example `522` of a proxy | A pause, with no retry. |
+| A `2xx` or a `3xx` that is not from Mothtrap, for example an HTML page or a redirect | A pause, with no retry. The SDK does not follow a redirect. |
+| `401`, `403`, `404` or `405` with no Mothtrap error code | A pause, with no retry. |
+
+The SDK writes one line to the console when a pause starts, for example:
+
+```text
+[mothtrap] errors.example.com: the server answered 503. The SDK drops the events and sends nothing for 60 seconds.
+```
+
+The option `outagePause` changes the length of the pause. If the server sends a longer `Retry-After`, the longer time applies.
+
+These limits also protect the page:
+
+- One request takes at most 10 seconds (`timeout`), with the answer. The SDK accepts 10 seconds at most.
+- The SDK reads at most 64 KiB of an answer.
+- The queue has a limit by count (`maxQueueSize`) and by bytes (`maxQueueBytes`).
+- The browser gives 64 KiB to all the `keepalive` requests and beacons of the page. The SDK uses at most 30 KiB when the page goes away, for at most 3 seconds.
 
 ## Content Security Policy
 
@@ -187,9 +223,9 @@ The SDK logs the error code of a refusal to the console. Each code has its fix:
 | `unknown_version` | The server is older than v0.4.0. | Upgrade the server. |
 | `rate_limited` | The project, the key or the client address is over its rate limit. | The SDK waits and sends again. Raise the limit of the key on the Keys page, or use `sampleRate`. |
 
-After a refusal of the key or the origin (`401`, `403`, `404` or `405`), the SDK drops the events that wait to send. Then it sends nothing more on this page.
+After a refusal with one of these codes (`401`, `403`, `404` or `405`), the SDK drops the events that wait to send. Then it sends nothing more on this page.
 
-The option `compress` makes the browser send a preflight. If the key has a list of allowed origins and the origin of the page is not in it, the server refuses the preflight. Then the browser shows a CORS error, and the SDK sees a network error, not `origin_not_allowed`. The SDK sends the batch again at most 3 times, then drops it. To see the code, remove `compress`.
+The option `compress` makes the browser send a preflight. If the key has a list of allowed origins and the origin of the page is not in it, the server refuses the preflight. Then the browser shows a CORS error, and the SDK sees a network error, not `origin_not_allowed`. The SDK sends the batch again at most 3 times, then an outage pause starts. To see the code, remove `compress`.
 
 ## License
 

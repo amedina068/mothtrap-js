@@ -22,8 +22,8 @@ export { SDK_VERSION } from "./version";
  * does nothing and returns undefined. A second call replaces the first client.
  */
 export function init(options: NodeOptions = {}): NodeClient | undefined {
-  if (options.enabled === false) return undefined;
   try {
+    if (options?.enabled === false) return undefined;
     void getClient()?.close(0);
     const client = new NodeClient(options);
     client.install();

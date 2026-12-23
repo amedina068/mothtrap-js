@@ -95,7 +95,7 @@ describe("the queue bound", () => {
 
 describe("the answers", () => {
   test("429 with Retry-After drops new events until the time is over", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.useFakeTimers({ toFake: ["Date", "performance"] });
     const { client, sent } = makeClient({}, [{ status: 429, headers: { "retry-after": "30" } }]);
     client.captureMessage("limited");
     client.transport.flushQueue();
@@ -103,7 +103,7 @@ describe("the answers", () => {
     await vi.waitFor(() => expect(client.transport.isBlocked("event")).toBe(true));
     client.captureMessage("dropped");
     expect(client.transport.dropped).toBe(1);
-    vi.setSystemTime(Date.now() + 31_000);
+    vi.advanceTimersByTime(31_000);
     expect(client.transport.isBlocked("event")).toBe(false);
   });
 

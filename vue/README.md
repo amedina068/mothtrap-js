@@ -127,6 +127,10 @@ The package exports the full API of `@mothtrap/browser`: `captureException`, `ca
 import { captureException } from '@mothtrap/vue'
 ```
 
+## When Mothtrap is down
+
+A Mothtrap server that is down or slow does not affect the page. The SDK drops the events and sends nothing for 60 seconds. See ["When Mothtrap is down"](https://github.com/amedina068/mothtrap-js/tree/main/browser#when-mothtrap-is-down) of `@mothtrap/browser`.
+
 ## Troubleshooting
 
 The SDK logs each refusal of the server to the console with the prefix `[mothtrap]`. The [troubleshooting table of `@mothtrap/browser`](https://github.com/amedina068/mothtrap-js/tree/main/browser#troubleshooting) gives the fix for each error code.

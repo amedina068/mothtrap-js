@@ -1,4 +1,5 @@
 import {
+  atLeast,
   BaseClient,
   compact,
   cutString,
@@ -33,7 +34,7 @@ export class Client extends BaseClient<Options> {
   constructor(options: Options) {
     super(
       options,
-      (log) =>
+      (log, warn) =>
         new BrowserTransport({
           url: options.url,
           key: options.key,
@@ -42,10 +43,14 @@ export class Client extends BaseClient<Options> {
             version: SDK_VERSION,
             packages: [{ name: "npm:@mothtrap/browser", version: SDK_VERSION }],
           },
-          timeout: options.timeout ?? 10_000,
+          timeout: atLeast(options.timeout, 10_000),
+          maxQueue: atLeast(options.maxQueueSize, 100),
+          maxQueueBytes: atLeast(options.maxQueueBytes, 2 * 1024 * 1024),
+          outagePause: atLeast(options.outagePause, 60_000),
           compress: options.compress ?? false,
           fetch: options.fetch ?? globalThis.fetch.bind(globalThis),
           log,
+          warn,
         }),
     );
     // A server key is a secret. Send nothing, so that the key does not go

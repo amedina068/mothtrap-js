@@ -2,14 +2,26 @@
 // private. Each SDK bundles it into its own build, so it is never on npm.
 export { BaseClient, compact, iso, matches } from "./client";
 export { forkScope, newScope, type Scope } from "./scope";
-export { byteLength, cutString, isSensitiveKey, normalize, normalizeMap } from "./serialize";
+export {
+  byteLength,
+  cutString,
+  isSensitiveKey,
+  normalize,
+  normalizeMap,
+  safeText,
+} from "./serialize";
 export { parseStack, toExceptions } from "./stack";
 export {
+  type Answer,
   answerHeader,
+  atLeast,
   type Body,
-  errorCode,
+  fetchSend,
   type Item,
+  later,
+  MAX_ANSWER_BYTES,
   retryAfterSeconds,
+  type Send,
   Transport,
   type TransportOptions,
 } from "./transport";

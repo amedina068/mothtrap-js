@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { build } from "tsdown";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { rejectionMode } from "../src/process";
 import { here, KEYS, referenceServer } from "./helpers";
 
 const reference = referenceServer();
@@ -44,17 +45,30 @@ interface Run {
   stderr: string;
 }
 
-/** Writes the script, runs it with Node and waits for the exit. */
-function run(name: string, body: string, options: string, flags: string[] = []): Promise<Run> {
+/** Writes a script. With the options null, it does not use the SDK. */
+function script(name: string, body: string, options: string | null, first = ""): string {
   const file = join(folder, `${name}.mjs`);
-  writeFileSync(
-    file,
-    [
-      `import * as Mothtrap from ${JSON.stringify(bundle)};`,
-      `Mothtrap.init({ url: process.env.MOTHTRAP_TEST_URL, key: ${JSON.stringify(KEYS.server)}, shutdownTimeout: 5000, ${options} });`,
-      body,
-    ].join("\n"),
-  );
+  const start =
+    options === null
+      ? []
+      : [
+          `import * as Mothtrap from ${JSON.stringify(bundle)};`,
+          first,
+          `Mothtrap.init({ url: process.env.MOTHTRAP_TEST_URL, key: ${JSON.stringify(KEYS.server)}, shutdownTimeout: 5000, ${options} });`,
+        ];
+  writeFileSync(file, [...start, body].join("\n"));
+  return file;
+}
+
+/** Writes the script, runs it with Node and waits for the exit. */
+function run(
+  name: string,
+  body: string,
+  options: string | null,
+  flags: string[] = [],
+  first = "",
+): Promise<Run> {
+  const file = script(name, body, options, first);
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [...flags, file], {
       env: { ...process.env, MOTHTRAP_TEST_URL: reference.url, NODE_OPTIONS: "" },
@@ -207,7 +221,114 @@ describe("the unhandledRejection handler", () => {
   });
 });
 
+describe("the behavior of Node does not change", () => {
+  // Each case runs with no SDK, then with the SDK. The process must end in the
+  // same way: the same exit code, and the same listeners of the app.
+  const LISTENERS: Record<string, string> = {
+    none: "",
+    exception: 'process.on("uncaughtException", () => console.log("app exception"));',
+    "exception once": 'process.once("uncaughtException", () => console.log("app exception"));',
+    rejection: 'process.on("unhandledRejection", () => console.log("app rejection"));',
+    "rejection once": 'process.once("unhandledRejection", () => console.log("app rejection"));',
+    "rejection removed":
+      'const off = () => {}; process.on("unhandledRejection", off); process.off("unhandledRejection", off);',
+    both: 'process.on("uncaughtException", () => console.log("app exception")); process.on("unhandledRejection", () => console.log("app rejection"));',
+  };
+  const FAULTS: Record<string, string> = {
+    rejection: 'Promise.reject(new Error("boom"));',
+    "rejection of a string": 'Promise.reject("boom");',
+    exception: 'setImmediate(() => { throw new Error("boom"); });',
+  };
+  const MODES = ["throw", "strict", "warn", "none", "warn-with-error-code"];
+
+  for (const mode of MODES) {
+    test(`--unhandled-rejections=${mode}`, async () => {
+      const cases = Object.keys(LISTENERS).flatMap((listener) =>
+        Object.keys(FAULTS).map((fault) => ({ listener, fault })),
+      );
+      const seen = ({ code, stdout }: Run) => `${code} ${stdout.trim().split("\n").join(", ")}`;
+      // The exit code tells that the process lived: 3, or 4 when Node set an
+      // exit code before. While the SDK sends the last event, a timer can run.
+      const alive = "setTimeout(() => { process.exitCode = process.exitCode ? 4 : 3; }, 1000);";
+      const results = [];
+      while (cases.length) {
+        const group = cases.splice(0, 7).map(async ({ listener, fault }) => {
+          const app = LISTENERS[listener]!;
+          const body = `${FAULTS[fault]}\n${alive}`;
+          const flags = [`--unhandled-rejections=${mode}`];
+          const name = `${mode}-${listener}-${fault}`.replaceAll(" ", "-");
+          const [plain, before, after] = await Promise.all([
+            run(`${name}-plain`, `${app}\n${body}`, null, flags),
+            run(`${name}-before`, body, "", flags, app),
+            run(`${name}-after`, `${app}\n${body}`, "", flags),
+          ]);
+          return { name, plain: seen(plain), before: seen(before), after: seen(after) };
+        });
+        results.push(...(await Promise.all(group)));
+      }
+      for (const { name, plain, before, after } of results) {
+        expect({ name, before, after }).toEqual({ name, before: plain, after: plain });
+      }
+      // With warn-with-error-code, a listener of the SDK removes the exit code
+      // of Node. So the SDK does not see a rejection there when the app has no
+      // listener: none, exception, exception once, rejection removed.
+      const unseen = mode === "warn-with-error-code" ? 4 * 2 : 0;
+      expect(await events()).toHaveLength(2 * (results.length - unseen));
+    }, 60_000);
+  }
+
+  test("a flag of the command line wins over NODE_OPTIONS", () => {
+    const { execArgv } = process;
+    const options = process.env.NODE_OPTIONS;
+    try {
+      process.env.NODE_OPTIONS = "--unhandled-rejections=warn";
+      process.execArgv = [];
+      expect(rejectionMode()).toBe("warn");
+      process.execArgv = ["--unhandled-rejections=strict"];
+      expect(rejectionMode()).toBe("strict");
+      process.execArgv = ["--unhandled-rejections", "none"];
+      expect(rejectionMode()).toBe("none");
+    } finally {
+      process.execArgv = execArgv;
+      if (options === undefined) delete process.env.NODE_OPTIONS;
+      else process.env.NODE_OPTIONS = options;
+    }
+  });
+
+  test("in a worker thread, the parent gets the error", async () => {
+    for (const [index, fault] of Object.values(FAULTS).entries()) {
+      const worker = (name: string, options: string | null) => {
+        const file = script(name, `${fault}\nsetInterval(() => {}, 1000);`, options);
+        return [
+          'import { Worker } from "node:worker_threads";',
+          `const worker = new Worker(${JSON.stringify(file)});`,
+          'worker.on("error", (error) => console.log("error", error.message.split("\\n")[0]));',
+          'worker.on("exit", (code) => console.log("exit", code));',
+        ].join("\n");
+      };
+      const plain = await run(`parent-plain-${index}`, worker(`worker-plain-${index}`, null), null);
+      const sdk = await run(`parent-sdk-${index}`, worker(`worker-sdk-${index}`, ""), null);
+      expect(plain.stdout).toMatch(/^error .*boom.*\nexit 1\n$/);
+      expect(sdk).toEqual(plain);
+    }
+    expect(await events()).toHaveLength(3);
+  });
+
+  test("an error with no text gives the exit code of Node", async () => {
+    const body =
+      'const error = new Error("x"); Object.defineProperty(error, "message", { get() { throw Object.create(null); } }); setImmediate(() => { throw error; });';
+    expect((await run("no-text", body, "")).code).toBe(1);
+  });
+});
+
 describe("the end of the process", () => {
+  test("a second init loses no event of the first client", async () => {
+    const again = `Mothtrap.init({ url: process.env.MOTHTRAP_TEST_URL, key: "${KEYS.server}" });`;
+    const body = `Mothtrap.captureMessage("first client");\n${again}\nMothtrap.captureMessage("second client");`;
+    expect((await run("second-init", body, "")).code).toBe(0);
+    expect(await events()).toHaveLength(2);
+  });
+
   test("the queue goes out when the event loop is empty, with no flush", async () => {
     const result = await run("natural-end", 'Mothtrap.captureMessage("sent at the end");', "");
     expect(result.code).toBe(0);

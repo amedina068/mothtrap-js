@@ -1,5 +1,5 @@
 import { newScope, type Scope } from "./scope";
-import { byteLength, cutString, normalize, normalizeMap } from "./serialize";
+import { byteLength, cutString, normalize, normalizeMap, safeText } from "./serialize";
 import { toExceptions } from "./stack";
 import type { Transport } from "./transport";
 import type {
@@ -55,14 +55,22 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
   private readonly seen = new WeakSet<object>();
   private readonly recent = new Map<string, number>();
   private readonly logged = new Set<string>();
-  private readonly log: (...args: unknown[]) => void;
+  private readonly console: Pick<Console, "error" | "warn">;
   private events = 0;
+  /** True while a hook of the app runs. The hook makes no new event and no new breadcrumb. */
+  private inHook = false;
 
-  constructor(options: O, transport: (log: (message: string) => void) => Transport) {
+  constructor(
+    options: O,
+    transport: (log: (message: string) => void, warn: (message: string) => void) => Transport,
+  ) {
     this.options = options;
     // Keep the console of the app before the breadcrumbs wrap it.
-    this.log = console.error.bind(console);
-    this.transport = transport((message) => this.warn(message));
+    this.console = { error: console.error.bind(console), warn: console.warn.bind(console) };
+    this.transport = transport(
+      (message) => this.warn(message),
+      (message) => this.print("warn", message),
+    );
   }
 
   /** The scope of the code that runs now. */
@@ -100,11 +108,43 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
   warn(message: string): void {
     if (this.logged.has(message)) return;
     this.logged.add(message);
+    this.print("error", message);
+  }
+
+  private print(level: "error" | "warn", message: string): void {
     try {
-      this.log(`[mothtrap] ${message}`);
+      this.console[level](`[mothtrap] ${message}`);
     } catch {
       // The console is not available.
     }
+  }
+
+  /** Runs a hook of the app. A hook that logs or captures does not call itself again. */
+  private hook<T>(run: () => T): T {
+    this.inHook = true;
+    try {
+      return run();
+    } finally {
+      this.inHook = false;
+    }
+  }
+
+  /**
+   * True when the SDK can send one more event. The SDK asks before it builds
+   * the event, so an event that it drops costs almost nothing.
+   */
+  private ready(): boolean {
+    return (
+      this.enabled &&
+      !this.inHook &&
+      this.events < this.maxEvents() &&
+      this.transport.accepts("event")
+    );
+  }
+
+  private sampled(): boolean {
+    const rate = this.options.sampleRate;
+    return rate === undefined || Math.random() < rate;
   }
 
   get enabled(): boolean {
@@ -117,11 +157,10 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
    */
   captureException(error: unknown, context: CaptureContext = {}): string | undefined {
     try {
-      if (!this.enabled) return undefined;
-      if (error !== null && typeof error === "object") {
-        if (this.seen.has(error)) return undefined;
-        this.seen.add(error);
-      }
+      const known = error !== null && typeof error === "object" ? error : undefined;
+      if ((known && this.seen.has(known)) || !this.ready()) return undefined;
+      if (known) this.seen.add(known);
+      if (!this.sampled()) return undefined;
       const mechanism = context.mechanism ?? { type: "generic", handled: true };
       const exceptions = toExceptions(error, mechanism, this.options.scrub !== false);
       this.prepare(exceptions);
@@ -138,7 +177,7 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
       }
       return this.send({ level: context.level ?? "error", exceptions }, context, error);
     } catch (failure) {
-      this.warn(`captureException failed: ${String(failure)}`);
+      this.warn(`captureException failed: ${safeText(failure)}`);
       return undefined;
     }
   }
@@ -150,8 +189,8 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
     context: CaptureContext = {},
   ): string | undefined {
     try {
-      if (!this.enabled) return undefined;
-      const text = String(message);
+      if (!this.ready() || !this.sampled()) return undefined;
+      const text = safeText(message);
       const params = context.params;
       const values: unknown[] = [];
       const formatted = params
@@ -159,7 +198,9 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
             if (!(name in params)) return whole;
             values.push(params[name]);
             const value = params[name];
-            return typeof value === "string" ? value : (JSON.stringify(value) ?? String(value));
+            return typeof value === "string"
+              ? value
+              : (JSON.stringify(normalize(value, false)) ?? safeText(value));
           })
         : text;
       const body: MothtrapEvent["message"] = { formatted: cutString(formatted, 8192) };
@@ -170,19 +211,22 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
       if (matches(formatted, this.options.ignoreErrors)) return undefined;
       return this.send({ level, message: body }, context, undefined);
     } catch (failure) {
-      this.warn(`captureMessage failed: ${String(failure)}`);
+      this.warn(`captureMessage failed: ${safeText(failure)}`);
       return undefined;
     }
   }
 
   addBreadcrumb(breadcrumb: Breadcrumb): void {
+    if (this.inHook) return;
     try {
       let crumb: Breadcrumb | null | undefined = { timestamp: iso(), ...breadcrumb };
-      if (this.options.beforeBreadcrumb) crumb = this.options.beforeBreadcrumb(crumb);
+      const { beforeBreadcrumb } = this.options;
+      if (beforeBreadcrumb) crumb = this.hook(() => beforeBreadcrumb(crumb as Breadcrumb));
       if (!crumb) return;
       if (crumb.message !== undefined) crumb.message = cutString(String(crumb.message), 8192);
       if (crumb.category !== undefined) crumb.category = cutString(String(crumb.category), 64);
-      if (crumb.data) crumb.data = normalizeMap(crumb.data, this.options.scrub !== false) ?? {};
+      if (crumb.data)
+        crumb.data = normalizeMap(crumb.data, this.options.scrub !== false, true) ?? {};
       const max = Math.min(this.options.maxBreadcrumbs ?? 50, 100);
       const crumbs = this.current().breadcrumbs;
       crumbs.push(compact(crumb));
@@ -192,40 +236,59 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
     }
   }
 
+  /** Changes the scope. A bad value logs one error and never throws into the app. */
+  private change(run: (scope: Scope) => void): void {
+    try {
+      run(this.current());
+    } catch (failure) {
+      this.warn(`The SDK cannot use a value of the scope: ${safeText(failure)}`);
+    }
+  }
+
   setUser(user: User | null): void {
-    const scope = this.current();
-    if (user) scope.user = { ...user };
-    else delete scope.user;
+    this.change((scope) => {
+      if (user) scope.user = { ...user };
+      else delete scope.user;
+    });
   }
 
   setTag(key: string, value: string): void {
-    this.current().tags[key] = String(value);
+    this.change((scope) => {
+      scope.tags[key] = safeText(value);
+    });
   }
 
   setTags(tags: Record<string, string>): void {
-    for (const [key, value] of Object.entries(tags)) this.setTag(key, value);
+    this.change((scope) => {
+      for (const [key, value] of Object.entries(tags)) scope.tags[key] = safeText(value);
+    });
   }
 
   setContext(name: string, context: Record<string, unknown> | null): void {
-    const scope = this.current();
-    if (context) scope.contexts[name] = context;
-    else delete scope.contexts[name];
+    this.change((scope) => {
+      if (context) scope.contexts[name] = context;
+      else delete scope.contexts[name];
+    });
   }
 
   setExtra(key: string, value: unknown): void {
-    this.current().extra[key] = value;
+    this.change((scope) => {
+      scope.extra[key] = value;
+    });
   }
 
   setFingerprint(fingerprint: string[] | null): void {
-    const scope = this.current();
-    if (fingerprint?.length) scope.fingerprint = fingerprint.map(String);
-    else delete scope.fingerprint;
+    this.change((scope) => {
+      if (fingerprint?.length) scope.fingerprint = fingerprint.map(safeText);
+      else delete scope.fingerprint;
+    });
   }
 
   setTransaction(name: string | null): void {
-    const scope = this.current();
-    if (name) scope.transaction = name;
-    else delete scope.transaction;
+    this.change((scope) => {
+      if (name) scope.transaction = safeText(name);
+      else delete scope.transaction;
+    });
   }
 
   /** Sends the queue now. Resolves true when nothing waits to send. */
@@ -237,7 +300,7 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
   async close(timeoutMs?: number): Promise<boolean> {
     for (const cleanup of this.cleanups.splice(0).reverse()) cleanup();
     const done = await this.flush(timeoutMs);
-    this.transport.closed = true;
+    this.transport.close();
     return done;
   }
 
@@ -259,7 +322,7 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
       out.id =
         typeof user.id === "number" && Number.isInteger(user.id)
           ? user.id
-          : cutString(String(user.id), 128);
+          : cutString(safeText(user.id), 128);
     }
     if (options.sendUserEmail && user?.email) out.email = cutString(user.email, 256);
     if (options.sendUserName) {
@@ -281,13 +344,11 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
     original: unknown,
   ): string | undefined {
     const options = this.options;
-    if (this.events >= this.maxEvents()) return undefined;
-    if (options.sampleRate !== undefined && Math.random() >= options.sampleRate) return undefined;
     const scrub = options.scrub !== false;
     const scope = this.current();
     const tags: Record<string, string> = {};
     for (const [key, value] of Object.entries({ ...scope.tags, ...context.tags })) {
-      if (key.length <= 64) tags[key] = cutString(String(value), 200);
+      if (key.length <= 64) tags[key] = cutString(safeText(value), 200);
     }
     const contexts = this.contexts();
     for (const [name, value] of Object.entries({ ...scope.contexts, ...context.contexts })) {
@@ -310,35 +371,46 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
       tags,
       extra: normalizeMap({ ...scope.extra, ...context.extra }, scrub),
       fingerprint: fingerprint?.length
-        ? fingerprint.map((part) => cutString(String(part), 200))
+        ? fingerprint.map((part) => cutString(safeText(part), 200))
         : undefined,
     } as MothtrapEvent);
     this.extend(event, scope);
-    if (options.beforeSend) {
-      event = options.beforeSend(event, { originalException: original });
+    const { beforeSend } = options;
+    if (beforeSend) {
+      const built = event;
+      event = this.hook(() => beforeSend(built, { originalException: original }));
       if (!event) return undefined;
     }
-    event = this.fit(event);
-    this.events++;
     const id = uuid();
-    this.transport.add({ type: "event", id, data: event });
+    if (!this.transport.add({ type: "event", id, ...this.encode(event) })) return undefined;
+    this.events++;
     return id;
   }
 
-  /** Cuts an event to 1 MiB: first extra, then breadcrumbs, then frames. */
-  private fit(event: MothtrapEvent): MothtrapEvent {
-    const size = () => byteLength(JSON.stringify(event));
-    if (size() <= MAX_EVENT_BYTES) return event;
-    delete event.extra;
-    if (size() <= MAX_EVENT_BYTES) return event;
-    delete event.breadcrumbs;
-    if (size() <= MAX_EVENT_BYTES) return event;
-    for (const exception of event.exceptions ?? []) {
-      if (exception.frames) exception.frames = exception.frames.slice(0, 50);
+  /**
+   * The event as JSON. The transport never encodes it again. An event of more
+   * than 1 MiB loses its extra, then its breadcrumbs, frames and contexts.
+   */
+  private encode(event: MothtrapEvent): { json: string; size: number } {
+    const cuts = [
+      () => delete event.extra,
+      () => delete event.breadcrumbs,
+      () => {
+        for (const exception of event.exceptions ?? []) {
+          if (exception.frames) exception.frames = exception.frames.slice(0, 50);
+        }
+      },
+      () => {
+        delete event.contexts;
+        if (event.message) event.message = { formatted: event.message.formatted.slice(0, 1024) };
+      },
+    ];
+    for (;;) {
+      const json = JSON.stringify(event);
+      const size = byteLength(json);
+      const cut = size > MAX_EVENT_BYTES && cuts.shift();
+      if (!cut) return { json, size };
+      cut();
     }
-    if (size() <= MAX_EVENT_BYTES) return event;
-    delete event.contexts;
-    if (event.message) event.message = { formatted: event.message.formatted.slice(0, 1024) };
-    return event;
   }
 }

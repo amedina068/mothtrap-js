@@ -8,7 +8,7 @@ Mothtrap (formerly rustybar) is a self-hosted error tracker. This package is the
 |---|---|---|
 | 0.4.x | 1.3 | v0.4.0. The fields of linked errors need a server with protocol 1.3. |
 
-- Node 18 and later. The SDK uses the `fetch` of Node and has no dependencies.
+- Node 18 and later. The SDK uses `node:http` and `node:https` and has no dependencies.
 - ES modules and CommonJS.
 - Express and Connect middleware, and `node:http`. The helpers need no framework package.
 
@@ -182,10 +182,13 @@ Mothtrap.captureMessage("Order {order} failed", "error", { params: { order: 42 }
 | `contextLines` | `5` | The source lines before and after each frame line, from 0 to 5. |
 | `globalHandlers` | `true` | Installs the `uncaughtException` and `unhandledRejection` handlers. |
 | `exitMode` | `node` | What the SDK does after an uncaught error. See "Uncaught errors and the exit". |
-| `shutdownTimeout` | `2000` | The time limit of the send before the process exits, in milliseconds. |
+| `shutdownTimeout` | `2000` | The time limit of the last send before the process ends, in milliseconds. |
 | `compress` | `true` | Compresses a body larger than 1 KiB with gzip. |
-| `maxQueueSize` | `100` | The most events that wait to send. When the queue is full, the SDK drops a new event. |
-| `timeout` | `5000` | The time limit of one request, in milliseconds. |
+| `outagePause` | `60000` | The length of the outage pause, in milliseconds. See "When Mothtrap is down". |
+| `maxQueueSize` | `100` | The most events that wait to send, retries included. When the queue is full, the SDK drops a new event. |
+| `maxQueueBytes` | `10485760` | The most bytes of the events that wait to send, retries included. |
+| `timeout` | `5000` | The time limit of one request with its answer, in milliseconds. The maximum is 10000. |
+| `fetch` | none | A function with the form of `fetch` that sends the requests. Without it, the SDK uses `node:http` or `node:https`. |
 | `scrub` | `true` | Replaces the values of sensitive keys (`password`, `token`, `secret`, `cookie`, `session` and more) with `[Filtered]`. See "Privacy defaults". |
 | `enabled` | `true` | `false` turns off all sends, for tests. |
 | `debug` | `false` | Logs each capture, each dropped event and each answer of the server to the console. The logs never show the key. |
@@ -218,13 +221,48 @@ The server also applies its PII rules to each event.
 - The SDK name in each batch is `mothtrap.javascript.node`, with the package `npm:@mothtrap/node`.
 - One `POST` to `/api/ingest/v1/batch` with `Authorization: Bearer mts_...`, `Content-Type: application/json`, `Mothtrap-Protocol: 1.3` and `User-Agent: mothtrap.javascript.node/<version>`. The key is never in the URL.
 - The SDK collects events and sends them together: after 50 events, or 1 MiB of JSON, or 5 seconds after the first event.
-- The batch timer does not keep the process alive. When the event loop of Node is empty (`beforeExit`), the SDK sends the queue.
-- After a network error or `408`, `500`, `502`, `503` or `504`, the SDK waits and sends the same batch again, at most 3 times. The wait is random, up to 1, 2 and then 4 seconds. A retry keeps the event ids, so the server stores each event one time.
-- After `429`, the SDK waits for `Retry-After`, but one hour at most. Until then it drops new events. `Mothtrap-Rate-Limits` can stop one item type for a time. The SDK also reads the old names `Rustybar-Rate-Limits` and `Rustybar-Protocol` of a server older than Mothtrap v0.5.0.
+- The timers and the requests of the SDK do not keep the process alive. When the event loop of Node is empty (`beforeExit`), the SDK sends the queue with no retry. This takes at most `shutdownTimeout`.
+- After a network error, a timeout, or `408`, `500`, `502`, `503` or `504`, the SDK sends the same batch again, at most 3 times. The wait before each retry is random, up to 1, 2 and then 4 seconds. A retry keeps the event ids, so the server stores each event one time. If the last retry fails, an outage pause starts (see "When Mothtrap is down").
+- The SDK sends one request at a time.
+- After `429`, the SDK waits for `Retry-After` and drops new events until then. If the answer has no Mothtrap error code, the wait is one hour at most. `Mothtrap-Rate-Limits` can stop one item type for a time. The SDK also reads the old names `Rustybar-Rate-Limits` and `Rustybar-Protocol` of a server older than Mothtrap v0.5.0.
 - After `413`, the SDK splits the batch in two halves one time.
-- After `401`, `403`, `404` or `405`, the SDK drops the queue and sends nothing more in this process. It logs one error with the fix.
+- After `401`, `403`, `404` or `405` with a Mothtrap error code, the SDK drops the queue and sends nothing more in this process. It logs one error with the fix.
 - The SDK never throws into the app. It logs its own errors one time to the console, with the prefix `[mothtrap]`.
+- A proxy for `fetch` that the app sets with `setGlobalDispatcher` of `undici` has no effect on the SDK. On Node 24 and later, use `NODE_USE_ENV_PROXY=1`. As an alternative, use the option `fetch`.
 - `captureException` of the same error object two times sends it one time. Thus an error that `errorHandler` sent and that the app logs with `captureException` gives one event.
+
+## When Mothtrap is down
+
+A Mothtrap server that is down, slow or behind a broken proxy does not affect the app. The SDK sends in the background, and no function of the SDK waits for the server, except `flush` and `close`.
+
+When a send fails and no retry remains, an outage pause of 60 seconds starts:
+
+1. The SDK drops the events that wait to send. It never sends them later.
+2. During the pause, the SDK drops each new event and opens no connection.
+3. After the pause, the next event is a probe: one request with no retry. If the probe fails, a new pause starts. If the server accepts the probe, the SDK works as before.
+
+| Answer | What the SDK does |
+|---|---|
+| A network error, a timeout, `408`, `500`, `502`, `503`, `504` | At most 3 retries, then a pause. |
+| Another `5xx`, for example `522` of a proxy | A pause, with no retry. |
+| A `2xx` or a `3xx` that is not from Mothtrap, for example an HTML page or a redirect | A pause, with no retry. The SDK does not follow a redirect. |
+| `401`, `403`, `404` or `405` with no Mothtrap error code | A pause, with no retry. |
+
+The SDK writes one line to the console when a pause starts, for example:
+
+```text
+[mothtrap] errors.example.com: the server answered 503. The SDK drops the events and sends nothing for 60 seconds.
+```
+
+The option `outagePause` changes the length of the pause. If the server sends a longer `Retry-After`, the longer time applies.
+
+These limits also protect the app:
+
+- One request takes at most 5 seconds (`timeout`), with the answer. The SDK accepts 10 seconds at most.
+- The SDK reads at most 64 KiB of an answer.
+- The queue has a limit by count (`maxQueueSize`) and by bytes (`maxQueueBytes`).
+- A request does not keep the process alive. At the end of the process, the SDK waits at most 2 seconds (`shutdownTimeout`). During a pause, it does not wait.
+- The DNS lookup and the connection take at most 1.5 seconds. If the DNS server does not answer, the SDK does not call `dns.lookup`, so it does not block the lookups of the app.
 
 ## Uncaught errors and the exit
 
@@ -232,9 +270,13 @@ A listener for `uncaughtException` or `unhandledRejection` changes the behavior 
 
 | `exitMode` | After an uncaught exception | After an unhandled rejection |
 |---|---|---|
-| `node` (default) | The SDK sends the error, prints it to stderr, sends the queue (at most `shutdownTimeout`) and exits with code 1. If the app has its own `uncaughtException` listener, the process does not exit. | The same, as with `--unhandled-rejections=throw`. If the app has its own `unhandledRejection` listener, the process does not exit. The SDK obeys the `--unhandled-rejections` flag: `strict` exits, `warn` prints a warning, `warn-with-error-code` sets the exit code to 1, `none` does nothing. |
+| `node` (default) | The SDK sends the error, prints it to stderr, sends the queue (at most `shutdownTimeout`) and exits with code 1. If the app has its own `uncaughtException` listener, the process does not exit. | The same. If the app has its own `unhandledRejection` or `uncaughtException` listener, the process does not exit. The SDK obeys the `--unhandled-rejections` flag of Node. |
 | `always` | The SDK sends the error and exits with code 1, also when the app has its own listener. | The same. |
 | `never` | The SDK sends the error. The process does not exit. | The same. |
+
+With `node`, the process ends or lives as it does with no SDK, for each value of `--unhandled-rejections`. In a worker thread, the parent gets the `error` event.
+
+With `--unhandled-rejections=warn-with-error-code`, a listener removes the warning and the exit code of Node. Thus the SDK sends a rejection in this mode only when the app has its own `unhandledRejection` listener.
 
 After an uncaught exception, the state of the process is not known. Use `never` only when another part of the app stops the process.
 
@@ -267,7 +309,8 @@ The SDK logs one line for each problem, with the prefix `[mothtrap]`. Set `debug
 | `invalid_key` | The key is not known, or it was rotated. | Copy the current server key from the Keys page. |
 | `key_disabled` | The key is disabled. | Turn on the key on the Keys page, or use another key. |
 | `server_key_in_browser` | The request had an `Origin` header. | A Node app does not send `Origin`. Look for a proxy that adds it. |
-| `unknown_version`, or a plain `404` | The server is older than v0.4.0, or the URL is wrong. | Upgrade Mothtrap, or correct `MOTHTRAP_URL`. |
+| `unknown_version` | The server is older than v0.4.0. | Upgrade Mothtrap. |
+| "The SDK drops the events and sends nothing for 60 seconds" | Mothtrap is down, a proxy answers in its place, or the URL is wrong. | Read the cause in the line. Make sure that `MOTHTRAP_URL` is the base URL of Mothtrap. |
 | `rate_limited` | The key is over its limit. | The SDK waits and sends again. Raise the limit of the key on the Keys page, or use `sampleRate`. |
 | "The SDK read RUSTYBAR_URL" | The app uses an old variable name. | Rename the variable to `MOTHTRAP_URL`. The old names work until Mothtrap v1.0.0. |
 | An event has few frames | Node keeps 10 frames by default. | Set `Error.stackTraceLimit = 50` at the start of the app. |

@@ -159,6 +159,8 @@ hydrateRoot(el, <App />, reactErrorHandler())
 
 Each event has `contexts.framework` with the component stack.
 
+CAUTION: With `onUncaughtError`, React does not send an uncaught render error to `window`. Thus a `window` `error` listener of the app, or of another tool, does not get this error. If the app needs that listener, call its code from the option `onUncaughtError`.
+
 When a root has these options, React does not log the errors to the console. Thus each handler logs the error with `console.error`, as React does when the root has no handler.
 
 | Option | Default | Effect |
@@ -205,6 +207,10 @@ The package exports the full API of `@mothtrap/browser`: `captureException`, `ca
 ```js
 import { captureException, setUser } from '@mothtrap/react'
 ```
+
+## When Mothtrap is down
+
+A Mothtrap server that is down or slow does not affect the page. The SDK drops the events and sends nothing for 60 seconds. See ["When Mothtrap is down"](https://github.com/amedina068/mothtrap-js/tree/main/browser#when-mothtrap-is-down) of `@mothtrap/browser`.
 
 ## Troubleshooting
 

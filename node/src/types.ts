@@ -67,8 +67,6 @@ export interface NodeOptions extends BaseOptions {
   requestHeaders?: string[];
   /** Compress a body larger than 1 KiB with gzip. Default: true. */
   compress?: boolean;
-  /** The most events that wait to send. The SDK drops a new event when the queue is full. Default: 100. */
-  maxQueueSize?: number;
   /** Log each send and each dropped event to the console. Default: false. */
   debug?: boolean;
 }

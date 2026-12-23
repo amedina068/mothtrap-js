@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { describe, expect, test } from "vitest";
-import { isSensitiveKey, normalize, normalizeMap } from "../src/serialize";
+import { describe, expect, test, vi } from "vitest";
+import { isSensitiveKey, normalize, normalizeMap, safeText } from "../src/serialize";
 
 describe("normalize", () => {
   test("strings stop at 1,024 characters", () => {
@@ -77,6 +77,61 @@ describe("normalize", () => {
       ok: 1,
     };
     expect(normalize(value)).toEqual({ bad: "[Unreadable]", ok: 1 });
+  });
+
+  test("binary data becomes its type and its size", () => {
+    expect(
+      normalize({
+        bytes: new Uint8Array(20_000_000),
+        floats: new Float64Array(4),
+        buffer: new ArrayBuffer(16),
+        view: new DataView(new ArrayBuffer(8)),
+      }),
+    ).toEqual({
+      bytes: "[Uint8Array 20000000]",
+      floats: "[Float64Array 32]",
+      buffer: "[ArrayBuffer 16]",
+      view: "[DataView 8]",
+    });
+  });
+
+  test("the budget counts each value and each character", () => {
+    let reads = 0;
+    const item = () =>
+      Object.defineProperty({}, "v", {
+        enumerable: true,
+        get: () => {
+          reads++;
+          return "x".repeat(1000);
+        },
+      });
+    const wide = Array.from({ length: 100 }, () => Array.from({ length: 100 }, item));
+    const out = JSON.stringify(normalize(wide));
+    expect(reads).toBeLessThan(300);
+    expect(out.length).toBeLessThan(300 * 1024);
+    reads = 0;
+    const numbers = Array.from({ length: 100 }, () => Array.from({ length: 100 }, () => 1));
+    expect(JSON.stringify(normalize({ a: numbers, b: numbers })).match(/1/g)?.length).toBeLessThan(
+      5001,
+    );
+  });
+
+  test("a quiet call has a small budget and runs no accessor of the app", () => {
+    const get = vi.fn(() => 1);
+    const value = { text: Array.from({ length: 100 }, () => "x".repeat(1000)) };
+    Object.defineProperty(value, "computed", { enumerable: true, get });
+    const out = JSON.stringify(normalize({ computed: 0, ...{ value } }, true, true));
+    expect(get).not.toHaveBeenCalled();
+    expect(out.length).toBeLessThan(20 * 1024);
+    expect(
+      normalize(Object.defineProperty({}, "a", { enumerable: true, get }), true, true),
+    ).toEqual({ a: "[Getter]" });
+  });
+
+  test("safeText never throws", () => {
+    expect(safeText(Object.create(null))).toBe("[No text]");
+    expect(safeText(Symbol("s"))).toBe("Symbol(s)");
+    expect(safeText(5)).toBe("5");
   });
 
   test("sensitive keys become [Filtered]", () => {

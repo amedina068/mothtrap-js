@@ -75,17 +75,40 @@ export class SourceReader {
 }
 
 /**
+ * Replaces each JSON Web Token in a run of [A-Za-z0-9_.-]: two parts that start
+ * with eyJ, then a part that can be empty. One regular expression for the token
+ * is slow on a long line of "eyJ-eyJ-".
+ */
+function scrubJwt(run: string): string {
+  if (!run.includes(".eyJ")) return run;
+  const parts = run.split(".");
+  const out: string[] = [];
+  for (let n = 0; n < parts.length; n++) {
+    const part = parts[n]!;
+    const start = n + 2 < parts.length ? part.search(/\beyJ[\w-]/) : -1;
+    if (start >= 0 && /^eyJ[\w-]/.test(parts[n + 1]!)) {
+      out.push(`${part.slice(0, start)}[Filtered]`);
+      n += 2;
+    } else {
+      out.push(part);
+    }
+  }
+  return out.join(".");
+}
+
+/**
  * The value patterns of the PHP SDK for free text. A source line can hold a
  * secret, for example a token in a test file. With scrub, each match becomes
  * [Filtered].
  */
-const SECRET_PATTERNS: [RegExp, string][] = [
-  // The password in the user info of a URL: scheme://user:password@host.
-  [/\b([a-z][a-z0-9+.-]*:\/\/[^\s/:@]*):[^\s/@]+@/gi, "$1:[Filtered]@"],
+const SECRET_PATTERNS: [RegExp, string | ((run: string) => string)][] = [
+  // The password in the user info of a URL: scheme://user:password@host. The
+  // pattern does not read the scheme: that is slow on a long line of "a.a.a.".
+  [/(:\/\/[^\s/:@]*):[^\s/@]+@/g, "$1:[Filtered]@"],
   // A Mothtrap key: mts_ and mtp_, or rbs_ and rbp_ from before the rename.
   [/\b(?:mt|rb)[sp]_[0-9a-f]{32}\b/g, "[Filtered]"],
   // A JSON Web Token.
-  [/\beyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g, "[Filtered]"],
+  [/[\w.-]+/g, scrubJwt],
   // A bearer token of 8 or more characters with a digit or a symbol.
   [/\b(bearer)\s+(?=[A-Za-z0-9._~+/=|-]*[0-9._~+/=|-])[A-Za-z0-9._~+/=|-]{8,}/gi, "$1 [Filtered]"],
 ];
@@ -93,7 +116,7 @@ const SECRET_PATTERNS: [RegExp, string][] = [
 /** Replaces the secrets of the value patterns in a line with [Filtered]. */
 export function scrubText(text: string): string {
   let out = text;
-  for (const [pattern, replacement] of SECRET_PATTERNS) out = out.replace(pattern, replacement);
+  for (const [pattern, by] of SECRET_PATTERNS) out = out.replace(pattern, by as string);
   return out;
 }
 

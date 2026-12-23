@@ -17,6 +17,7 @@ const env = {
   originKey: process.env.MOTHTRAP_ORIGIN_BROWSER_KEY,
   release: process.env.MOTHTRAP_RELEASE,
   environment: process.env.MOTHTRAP_ENVIRONMENT,
+  outagePause: Number(process.env.MOTHTRAP_OUTAGE_PAUSE_MS ?? 0),
 };
 
 const bundle = join(here, "static/bundle/app.js");
