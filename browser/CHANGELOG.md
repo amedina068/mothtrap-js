@@ -4,6 +4,8 @@ All notable changes to `@rustybar/browser` are in this file. The format is based
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-24
+
 ### Added
 
 - `breadcrumbs: false` turns off all the automatic breadcrumbs. Before, it had no effect.

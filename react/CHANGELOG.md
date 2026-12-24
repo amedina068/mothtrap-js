@@ -4,6 +4,8 @@ All notable changes to `@mothtrap/react` are in this file. The format is based o
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-24
+
 ### Added
 
 - The README tells how to use the package with Next.js, and how to upload source maps.

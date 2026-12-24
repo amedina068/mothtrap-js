@@ -4,6 +4,8 @@ All notable changes to `@rustybar/vue` are in this file. The format is based on 
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-24
+
 ### Added
 
 - The option `router` sends the errors of vue-router: a lazy page that does not load, and a guard that throws. vue-router catches these errors, so the SDK did not see them before. The option also sets the transaction to the path template of the page, for example `/orders/:id`.
