@@ -28,6 +28,7 @@ A Mothtrap server that is down, slow or behind a broken proxy does not affect th
 - A header value that is a URL goes out with no query string, no fragment and no user info, for example `Referer`. Before, a token in the `Referer` went out.
 - With `debug: true`, the line of a dropped event names the true cause: a pause or a rate limit with the seconds that remain, a full queue, a client that is off, or a filter of the app.
 - With `--unhandled-rejections=warn-with-error-code`, the SDK sends a rejection only when the app has its own `unhandledRejection` listener. A listener of the SDK removes the warning and the exit code of Node. This applies to each `exitMode`. If the app has no listener at `init`, the SDK writes one line.
+- A rejection with an object that is not an `Error` has the text of Node, for example `#<Object>`. If the app has its own `unhandledRejection` listener, the SDK sends the object itself, as before. The README shows this listener.
 
 ### Fixed
 

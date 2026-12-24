@@ -288,7 +288,15 @@ With `node`, the process ends or lives as it does with no SDK, for each value of
 
 With `--unhandled-rejections=warn-with-error-code`, a listener removes the warning and the exit code of Node. Thus the SDK sends a rejection in this mode only when the app has its own `unhandledRejection` listener. This applies to each `exitMode`. If the app has no such listener when `init` runs, the SDK writes one line.
 
-A rejection can have a reason that is not an `Error`, for example an object. To read it, the SDK wraps `process.emit` in the modes `throw` and `strict`. The wrapper changes no event, and `close` removes it.
+A rejection can have a reason that is not an `Error`, for example `Promise.reject({ code: 42 })`. Then Node raises its own error, and its text shows an object only as `#<Object>`. The SDK sends this text. To get the full object, reject with an `Error`, or add an `unhandledRejection` listener to the app:
+
+```js
+process.on("unhandledRejection", (reason) => {
+  console.error(reason);
+});
+```
+
+With this listener, the SDK sends the object, with its sensitive keys filtered. The listener also stops the exit of Node after a rejection. This solution does not apply to `--unhandled-rejections=strict`, because Node raises its error before the listener.
 
 After an uncaught exception, the state of the process is not known. Use `never` only when another part of the app stops the process.
 
