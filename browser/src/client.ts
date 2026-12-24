@@ -14,7 +14,7 @@ import { SDK_VERSION } from "./version";
 
 /** A server key is a secret: mts_, or rbs_ from a server older than Mothtrap v0.5.0. */
 export function isServerKey(key: unknown): boolean {
-  return /^(mts|rbs)_/.test(String(key));
+  return /^(mts|rbs)_/.test(key as string);
 }
 
 /** The URL of a browser extension. Safari hides the URL of its extensions. */
@@ -38,20 +38,23 @@ export class Client extends BaseClient<Options> {
       options,
       (log, warn) =>
         new BrowserTransport({
-          url: options.url,
+          url: String(options.url),
           // A key with a problem never goes out. See below.
           key: keyProblem(options.key) ? "" : options.key,
-          sdk: options.sdk ?? {
-            name: "mothtrap.javascript.browser",
-            version: SDK_VERSION,
-            packages: [{ name: "npm:@mothtrap/browser", version: SDK_VERSION }],
-          },
+          sdk: options.sdk?.name
+            ? options.sdk
+            : {
+                name: "mothtrap.javascript.browser",
+                version: SDK_VERSION,
+                packages: [{ name: "npm:@mothtrap/browser", version: SDK_VERSION }],
+              },
           timeout: atLeast(options.timeout, 10_000),
           maxQueue: atLeast(options.maxQueueSize, 100),
           maxQueueBytes: atLeast(options.maxQueueBytes, 2 * 1024 * 1024),
           outagePause: atLeast(options.outagePause, 60_000),
           compress: options.compress ?? false,
-          fetch: options.fetch ?? globalThis.fetch.bind(globalThis),
+          fetch:
+            typeof options.fetch === "function" ? options.fetch : globalThis.fetch.bind(globalThis),
           log,
           warn,
         }),
@@ -125,22 +128,24 @@ export class Client extends BaseClient<Options> {
     const { allowUrls, defaultIgnores } = this.options;
     const { message = "", frames = [] } = error as ExceptionValue;
     // A frame of the browser, for example JSON.parse, has no URL.
-    const url = frames.find(({ abs_path }) => abs_path && abs_path[0] !== "<")?.abs_path;
+    const urls = frames.flatMap(({ abs_path: at }) => (at && at[0] !== "<" ? at : []));
+    const url = urls[0];
     if (
       defaultIgnores !== false &&
       (/^ResizeObserver loop/.test(message) ||
         (!url && /^Script error\.?$/.test(message)) ||
-        // The SDK can run in a page of an extension.
-        (EXTENSION.test(url ?? "") && !EXTENSION.test(location.protocol)))
+        // An extension can wrap a function that the app calls. The SDK can also run in
+        // a page of an extension.
+        (url && urls.every((at) => EXTENSION.test(at)) && !EXTENSION.test(location.protocol)))
     )
       return "defaultIgnores";
     if (!url) return undefined;
-    if (this.matches("denyUrls", url)) return "denyUrls";
-    return allowUrls?.length && !this.matches("allowUrls", url) ? "allowUrls" : undefined;
+    if (this.matches("denyUrls", () => url)) return "denyUrls";
+    return allowUrls?.length && !this.matches("allowUrls", () => url) ? "allowUrls" : undefined;
   }
 
   protected override maxEvents(): number {
-    return this.options.maxEventsPerPage ?? 100;
+    return atLeast(this.options.maxEventsPerPage, 100);
   }
 
   protected contexts(): Record<string, Record<string, unknown>> {

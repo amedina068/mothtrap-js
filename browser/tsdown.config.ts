@@ -14,7 +14,7 @@ const PRIVATE = [
   "pause|paused|pausedUntil|probe|queue|refused|remove|resumeAt|retryAt|run|schedule|space|stop",
   "sendKeepalive|serverProtocol|take|tell|tellRejected|tellWait|timer|timerAt|turnOff|wait",
   "waiting|waitLogged|wake|why",
-  "chars|guard|nodes|quiet|automatic|lighten",
+  "chars|guard|nodes|quiet|automatic|lighten|strict|culprit|ignore|fault|raised",
 ];
 
 // A comment for the tree shaking has no effect inside the one chunk of the build.

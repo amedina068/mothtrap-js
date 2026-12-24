@@ -7,6 +7,7 @@
 
 import {
   byteLength,
+  cutFrames,
   fetchSend,
   type Item,
   later,
@@ -41,17 +42,27 @@ function gzip(body: string): Promise<ArrayBuffer> {
 }
 
 /**
- * The event as it is. When it is too large, it has only the data of the app and
- * fewer breadcrumbs. The
- * newest breadcrumbs stay, and half of the space stays free for older events.
- * Returns undefined when the event does not fit with no breadcrumbs.
+ * The event as it is, or its light form when it is too large or when the queue is
+ * crowded. The light form has only the data of the app and 10 frames for each
+ * exception. If it is still too large, it loses its oldest breadcrumbs, and half of
+ * the space stays free for older events. Returns undefined when the event does not
+ * fit with no breadcrumbs.
  */
-function fit(item: Item, space: number): Item | undefined {
-  if (item.size <= space) return item;
-  const event = JSON.parse(item.lighten?.() ?? item.json);
+function fit(item: Item, space: number, crowded: boolean): Item | undefined {
+  if (item.size <= space && !crowded) return item;
+  // A copy. The app can change its own objects after the capture.
+  const event = JSON.parse(item.json);
+  item.lighten?.(event);
+  cutFrames(event, 10);
+  const make = (): Item => {
+    const json = JSON.stringify(event);
+    return { ...item, json, size: byteLength(json) };
+  };
+  const light = make();
+  if (light.size <= space) return light;
   const all: unknown[] = [].concat(event.breadcrumbs ?? []);
   event.breadcrumbs = [];
-  let left = space - byteLength(JSON.stringify(event));
+  let left = space - make().size;
   if (left < 0) return undefined;
   while (all.length) {
     const crumb = all.pop();
@@ -59,8 +70,7 @@ function fit(item: Item, space: number): Item | undefined {
     if (left < space / 2) break;
     event.breadcrumbs.unshift(crumb);
   }
-  const json = JSON.stringify(event);
-  return { ...item, json, size: byteLength(json) };
+  return make();
 }
 
 export interface BrowserTransportOptions
@@ -116,9 +126,10 @@ export class BrowserTransport extends Transport {
     // The events of this request, and the same events in the form that fits.
     const moved: Item[] = [];
     const items: Item[] = [];
+    const crowded = sizeOf(this.queue) + 100 * this.queue.length > this.space;
     try {
       for (let n = this.queue.length; n-- && items.length < 100; ) {
-        const item = fit(this.queue[n]!, this.space - 100);
+        const item = fit(this.queue[n]!, this.space - 100, crowded);
         if (!item) continue;
         items.unshift(item);
         this.space -= item.size + 100;

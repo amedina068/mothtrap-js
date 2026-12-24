@@ -108,3 +108,32 @@ describe("a header that holds a URL", () => {
     });
   });
 });
+
+describe("the value rules in a JSON body", () => {
+  const token = "sk_live_abcdefghijkl1234";
+  const pem = ["-----BEGIN RSA PRIVATE KEY-----", "MIIEow", "-----END RSA PRIVATE KEY-----"];
+  const cases: [string, unknown][] = [
+    ["a card number as a number", { note: 4242424242424242 }],
+    ["a card number in a text", { note: "card 4242 4242 4242 4242" }],
+    ["a token in a list", [{ note: [token] }]],
+    ["a token as a key", { [token]: 1 }],
+    ["a private key in many strings", { lines: pem }],
+    ["a private key in one string", { note: pem.join("\n") }],
+  ];
+  const headers = { "content-type": "application/json" };
+  test.each(cases)("%s is filtered, also when the body is a text", (_, body) => {
+    const text = JSON.stringify(body);
+    const sent = [body, text, Buffer.from(text)].map((value) => collect({ headers, body: value }));
+    for (const { body: out } of sent) {
+      expect(JSON.stringify(out)).toContain("[Filtered]");
+      expect(JSON.stringify(out)).not.toMatch(/4242|sk_live|MIIE/);
+      expect(out).toEqual(sent[0]!.body);
+    }
+    // The app turned the rules off.
+    expect(collect({ headers, body: text }, { rule: sendAll }).body).toEqual(body);
+  });
+  test("a usual body does not change", () => {
+    const body = { id: 1734567890123, note: "a", items: [{ sku: "X-1", total: 99.5 }] };
+    expect(collect({ headers, body: JSON.stringify(body) }).body).toEqual(body);
+  });
+});

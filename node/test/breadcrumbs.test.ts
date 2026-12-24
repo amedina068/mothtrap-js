@@ -2,8 +2,9 @@
 import { createServer, get, type IncomingMessage, request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
+import { urlToHttpOptions } from "node:url";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { safeUrl } from "../src/breadcrumbs";
+import { safeUrl, watchHttp } from "../src/breadcrumbs";
 import * as Mothtrap from "../src/index";
 import { findServer } from "../src/server";
 import type { MothtrapEvent, NodeOptions } from "../src/types";
@@ -80,10 +81,13 @@ async function target(): Promise<string> {
 
 const ask = (url: string, options = {}) =>
   new Promise<void>((resolve) => {
-    get(url, options, (response: IncomingMessage) => {
-      response.resume();
-      response.on("end", resolve);
-    }).on("error", () => resolve());
+    get(
+      { ...(url ? urlToHttpOptions(new URL(url)) : {}), ...options },
+      (response: IncomingMessage) => {
+        response.resume();
+        response.on("end", resolve);
+      },
+    ).on("error", () => resolve());
   });
 
 const http = (category: string, url: string, status?: number, level = "info") => ({
@@ -110,6 +114,18 @@ describe("safeUrl", () => {
       "https://a.test/the-10-best-comics-of-the-year-2024",
     ],
     ["https://a.test/card/4242424242424242", "https://a.test/card/[Filtered]"],
+    ["https://a.test/dl/dGhpcyBpcyBhIHNlY3JldCB0b2tlbjE=", "https://a.test/dl/[Filtered]"],
+    ["https://a.test/dl/dGhpcyBpcyBhIHNlY3JldCB0b2tlbg%3D%3D/x", "https://a.test/dl/[Filtered]/x"],
+    ["https://a.test/users/ana@example.com/orders", "https://a.test/users/[Filtered]/orders"],
+    ["https://a.test/users/ana%40example.com", "https://a.test/users/[Filtered]"],
+    ["https://a.test/npm/lodash@4.17.21/index.js", "https://a.test/npm/lodash@4.17.21/index.js"],
+    ["https://a.test/@vue/runtime-core", "https://a.test/@vue/runtime-core"],
+    ["https://a.test/s;jsessionid=1A530637289A/x", "https://a.test/s;jsessionid=[Filtered]"],
+    ["https://a.test/hook/a1b2c3d4-e5f6a7b8-c9d0e1f2-a3b4c5d6", "https://a.test/hook/[Filtered]"],
+    [
+      `https://a.test/${"a/".repeat(1000)}aB3dE5gH7jK9mN1pQ3sT5vW7/x`,
+      `https://a.test/${"a/".repeat(1000)}[Filtered]/x`,
+    ],
   ])("%s", (url, expected) => expect(safeUrl(url)).toBe(expected));
 });
 
@@ -172,6 +188,33 @@ describe("the outgoing requests", () => {
     expect(seen).toHaveLength(1);
   });
 
+  test("the URL of the SDK, a tunnel and a proxy", async () => {
+    const base = await target();
+    const port = Number(new URL(base).port);
+    const urls: unknown[] = [];
+    const scope = {};
+    const stop = watchHttp(
+      `http://LocalHost:${port}/api/ingest/v1/batch`,
+      () => scope,
+      (crumb) => urls.push(crumb.data?.url),
+    );
+    await ask(`http://localhost:${port}/api/ingest/v1/batch`, { family: 4 });
+    // A tunnel through a proxy has the request of the app inside.
+    await new Promise<void>((resolve) => {
+      request({ port, host: "127.0.0.1", method: "CONNECT", path: "shop.test:443" })
+        .on("connect", (_response, socket) => {
+          socket.destroy();
+          resolve();
+        })
+        .on("error", () => resolve())
+        .end();
+    });
+    // A request to a proxy has the full URL as its path.
+    await ask("", { port, host: "127.0.0.1", path: "http://shop.test/cart?token=1" });
+    stop();
+    expect(urls).toEqual(["http://shop.test/cart"]);
+  });
+
   test("400 requests at the same time: each breadcrumb goes to its own request", async () => {
     const base = await target();
     const sent = start({ maxQueueSize: 1000 });
@@ -217,14 +260,19 @@ describe("the outgoing requests", () => {
   });
 });
 
+// The SDK keeps an automatic breadcrumb only in a request or in withScope().
+const job = <T>(run: () => Promise<T>) => Mothtrap.withScope(run);
+
 describe("the console", () => {
   test("warn and error by default, with the scrub", async () => {
     const sent = start();
-    console.log("no");
-    console.debug("no");
-    console.warn("careful", { password: "p", n: 1 }, 5);
-    console.error(new TypeError("bad"), "Bearer abc123def456", "x".repeat(5000));
-    const [warn, error, ...others] = await crumbs(sent);
+    const [warn, error, ...others] = await job(async () => {
+      console.log("no");
+      console.debug("no");
+      console.warn("careful", { password: "p", n: 1 }, 5);
+      console.error(new TypeError("bad"), "Bearer abc123def456", "x".repeat(5000));
+      return crumbs(sent);
+    });
     expect(others).toEqual([]);
     expect(warn).toEqual({
       ...{ type: "debug", category: "console", level: "warning" },
@@ -237,15 +285,25 @@ describe("the console", () => {
   test("the option chooses the methods, and the line still goes out", async () => {
     const out = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
     const sent = start({ breadcrumbs: { console: ["log"], http: false } });
-    console.log("one %s", "two");
-    console.warn("no");
-    expect(await crumbs(sent)).toHaveLength(1);
+    await job(async () => {
+      console.log("one %s", "two");
+      console.warn("no");
+      expect(await crumbs(sent)).toHaveLength(1);
+    });
     expect(out).toHaveBeenCalledWith("one two\n", expect.anything());
     const all = start({ breadcrumbs: { console: true } });
-    for (const name of ["log", "info", "debug", "warn", "error"] as const) console[name](name);
-    expect((await crumbs(all)).map((crumb) => crumb.level)).toEqual([
-      ...["info", "info", "debug", "warning", "error"],
-    ]);
+    await job(async () => {
+      for (const name of ["log", "info", "debug", "warn", "error"] as const) console[name](name);
+      expect((await crumbs(all)).map((crumb) => crumb.level)).toEqual([
+        ...["info", "info", "debug", "warning", "error"],
+      ]);
+    });
+    const one = start({ breadcrumbs: { console: "warn" as never } });
+    await job(async () => {
+      console.warn("a");
+      console.error("b");
+      expect((await crumbs(one)).map((crumb) => crumb.message)).toEqual(["a"]);
+    });
   });
 
   test("false turns them off, and close removes the listeners", async () => {
@@ -279,32 +337,100 @@ describe("the console", () => {
     const inspected = Object.assign(bad, {
       [Symbol.for("nodejs.util.inspect.custom")]: () => "bad",
     });
-    expect(() => console.error(inspected)).not.toThrow();
-    expect(await crumbs(sent)).toHaveLength(1);
+    await job(async () => {
+      expect(() => console.error(inspected)).not.toThrow();
+      expect(await crumbs(sent)).toEqual([
+        expect.objectContaining({ message: '{"a":"[Getter]","b":"[Getter]"}' }),
+      ]);
+    });
   });
 
   test("a log line of the SDK makes no breadcrumb", async () => {
     const sent = start({ debug: true, breadcrumbs: { console: true } });
-    Mothtrap.captureMessage("one");
-    await Mothtrap.flush(1000);
-    expect(await crumbs(sent)).toEqual([]);
+    await job(async () => {
+      Mothtrap.captureMessage("one");
+      await Mothtrap.flush(1000);
+      expect(await crumbs(sent)).toEqual([]);
+    });
+  });
+
+  test("a hook that logs makes one breadcrumb, and a hook that throws does not reach the app", async () => {
+    let fail = false;
+    const sent = start({
+      beforeBreadcrumb: (crumb) => {
+        console.warn("from the hook");
+        if (fail) throw new Error("bug");
+        return crumb;
+      },
+    });
+    await job(async () => {
+      console.warn("a");
+      fail = true;
+      expect(() => console.warn("b")).not.toThrow();
+      expect((await crumbs(sent)).map((crumb) => crumb.message)).toEqual(["a"]);
+    });
+  });
+
+  test("close keeps a wrapper that the app put on top", async () => {
+    const original = console.warn;
+    start();
+    const under = console.warn;
+    const mine = vi.fn((...args: unknown[]) => under.apply(console, args));
+    console.warn = mine;
+    await Mothtrap.close(0);
+    expect(console.warn).toBe(mine);
+    expect(() => console.warn("x")).not.toThrow();
+    expect(mine).toHaveBeenCalledTimes(1);
+    console.warn = original;
+  });
+
+  // A queue consumer, a cron job or a worker thread can run two jobs, one after the other.
+  test("with no scope, the next job never gets the line or the request of a job", async () => {
+    const sent = start();
+    expect(findServer().serves).toBe(false);
+    console.error("card declined for ana@example.com");
+    await ask("http://127.0.0.1:9/customers/ana");
+    Mothtrap.addBreadcrumb({ message: "of the app" });
+    expect((await crumbs(sent)).map((crumb) => crumb.message)).toEqual(["of the app"]);
+    await job(async () => console.error("in a scope"));
+    await job(async () => {
+      console.error("next");
+      const messages = (await crumbs(sent)).map((crumb) => crumb.message);
+      expect(messages).toEqual(["of the app", "next"]);
+    });
+  });
+
+  test("a client that is off reads nothing", async () => {
+    start();
+    const client = Mothtrap.getClient()!;
+    client.transport.disabled = "the key";
+    const read = vi.spyOn(client as any, "record");
+    await job(async () => console.warn("x"));
+    expect(read).not.toHaveBeenCalled();
   });
 });
 
 describe("the automatic data never costs the data of the app", () => {
   test("an automatic breadcrumb never takes the place of one of the app", async () => {
     const sent = start();
+    const auto = (count: number) => {
+      for (let i = 0; i < count; i++) console.warn(`auto ${i}`);
+    };
     for (let i = 0; i < 10; i++) Mothtrap.addBreadcrumb({ message: `mine ${i}` });
-    for (let i = 0; i < 80; i++) console.warn(`auto ${i}`);
-    let all = await crumbs(sent);
+    let all = await job(async () => {
+      auto(80);
+      return crumbs(sent);
+    });
     expect(all).toHaveLength(50);
     expect(all.slice(0, 10).map((crumb) => crumb.message)).toEqual(
       Array.from({ length: 10 }, (_, i) => `mine ${i}`),
     );
     expect(all.at(-1)?.message).toBe("auto 79");
     for (let i = 10; i < 70; i++) Mothtrap.addBreadcrumb({ message: `mine ${i}` });
-    console.warn("auto");
-    all = await crumbs(sent);
+    all = await job(async () => {
+      auto(1);
+      return crumbs(sent);
+    });
     expect(all.map((crumb) => crumb.message)).toEqual(
       Array.from({ length: 50 }, (_, i) => `mine ${i + 20}`),
     );
@@ -316,11 +442,13 @@ describe("the automatic data never costs the data of the app", () => {
     const sent = start({ sendErrorProperties: true });
     const mine = wide(80);
     Mothtrap.addBreadcrumb({ message: "mine" });
-    for (let i = 0; i < 60; i++) console.warn("\u4e16".repeat(1000));
     Mothtrap.setExtra("mine", mine);
     for (const name of ["a", "b", "c"]) Mothtrap.setContext(name, wide(80));
     Mothtrap.setUser({ id: 1, plan: "pro", ...wide(90), data: { mine: 1 } });
-    Mothtrap.captureException(Object.assign(new Error("x"), { text: "x".repeat(2_000_000) }));
+    await job(async () => {
+      for (let i = 0; i < 60; i++) console.warn("\u4e16".repeat(1000));
+      Mothtrap.captureException(Object.assign(new Error("x"), { text: "x".repeat(2_000_000) }));
+    });
     const [event] = await events(sent);
     expect(event?.extra).toEqual({ mine });
     for (const name of ["a", "b", "c"])

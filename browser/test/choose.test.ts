@@ -1,5 +1,6 @@
 // The options with which the app chooses what to report, and what each event has.
 import { afterEach, beforeEach, describe, expect, type Mock, test, vi } from "vitest";
+import table from "../../core/test/keys.json";
 import * as sdk from "../src/index";
 import type { Options, User } from "../src/types";
 import { fakeFetch, KEYS, makeClient, sentEvents, thrown } from "./helpers";
@@ -123,16 +124,15 @@ describe("a bad pattern", () => {
   test.each(["ignoreErrors", "ignoreTransactions", "denyUrls", "allowUrls"] as const)(
     "of %s writes one line at the start and drops nothing",
     async (name) => {
-      const bad = ["", null, undefined, 5, {}, hostile] as unknown as string[];
-      const { client, sent } = makeClient({ [name]: name === "allowUrls" ? [...bad, "app"] : bad });
+      const bad = [null, undefined, 5, {}, hostile, ...(name === "allowUrls" ? [] : [""])];
+      const { client, sent } = makeClient({ [name]: bad } as never);
       expect(lines(error)).toEqual([
         `[mothtrap] The SDK ignores a pattern of ${name}, because it is not a text or a RegExp.`,
-        `[mothtrap] The SDK ignores a pattern of ${name}, because Error: a pattern that throws.`,
       ]);
       client.captureException(at("one", "https://shop.example/app.js:1:1"));
       client.captureMessage("two");
       expect(await sentEvents(client, sent)).toHaveLength(2);
-      expect(error).toHaveBeenCalledTimes(2);
+      expect(error).toHaveBeenCalledTimes(1);
     },
   );
   test("one text in the place of a list works", async () => {
@@ -170,6 +170,21 @@ describe("the default noise filter", () => {
       false,
     ],
     [
+      "a function of the page that an extension wrapped",
+      at(
+        "x",
+        "JSON.parse (<anonymous>)",
+        "JSON.extParse [as parse] (chrome-extension://abc/c.js:1:2)",
+        "f (https://a.test/a.js:1:2)",
+      ),
+      false,
+    ],
+    [
+      "two extensions",
+      at("x", "f (chrome-extension://abc/c.js:1:2)", "g (moz-extension://def/c.js:1:2)"),
+      true,
+    ],
+    [
       "chunk load error",
       at("Loading chunk 12 failed.\n(error: https://a.test/12.js)", "https://a.test/a.js:1:2"),
       false,
@@ -204,6 +219,16 @@ describe("allowUrls and denyUrls", () => {
     expect(await titles({ allowUrls: ["cdn.test"] }, run)).toHaveLength(1);
     expect(await titles({ allowUrls: ["shop.test"] }, run)).toHaveLength(0);
   });
+  test("a list with no valid pattern has no effect, and an empty text allows each URL", async () => {
+    const run = (client: sdk.Client) => client.captureException(value());
+    const wrong = [new URL("https://shop.test"), null] as never[];
+    expect(await titles({ allowUrls: wrong }, run)).toHaveLength(1);
+    expect(lines(error)).toHaveLength(1);
+    expect(await titles({ allowUrls: [...wrong, "shop.test"] }, run)).toHaveLength(0);
+    expect(await titles({ allowUrls: [""] }, run)).toHaveLength(1);
+    expect(await titles({ allowUrls: ["shop.test", ""] }, run)).toHaveLength(1);
+    expect(await titles({ denyUrls: [""] }, run)).toHaveLength(1);
+  });
   test("an error with no URL goes out", async () => {
     const run = (client: sdk.Client) =>
       client.captureException(at("x", "JSON.parse (<anonymous>)"));
@@ -221,6 +246,7 @@ describe("debug", () => {
     ["maxEventsPerPage", { maxEventsPerPage: 0 }, () => {}],
     ["beforeSend", { beforeSend: () => null }, () => {}],
     ["a full queue", { maxQueueSize: 0 }, () => {}],
+    ["a full queue", { maxQueueBytes: 100 }, () => {}],
     ["denyUrls", { denyUrls: [/./] }, () => {}],
     ["allowUrls", { allowUrls: ["nothing"] }, () => {}],
   ];
@@ -243,7 +269,7 @@ describe("debug", () => {
     client.captureException(at("loop"), context);
     client.captureException(at("loop"), context);
     expect(lines(log)).toEqual([
-      "[mothtrap] debug: the SDK dropped the event. The cause is a second capture.",
+      "[mothtrap] debug: the SDK got this error before. It sends an error one time.",
       "[mothtrap] debug: the SDK dropped the event. The cause is a loop.",
     ]);
     vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -251,6 +277,52 @@ describe("debug", () => {
     client.captureMessage("limited");
     expect(lines(log).at(-1)).toContain("The cause is a rate limit.");
     expect(sent).toHaveLength(1);
+  });
+  test("a hook that throws has its name in the lines", async () => {
+    const hook = () => {
+      throw new RangeError("Invalid time value");
+    };
+    await titles({ debug: true, beforeSend: hook, beforeBreadcrumb: hook }, (client) => {
+      client.addBreadcrumb({ message: "a" });
+      client.captureMessage("b");
+      client.captureException(thrown("c"));
+    });
+    const cause = "threw RangeError: Invalid time value, so the";
+    expect(lines(error)).toEqual([
+      `[mothtrap] beforeBreadcrumb ${cause} breadcrumb is lost.`,
+      `[mothtrap] beforeSend ${cause} event is lost.`,
+    ]);
+    const dropped = "[mothtrap] debug: the SDK dropped the event. The cause is beforeSend.";
+    expect(lines(log)).toEqual([dropped, dropped]);
+  });
+  test("a fault of the SDK and an error that sampleRate dropped", async () => {
+    const value = thrown("c");
+    await titles({ debug: true }, (client) => {
+      client.setExtra("a", 1);
+      vi.spyOn(client as any, "contexts").mockImplementationOnce((() => {
+        throw new Error("bug");
+      }) as any);
+      client.captureMessage("b");
+    });
+    expect(lines(error)).toEqual(["[mothtrap] captureMessage failed: Error: bug"]);
+    await titles({ debug: true, sampleRate: 0 }, (client) => {
+      client.captureException(value);
+      client.options.sampleRate = 1;
+      expect(client.captureException(value)).toBeUndefined();
+    });
+    expect(lines(log)).toEqual([
+      "[mothtrap] debug: the SDK dropped the event. The cause is a fault.",
+      "[mothtrap] debug: the SDK dropped the event. The cause is sampleRate.",
+      "[mothtrap] debug: the SDK got this error before. It sends an error one time.",
+    ]);
+  });
+  test("an SDK that is off", () => {
+    const options = { url: "https://a.test", key: KEYS.browser, enabled: false };
+    expect(sdk.init({ ...options, debug: true })).toBeUndefined();
+    sdk.init(options);
+    expect(lines(log)).toEqual([
+      "[mothtrap] debug: the SDK sends nothing. The cause is enabled: false.",
+    ]);
   });
   test("is off by default", async () => {
     await titles({ minLevel: "fatal" }, (client) => client.captureMessage("x"));
@@ -452,6 +524,47 @@ describe("the fields of the user", () => {
     });
     expect((await user(all, { sendUserEmail: true, sendUserIp: true }))?.data).toEqual(other);
   });
+  // The table of all the SDKs. See core/test/keys.test.ts.
+  const groups = [
+    ["user_name_option", "sendUserName"],
+    ["user_email_option", "sendUserEmail"],
+    ["user_ip_option", "sendUserIp"],
+  ] as const;
+  test.each(groups.flatMap(([group, option]) => table[group].map((key) => [key, option] as const)))(
+    "%s needs %s",
+    async (key, option) => {
+      // These fields are not data: the protocol has a place for them.
+      const known = ["name", "username", "email", "ip_address"].includes(key);
+      expect(await user({ id: 1, [key]: "v" })).toEqual({ id: 1 });
+      expect(await user({ id: 1, owner: { [key]: "v" } })).toEqual({ id: 1, data: { owner: {} } });
+      const others = { sendUserName: true, sendUserEmail: true, sendUserIp: true, [option]: false };
+      expect((await user({ id: 1, [key]: "v" }, others))?.data).toBeUndefined();
+      const sent = await user({ id: 1, [key]: "v" }, { [option]: true });
+      expect(known ? sent?.[key] : sent?.data).toEqual(known ? "v" : { [key]: "v" });
+    },
+  );
+  test.each([...table.user_contact_filtered, "phone2", "DOBs", "homePhones"])(
+    "%s is filtered",
+    async (key) => {
+      expect((await user({ id: 1, [key]: "v" }))?.data).toEqual({ [key]: "[Filtered]" });
+      expect((await user({ id: 1, [key]: "v" }, { scrubAllow: [key] }))?.data).toEqual({
+        [key]: "v",
+      });
+    },
+  );
+  test.each(table.user_stays)("%s stays", async (key) => {
+    expect((await user({ id: 1, [key]: "v" }))?.data).toEqual({ [key]: "v" });
+  });
+  test("scrub: false does not change the rules of a moved field", async () => {
+    const fields = { passwordHash: "h", phone: "555", SSNs: "1", plan: "pro", email: "a@b.c" };
+    expect(await user({ id: 1, ...fields, data: { token: "mine" } }, { scrub: false })).toEqual({
+      id: 1,
+      data: {
+        ...{ passwordHash: "[Filtered]", phone: "[Filtered]", SSNs: "[Filtered]", plan: "pro" },
+        token: "mine",
+      },
+    });
+  });
   test("data of the app stays as it is, and wins over a field with the same name", async () => {
     const data = { email: "a@b.c", plan: "data", company: { name: "ACME" } };
     expect(await user({ id: 1, plan: "field", data })).toEqual({
@@ -527,6 +640,67 @@ describe("the new data never costs the event or the data of the app", () => {
     expect(event.extra).toEqual({ cart });
     expect(event.exceptions?.[0]?.frames).toHaveLength(10);
   });
+  test("an event of more than 1 MiB keeps 50 frames, and first loses extra", async () => {
+    const { client, sent } = makeClient();
+    client.setExtra("a", wide(90));
+    client.setContext("b", wide(90));
+    client.setContext("c", wide(90));
+    client.setContext("d", wide(90));
+    const error = new Error("large");
+    error.stack = `Error: large\n${"    at f (https://shop.test/assets/app.js:1:2)\n".repeat(80)}`;
+    client.captureException(error);
+    const [event] = await sentEvents(client, sent);
+    expect(event?.extra).toBeUndefined();
+    expect(event?.exceptions?.[0]?.frames?.length).toBe(80);
+    const own = error as Error & { code?: string };
+    own.code = "E";
+    const second = Object.assign(new Error("large"), { stack: error.stack });
+    client.setContext("e", wide(90));
+    client.setContext("f", wide(90));
+    client.captureException(second);
+    const last = (await sentEvents(client, sent)).at(-1);
+    expect(last?.exceptions?.[0]?.frames).toHaveLength(50);
+  });
+  test("a page that closes sends the data of the capture, not the data of now", async () => {
+    const store = { owner: "user A", pad: "x".repeat(1000) };
+    const { client, sent } = makeClient({
+      beforeSend: (event) => {
+        event.extra = { store };
+        return event;
+      },
+    });
+    for (let i = 0; i < 50; i++) client.addBreadcrumb({ message: `${i} ${"y".repeat(800)}` });
+    client.captureException(at("one"));
+    store.owner = "user B";
+    client.transport.flushQueue(true);
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]!.batch.items[0]!.data.extra).toEqual({ store: { ...store, owner: "user A" } });
+  });
+  test.each([
+    [10, 0],
+    [6, 20],
+  ])(
+    "a page that closes sends %d errors with 50 frames and %d breadcrumbs",
+    async (count, more) => {
+      const { client, sent } = makeClient();
+      const frame =
+        "    at reconcileChildFibersImpl (https://shop.test/build/vendor-CyK3x9aQ.js:1:2)";
+      for (let i = 0; i < more; i++) client.addBreadcrumb({ message: `click ${i}` });
+      for (let i = 0; i < count; i++) {
+        const error = new Error(`row ${i} failed`);
+        error.stack = ["Error: x", ...Array.from({ length: 50 }, () => frame)].join("\n");
+        client.captureException(error);
+      }
+      client.transport.flushQueue(true);
+      await vi.waitFor(() => expect(sent).toHaveLength(1));
+      const items = sent[0]!.batch.items.map((item) => item.data);
+      expect(items).toHaveLength(count);
+      for (const { exceptions, breadcrumbs = [] } of items) {
+        expect(exceptions?.[0]?.frames).toHaveLength(10);
+        expect(breadcrumbs).toHaveLength(more);
+      }
+    },
+  );
   test("a small event keeps the new data in a page that closes", async () => {
     const { client, sent } = makeClient();
     client.setUser({ id: 1, plan: "pro" });
@@ -606,6 +780,15 @@ describe("a client on the page", () => {
       await client.close(0);
       expect(errors.stackTraceLimit).toBe(value);
     }
+  });
+  test("the events of a queue that fits keep their frames in a page that closes", async () => {
+    const { client, sent } = makeClient();
+    const error = new Error("one");
+    error.stack = `Error: one\n${"    at f (https://shop.test/app.js:1:2)\n".repeat(50)}`;
+    client.captureException(error);
+    client.transport.flushQueue(true);
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]!.batch.items[0]!.data.exceptions?.[0]?.frames).toHaveLength(50);
   });
   test("close keeps a limit that the app set later", async () => {
     errors.stackTraceLimit = 10;

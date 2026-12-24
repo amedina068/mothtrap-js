@@ -1,5 +1,15 @@
 import { BROWSER } from "./runtime";
-import { type KeyRule, normalizeMap, safeText, sendAll, tagOf, textOf } from "./serialize";
+import {
+  hasProxy,
+  type KeyRule,
+  normalizeMap,
+  property,
+  safeText,
+  sendAll,
+  tagOf,
+  textOf,
+  words,
+} from "./serialize";
 import type { ExceptionValue, Frame, Mechanism } from "./types";
 
 const MAX_FRAMES = 250;
@@ -104,24 +114,29 @@ export function titleOf(
 const SAFE_FIELDS = ["code", "errno", "syscall", "status", "statusCode"];
 /** The fields that the event has in another place. */
 const KNOWN_FIELDS = /^(name|message|stack|cause|errors)$/;
-/** The fields that hold a request, an answer or a part of one. They never go out, at each depth. */
-const PRIVATE_FIELDS = /^[_$]*(config|req(uest)?|res(ponse)?|(raw_?)?(headers|body))$/i;
+/**
+ * The words of a field that holds a request, an answer or a part of one, for
+ * example responseBody. They never go out, at each depth.
+ */
+const PRIVATE_FIELDS =
+  /request|response|header|body|(^|[^a-z])(config|doc|content|history|(kw)?args|req|resp?)([^a-z]|$)/m;
 
 /**
- * The own fields of an error for the context "exception": a short safe list,
- * or all of them. It runs no accessor of the app.
+ * The fields of an error for the context "exception": a short safe list, also
+ * from its class, or all its own fields too. It runs no accessor of the app.
  */
 export function errorFields(
   error: unknown,
   all: boolean | undefined,
   rule: KeyRule,
 ): Record<string, unknown> | undefined {
-  return attempt(() => {
-    const out: Record<string, unknown> = {};
+  try {
     // A text has the fields 0, 1, 2 and so on.
-    if (typeof error !== "object") return undefined;
-    for (const key of all ? Object.keys(error as object).slice(0, 100) : SAFE_FIELDS) {
-      const value = Object.getOwnPropertyDescriptor(error, key)?.value;
+    if (typeof error !== "object" || (!BROWSER && hasProxy(error))) return undefined;
+    const out: Record<string, unknown> = {};
+    const own = all ? Object.keys(error as object).slice(0, 100) : [];
+    for (const key of [...SAFE_FIELDS, ...own]) {
+      const value = property(error, key)?.value;
       if (
         all
           ? !KNOWN_FIELDS.test(key)
@@ -129,9 +144,12 @@ export function errorFields(
       )
         out[key] = value;
     }
-    const visible = (key: string) => (PRIVATE_FIELDS.test(key) ? 3 : rule(key));
-    return normalizeMap(out, visible, true, !BROWSER && rule !== sendAll);
-  });
+    const visible = (key: string) => (PRIVATE_FIELDS.test(words(key)) ? 3 : rule(key));
+    return normalizeMap(out, visible, "auto", !BROWSER && rule !== sendAll);
+  } catch {
+    // A hostile field never costs the event.
+    return undefined;
+  }
 }
 
 /**

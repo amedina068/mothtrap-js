@@ -143,7 +143,7 @@ export interface BaseOptions {
   debug?: boolean;
   /** Tags for each event. A tag of a scope or of a capture wins. */
   tags?: Record<string, string | undefined>;
-  /** Send all the own fields of an error in contexts.exception. Default: false. */
+  /** Send the own fields of an error in contexts.exception, but no request, response, header or body. Default: false. */
   sendErrorProperties?: boolean;
   /**
    * The most frames of a stack. The SDK sets Error.stackTraceLimit when its value

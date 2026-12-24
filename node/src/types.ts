@@ -46,7 +46,7 @@ export interface NodeOptions extends BaseOptions {
   enabled?: boolean;
   /** Log each send, and each event that does not go out, to the console. Default: MOTHTRAP_DEBUG, else false. */
   debug?: boolean;
-  /** The automatic breadcrumbs. false turns all of them off. */
+  /** The automatic breadcrumbs, only inside a request or withScope. false turns all of them off. */
   breadcrumbs?: boolean | NodeBreadcrumbOptions;
   /** The base URL of the Mothtrap instance. Default: MOTHTRAP_URL. */
   url?: string;
@@ -74,7 +74,7 @@ export interface NodeOptions extends BaseOptions {
   inAppInclude?: string[];
   /** Path prefixes. A frame that matches gets in_app false. */
   inAppExclude?: string[];
-  /** The source lines before and after each frame line, from 0 to 5. Default: 5. */
+  /** The source lines before and after each frame line, from 0 to 5, for the 10 newest in-app frames. Default: 5. */
   contextLines?: number;
   /** The request body policy. Default: "never". */
   requestBody?: RequestBodyPolicy;

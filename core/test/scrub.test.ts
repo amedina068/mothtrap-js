@@ -1,6 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { describe, expect, test } from "vitest";
 import { hideSecrets } from "../src/secrets";
-import { keyRule, normalize } from "../src/serialize";
+import { keyRule, normalize, scrubbed } from "../src/serialize";
 
 // The table of the rules for the keys. The server and the other SDKs have the same table.
 const FILTERED = [
@@ -64,8 +65,9 @@ describe("the rules for the keys", () => {
 test("in a URL, code is a login code and key is an API key", () => {
   const rule = keyRule();
   for (const key of ["code", "key", "coupon[code]", "api.key"]) expect(rule(key, true)).toBe(1);
-  for (const key of ["country[code]", "errors[code]", "sort[key]", "cache.key", "zip_code"])
-    expect(rule(key, true)).toBe(0);
+  const usual = ["country", "currency", "postal", "zip", "error", "errors", "status", "exception"];
+  for (const parent of usual) expect(rule(`${parent}[code]`, true)).toBe(0);
+  for (const key of ["sort[key]", "cache.key", "zip_code"]) expect(rule(key, true)).toBe(0);
 });
 
 describe("scrubAllow", () => {
@@ -167,4 +169,24 @@ test("a long text of 10 MB under an allowed key is cut first", () => {
   };
   expect(out.token.length).toBeLessThanOrEqual(1024);
   expect(performance.now() - started).toBeLessThan(200);
+});
+
+test("a name of scrubAllow hides a secret at the cut, and in one value", () => {
+  const rule = keyRule(["max_token"]);
+  const url = "postgres://admin:hunter2xyz@db.internal/shop";
+  for (let before = 990; before < 1024; before++) {
+    const value = { max_token: `${"x".repeat(before)} ${url}` };
+    expect(JSON.stringify(normalize(value, rule))).not.toContain("hunter2");
+  }
+  expect(scrubbed(rule, "max_token", 4096)).toBe(4096);
+  expect(scrubbed(rule, "max_token", url)).not.toContain("hunter2");
+  expect(scrubbed(rule, "max_token", url, true)).not.toContain("hunter2");
+});
+
+test("the digits of a UUID are not a card number", () => {
+  const text = Array.from({ length: 100_000 }, () => `order ${randomUUID()} failed`).join("\n");
+  expect(hideSecrets(text)).toBe(text);
+  expect(hideSecrets(text.toUpperCase())).toBe(text.toUpperCase());
+  const card = "4242-4242-4242-4242";
+  expect(hideSecrets(`${randomUUID()} ${card}`)).toMatch(/^[\da-f-]{36} \[Filtered\]$/);
 });

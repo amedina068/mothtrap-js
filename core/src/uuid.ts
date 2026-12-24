@@ -2,9 +2,8 @@
 export function uuid(): string {
   const c = globalThis.crypto;
   // A page with no HTTPS has no randomUUID.
-  if (c?.randomUUID) return c.randomUUID();
-  // The id of an event is not a secret, so Math.random is sufficient.
+  if (c.randomUUID) return c.randomUUID();
   return "xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx".replace(/x/g, () =>
-    ((Math.random() * 16) | 0).toString(16),
+    (c.getRandomValues(new Uint8Array(1))[0]! % 16).toString(16),
   );
 }

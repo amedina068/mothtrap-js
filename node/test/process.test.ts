@@ -380,6 +380,33 @@ describe("the behavior of Node does not change", () => {
   });
 });
 
+// On Node 20 and 22, a native function that fails on a full stack stops the process.
+test.each([
+  ["a line", 'console.error("caught", error.message, { a: [error] });'],
+  ["a request", 'http.get("http://127.0.0.1:9/").on("error", () => {});'],
+  ["a fetch", 'fetch("http://127.0.0.1:9/").catch(() => {});'],
+  ["a breadcrumb", 'Mothtrap.addBreadcrumb({ message: "x", data: { a: [error] } });'],
+  ["a capture", 'console.warn("x"); Mothtrap.captureException(error);'],
+])("an app that catches a stack overflow and then makes %s stays alive", async (name, code) => {
+  const body = `
+    process.stderr.write = () => true;
+    let left = 300;
+    const walk = () => { try { walk(); } catch (error) { if (left-- > 0) { ${code} } } };
+    Mothtrap.withScope(() => {
+      console.error("start");
+      for (let i = 0; i < 3; i++) { left = 300; try { walk(); } catch {} }
+    });
+    setTimeout(() => { console.log("alive"); process.exit(0); }, 50);`;
+  const result = await run(
+    `deep-${name.replace(" ", "-")}`,
+    body,
+    "",
+    [],
+    'import http from "node:http";',
+  );
+  expect(result).toMatchObject({ code: 0, stdout: "alive\n" });
+});
+
 describe("the end of the process", () => {
   test("a second init loses no event of the first client", async () => {
     const again = `Mothtrap.init({ url: process.env.MOTHTRAP_TEST_URL, key: "${KEYS.server}" });`;

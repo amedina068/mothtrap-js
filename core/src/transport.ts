@@ -10,7 +10,7 @@
 
 import { BROWSER } from "./runtime";
 import { safeText } from "./serialize";
-import type { SdkInfo } from "./types";
+import type { MothtrapEvent, SdkInfo } from "./types";
 
 /** A request body, for example a string or bytes. */
 export type Body = NonNullable<RequestInit["body"]>;
@@ -22,8 +22,8 @@ export interface Item {
   json: string;
   /** The bytes of `json`. */
   size: number;
-  /** The JSON with no data that the SDK adds by itself. */
-  lighten?: () => string;
+  /** Removes from the event what the SDK adds by itself. */
+  lighten?: (event: MothtrapEvent) => void;
 }
 
 /** The status and the headers of an answer. The body comes later, or never. */

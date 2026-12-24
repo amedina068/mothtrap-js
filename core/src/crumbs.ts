@@ -1,7 +1,9 @@
 // The automatic breadcrumbs that a browser and Node share.
 
 import { compact } from "./client";
-import { cutString, type KeyRule, textOf } from "./serialize";
+import { BROWSER } from "./runtime";
+import { hideSecrets } from "./secrets";
+import { cutString, errorText, type KeyRule, listOf, sendAll, textOf } from "./serialize";
 import type { Breadcrumb, ConsoleLevel, Level } from "./types";
 
 const LEVELS: Record<ConsoleLevel, Level> = {
@@ -12,25 +14,39 @@ const LEVELS: Record<ConsoleLevel, Level> = {
   error: "error",
 };
 
+/** The characters of one value of a console call that the SDK reads. */
+const MAX_READ = 8 * 1024;
+/** The characters of a message. The SDK reads no value after them. */
+const MAX_MESSAGE = 1024;
+
 /** The console methods of the option breadcrumbs.console. */
-export function consoleMethods(
-  option: boolean | ConsoleLevel[] = ["warn", "error"],
-): ConsoleLevel[] {
-  return option === true ? (Object.keys(LEVELS) as ConsoleLevel[]) : option || [];
+export function consoleMethods(option: unknown = ["warn", "error"]): ConsoleLevel[] {
+  // A JavaScript app can give one name, or a value that is not a name.
+  return (Object.keys(LEVELS) as ConsoleLevel[]).filter(
+    (name) => option === true || listOf(option).includes(name),
+  );
 }
 
-/** The breadcrumb of one console call. */
+const clean = (text: string, guard: boolean): string =>
+  cutString(!BROWSER && guard ? hideSecrets(text) : text);
+
+/** The breadcrumb of one console call. In Node, it runs no code of the app. */
 export function consoleCrumb(method: ConsoleLevel, args: unknown[], rule: KeyRule): Breadcrumb {
-  const parts = args
-    .slice(0, 20)
-    .map((arg) =>
-      cutString(arg instanceof Error ? `${arg.name}: ${arg.message}` : textOf(arg, rule, true)),
-    );
+  const guard = !BROWSER && rule !== sendAll;
+  let message = "";
+  for (const arg of args.slice(0, 20)) {
+    if (message.length > MAX_MESSAGE) break;
+    const text =
+      errorText(arg, "auto")?.join(": ") ?? textOf(arg, rule, "auto", guard, MAX_MESSAGE);
+    // The rules for the values read a text before the cut. Else they miss a secret at the cut.
+    const long = !BROWSER && text.length > MAX_MESSAGE;
+    message += (message && " ") + (long ? clean(text.slice(0, MAX_READ), guard) : text);
+  }
   return {
     type: "debug",
     category: "console",
     level: LEVELS[method],
-    message: cutString(parts.join(" ")),
+    message: clean(message, guard),
   };
 }
 

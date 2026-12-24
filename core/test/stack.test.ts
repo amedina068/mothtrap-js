@@ -151,6 +151,13 @@ describe("parseStack", () => {
 });
 
 describe("toExceptions", () => {
+  test("only the first value gets the place that the browser gives", () => {
+    const event = Object.assign(new Event("error"), { error: "a text" });
+    const place = "Error\n    at https://a.test/a.js:3:7";
+    const list = toExceptions(event, { type: "onerror", handled: false }, undefined, place);
+    expect(list.map(({ frames }) => frames?.[0]?.line)).toEqual([3, undefined]);
+  });
+
   // The tree rules of PROTOCOL.md, section 10, as the reference server checks them.
   const valid = (exceptions: ExceptionValue[]) =>
     expect(exceptionTreeErrors({ exceptions })).toEqual([]);

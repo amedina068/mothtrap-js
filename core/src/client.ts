@@ -18,7 +18,7 @@ import {
   words,
 } from "./serialize";
 import { attempt, errorFields, titleOf, toExceptions } from "./stack";
-import type { Transport } from "./transport";
+import { atLeast, type Transport } from "./transport";
 import type {
   BaseOptions,
   Breadcrumb,
@@ -56,14 +56,22 @@ function isGlob(text: string, pattern: string): boolean {
 }
 
 const short = (value: string | undefined, max: number) =>
-  value ? cutString(value, max) : undefined;
+  value ? cutString(safeText(value), max) : undefined;
 
-/** The words of an email address, of the name of a person and of an IP address. Each group has an option. */
+/**
+ * The words of an email address (the first group), of an IP address (the second
+ * group) and of the name of a person, in English and in Spanish. A plural and a
+ * number at the end do not change the word.
+ */
 const PRIVATE_USER =
-  /(?:^|_)(?:((?:e_?)?mail(?:_?address)?$|correo$)|((?:first|middle|last|full|display|given|family|user|nick)_?name$|surname$|apellidos?$)|ip(?:s|v[46]|addr(?:ess)?)?(?:_|$)|remote_addr)|^((?:name|nombre|(?:user_?)?login)$)/;
+  /(?:^|_)(?:((?:e_?)?mail(?:s|_?addr\w*)?|correos?(?:_?electronico)?)|(?:[fl]|sur|first|middle|last|full|display|given|family|user|nick)_?names?|names?_?(?:first|last|full)|apellidos?(?:_?[pm]aterno)?|nombres?(?:_?completo)?)_?\d*$|(?:^|_)(ip(?:s|v\d|addr\w*)?\d*(?:_|$)|remote_?addr)|^(?:names?_?\d*|(?:user_?)?logins?)$/m;
 /** The words of a phone number, an address and a birth date. */
 const CONTACT =
-  /phone|mobile|address|street|birth|telefono|celular|direccion|nacimiento|(^|_)(cell|tel|dob|calle)(_|$)/;
+  /phone|mobile|whatsapp|address|street|birth|telefono|celular|direccion|domicilio|nacimiento|(^|_)(cell|tel|dob|calle)s?\d*(_|$)/m;
+
+/** The last word of a parent whose name is not the name of a person, for example current_team. */
+const GROUP =
+  /(^|_)(team|plan|compan(y|ie)|organi[sz]ation|tenant|role|group|project|store|shop)s?$/m;
 
 /** Removes the fields that are undefined or an empty object. */
 export function compact<T extends object>(value: T): T {
@@ -79,10 +87,22 @@ export function compact<T extends object>(value: T): T {
   return value;
 }
 
-// Throws a RangeError when the stack has no space for this count of calls. In
-// Node 22, a native function that fails on a full stack can stop the process,
-// and no catch gets its error. This check is only JavaScript, so a catch does.
-function needStack(calls: number): number {
+// A RegExp of another frame of the page has another class.
+const isRegExp = (value: unknown): boolean | undefined =>
+  attempt(() => tagOf(value) === "RegExp" && "".search(value as RegExp) > -2);
+
+/** Keeps the newest frames of each exception. beforeSend can give another type of value. */
+export const cutFrames = (event: MothtrapEvent, max: number): void =>
+  attempt(() => {
+    for (const exception of event.exceptions ?? []) exception.frames?.splice(max);
+  });
+
+/**
+ * Throws a RangeError when the stack has no space for this count of calls. In
+ * Node 22, a native function that fails on a full stack can stop the process,
+ * and no catch gets its error. This check is only JavaScript, so a catch does.
+ */
+export function needStack(calls: number): number {
   return calls && 1 + needStack(calls - 1);
 }
 
@@ -95,6 +115,8 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
   readonly options: O;
   readonly transport: Transport;
   readonly rule: KeyRule;
+  /** The rule with no scrub: false, for the fields that the SDK moves by itself. */
+  private readonly strict: KeyRule;
   /** The scope outside of withScope. */
   protected scope: Scope = newScope();
   /** The functions that close() runs. @internal */
@@ -114,13 +136,17 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
    * code makes no new event, no new breadcrumb and no new debug line.
    */
   private inHook: 0 | 1 | 2 = 0;
+  /** The hook that threw. */
+  private culprit: string | undefined;
 
   constructor(
     options: O,
     transport: (log: (message: string) => void, warn: (message: string) => void) => Transport,
   ) {
-    this.options = options;
-    this.rule = options.scrub === false ? sendAll : keyRule(options.scrubAllow);
+    const own = { ...options };
+    this.options = own;
+    this.strict = keyRule(own.scrubAllow);
+    this.rule = own.scrub === false ? sendAll : this.strict;
     // Keep the console of the app before the breadcrumbs wrap it.
     const { error, warn, log } = console;
     this.console = { error, warn, log };
@@ -128,12 +154,32 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
       (message) => this.warn(message),
       (message) => this.print("warn", message),
     );
-    // Tell now about a bad pattern.
-    for (const name of PATTERN_OPTIONS) this.matches(name, "");
-    const { minLevel } = options;
-    if (!BROWSER && minLevel && !LEVELS.includes(minLevel)) {
-      this.warn("The SDK ignores minLevel, because it is not a level.");
+    // An option with a wrong type has no effect. It never stops the SDK.
+    for (const name of PATTERN_OPTIONS) {
+      const patterns = own as { [K in PatternOption]?: unknown };
+      patterns[name] = listOf(patterns[name]).filter((pattern) => {
+        // An empty text is in each value. So only allowUrls can have it.
+        if (
+          pattern
+            ? typeof pattern === "string" || isRegExp(pattern)
+            : pattern === "" && name === "allowUrls"
+        )
+          return true;
+        this.ignore(`a pattern of ${name}`, "a text or a RegExp");
+        return false;
+      });
     }
+    for (const name of ["beforeSend", "beforeBreadcrumb", "fetch"] as const) {
+      if (own[name] && typeof own[name] !== "function") {
+        delete own[name];
+        this.ignore(name, "a function");
+      }
+    }
+    if (own.minLevel && !LEVELS.includes(own.minLevel)) this.ignore("minLevel", "a level");
+  }
+
+  private ignore(option: string, kind: string): void {
+    this.warn(`The SDK ignores ${option}, because it is not ${kind}.`);
   }
 
   /** The scope of the code that runs now. */
@@ -142,17 +188,18 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
   }
 
   /** Changes the exceptions after the parse, for example the frame paths. */
-  protected prepare(_exceptions: ExceptionValue[]): void {}
+  protected prepare?(exceptions: ExceptionValue[]): void;
 
   /** The option that drops an error because of its message or its frames. */
-  protected filter(_exceptions: ExceptionValue[]): string | undefined {
-    return undefined;
-  }
+  protected filter?(exceptions: ExceptionValue[]): string | undefined;
 
   /** The transaction of an event with this scope. */
   protected transaction(scope: Scope): string | undefined {
     return scope.transaction;
   }
+
+  /** The limit that the SDK set with no option of the app. Only for Node. */
+  protected raised: number | undefined;
 
   /** Sets Error.stackTraceLimit when its value is a smaller number. */
   protected raiseStackLimit(fallback: number): void {
@@ -164,10 +211,13 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
     try {
       errors.stackTraceLimit = limit;
       if (BROWSER) return;
-      this.cleanups.push(() => {
-        // The app can have its own value now.
-        if (errors.stackTraceLimit === limit) errors.stackTraceLimit = before;
-      });
+      if (this.options.stackTraceLimit === undefined) this.raised = limit;
+      this.cleanups.push(() =>
+        // The app can have its own value now, or a frozen object Error.
+        attempt(() => {
+          if (errors.stackTraceLimit === limit) errors.stackTraceLimit = before;
+        }),
+      );
     } catch {
       // The app froze the object Error.
     }
@@ -184,12 +234,10 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
   protected abstract request(scope: Scope): RequestData | undefined;
 
   /** Adds the fields of the runtime to the event before beforeSend. */
-  protected extend(_event: MothtrapEvent, _scope: Scope): void {}
+  protected extend?(event: MothtrapEvent, scope: Scope): void;
 
   /** With sendUserIp and no ip_address, ask the server to use the client address. */
-  protected inferIp(): boolean {
-    return true;
-  }
+  protected inferIp?(): boolean;
 
   /** Logs one SDK error one time to the console. */
   warn(message: string): void {
@@ -224,22 +272,19 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
     this.debug(`the SDK dropped the event. The cause is ${cause}.`);
   }
 
-  /** True when a pattern of the option matches the text. A bad pattern matches nothing. */
-  protected matches(name: PatternOption, text: string): boolean {
-    const options = this.options as { [K in PatternOption]?: (string | RegExp)[] };
-    return listOf(options[name]).some((pattern) => {
-      try {
-        // An empty text is in each value.
-        if (pattern && typeof pattern === "string")
-          return name === "ignoreTransactions" ? isGlob(text, pattern) : text.includes(pattern);
-        // test() of a pattern with the flag g starts where the last match ended.
-        if (tagOf(pattern) === "RegExp") return text.search(pattern) >= 0;
-        throw "it is not a text or a RegExp";
-      } catch (failure) {
-        this.warn(`The SDK ignores a pattern of ${name}, because ${safeText(failure)}.`);
-        return false;
-      }
-    });
+  /** True when a pattern of the option matches the text. The constructor removed the bad patterns. */
+  protected matches(name: PatternOption, text: () => string): boolean {
+    const patterns = (this.options as { [K in PatternOption]?: (string | RegExp)[] })[name];
+    if (!patterns?.length) return false;
+    const value = text();
+    return patterns.some((pattern) =>
+      typeof pattern !== "string"
+        ? // test() of a pattern with the flag g starts where the last match ended.
+          value.search(pattern) >= 0
+        : name === "ignoreTransactions"
+          ? isGlob(value, pattern)
+          : value.includes(pattern),
+    );
   }
 
   // Runs a hook of the app. A hook that logs or captures does not call itself again.
@@ -268,6 +313,9 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
       }
       this.warn(`${name} returned ${got}, so the ${what} is lost. Return the ${what} or null.`);
       return null;
+    } catch (failure) {
+      this.culprit = name;
+      throw failure;
     } finally {
       this.inHook = 0;
     }
@@ -289,7 +337,7 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
   // builds the event, so an event that it drops costs almost nothing.
   private refusal(level: Level, title: () => string): string | undefined {
     if (!BROWSER) needStack(500);
-    const { ignoreErrors, ignoreTransactions, minLevel, sampleRate } = this.options;
+    const { minLevel, sampleRate } = this.options;
     if (!this.enabled)
       // In a page, init makes no client with enabled: false.
       return !BROWSER && this.options.enabled === false
@@ -298,13 +346,11 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
     if (this.inHook) return "a hook that captures";
     const rank = LEVELS.indexOf(level);
     if (rank >= 0 && rank < LEVELS.indexOf(minLevel)) return "minLevel";
-    if (ignoreErrors && this.matches("ignoreErrors", title())) return "ignoreErrors";
-    if (
-      ignoreTransactions &&
-      this.matches("ignoreTransactions", this.transaction(this.current()) ?? "")
-    )
+    if (this.matches("ignoreErrors", title)) return "ignoreErrors";
+    if (this.matches("ignoreTransactions", () => this.transaction(this.current()) ?? ""))
       return "ignoreTransactions";
-    if (sampleRate !== undefined && Math.random() >= sampleRate) return "sampleRate";
+    // A value that is not a number gives NaN, which drops nothing.
+    if (Math.random() >= Number.parseFloat(sampleRate as never)) return "sampleRate";
     if (this.full()) return "maxEventsPerPage";
     return this.transport.accepts("event") ? undefined : this.transport.refusal;
   }
@@ -321,7 +367,10 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
     const known = error !== null && typeof error === "object" ? error : undefined;
     try {
       const { mechanism = { type: "generic", handled: true }, level = "error" } = context;
-      if (known && this.seen.has(known)) return this.drop("a second capture");
+      if (known && this.seen.has(known)) {
+        this.debug("the SDK got this error before. It sends an error one time.");
+        return undefined;
+      }
       const refusal = this.refusal(level, () => {
         const { type, message } = titleOf(error, this.rule);
         return `${type}: ${message}`;
@@ -330,8 +379,8 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
       if (known && (!refusal || refusal === "sampleRate")) this.seen.add(known);
       if (refusal) return this.drop(refusal);
       const exceptions = toExceptions(error, mechanism, this.rule, context.stack);
-      this.prepare(exceptions);
-      const filter = this.filter(exceptions);
+      this.prepare?.(exceptions);
+      const filter = this.filter?.(exceptions);
       if (filter) return this.drop(filter);
       const { type, message, frames } = exceptions[0] as ExceptionValue;
       const top = frames?.[0];
@@ -350,8 +399,18 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
   }
 
   private fail(name: string, failure: unknown): undefined {
-    this.warn(`${name} failed: ${safeText(failure)}`);
-    return this.drop("a fault");
+    return this.drop(this.fault(name, failure, "event"));
+  }
+
+  // Tells about a fault, and gives its cause: a hook of the app, or the SDK.
+  private fault(name: string, failure: unknown, what: string): string {
+    const { culprit } = this;
+    this.culprit = undefined;
+    const text = safeText(failure);
+    this.warn(
+      culprit ? `${culprit} threw ${text}, so the ${what} is lost.` : `${name} failed: ${text}`,
+    );
+    return culprit ?? "a fault";
   }
 
   /** Sends a message. A template can have {placeholders} with values in context.params. */
@@ -397,6 +456,7 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
   protected record(breadcrumb: Breadcrumb, scope: Scope, automatic?: boolean): void {
     if (this.inHook) return;
     try {
+      if (!BROWSER && !automatic) needStack(500);
       let crumb: Breadcrumb | null | undefined = { timestamp: iso(), ...breadcrumb };
       const { beforeBreadcrumb } = this.options;
       if (beforeBreadcrumb) {
@@ -407,11 +467,12 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
       if (crumb.message !== undefined) crumb.message = cutString(String(crumb.message), 8192);
       if (crumb.category !== undefined) crumb.category = cutString(String(crumb.category), 64);
       if (crumb.data) crumb.data = normalizeMap(crumb.data, this.rule, true) ?? {};
-      const max = Math.min(this.options.maxBreadcrumbs ?? 50, 100);
+      const max = Math.min(atLeast(this.options.maxBreadcrumbs, 50), 100);
       const crumbs = scope.breadcrumbs;
       crumbs.push(compact(crumb));
       if (BROWSER) {
-        if (crumbs.length > max) crumbs.splice(0, crumbs.length - max);
+        // A negative count removes nothing.
+        crumbs.splice(0, crumbs.length - max);
         return;
       }
       if (automatic) this.automatic.add(crumb);
@@ -420,7 +481,7 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
         crumbs.splice(Math.max(at, 0), 1);
       }
     } catch (failure) {
-      this.warn(`addBreadcrumb failed: ${safeText(failure)}`);
+      this.fault("addBreadcrumb", failure, "breadcrumb");
     }
   }
 
@@ -429,7 +490,7 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
     try {
       run(this.current());
     } catch (failure) {
-      this.warn(`The change of the scope failed: ${safeText(failure)}`);
+      this.fault("The change of the scope", failure, "change");
     }
   }
 
@@ -504,11 +565,7 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
   private hidden(field: string): boolean | undefined {
     const match = PRIVATE_USER.exec(words(field));
     if (!match) return undefined;
-    const option = match[1]
-      ? "sendUserEmail"
-      : match[2] || match[3]
-        ? "sendUserName"
-        : "sendUserIp";
+    const option = match[1] ? "sendUserEmail" : match[2] ? "sendUserIp" : "sendUserName";
     if (this.options[option]) return false;
     if (!this.logged.has(option)) {
       this.logged.add(option);
@@ -522,7 +579,7 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
   private user(scope: Scope, moved: string[]): MothtrapEvent["user"] {
     const user = scope.user;
     const options = this.options;
-    const infer = options.sendUserIp && this.inferIp();
+    const infer = options.sendUserIp && (BROWSER || !this.inferIp || this.inferIp());
     if (!user && !infer) return undefined;
     const out: NonNullable<MothtrapEvent["user"]> = {};
     const { id, email, username, name, ip_address, data, ...others } = user ?? {};
@@ -535,9 +592,10 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
     if (infer && !out.ip_address) out.infer_ip = true;
     // The fields that the protocol does not know. The object can be a record of
     // a database, so a private field at each depth stays out.
-    const more = normalizeMap(others, (key, param) => {
-      const hidden = this.hidden(key);
-      return hidden ? 3 : this.rule(key, param, hidden !== false && CONTACT.test(words(key)));
+    const more = normalizeMap(others, (key, param, _, parent) => {
+      const group = !BROWSER && squash(key) === "name" && GROUP.test(words(parent ?? ""));
+      const hidden = group ? undefined : this.hidden(key);
+      return hidden ? 3 : this.strict(key, param, hidden !== false && CONTACT.test(words(key)));
     });
     const own = normalizeMap(data, this.rule);
     for (const key of Object.keys(more ?? {})) if (!own || !(key in own)) moved.push(key);
@@ -585,7 +643,7 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
         ? fingerprint.map((part) => cutString(safeText(part), 200))
         : undefined,
     } as MothtrapEvent);
-    this.extend(event, scope);
+    if (!BROWSER) this.extend?.(event, scope);
     const { beforeSend } = options;
     if (beforeSend) {
       const built = event;
@@ -595,31 +653,32 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
       if (!event) return this.drop("beforeSend");
     }
     const id = uuid();
-    const sent = event;
-    // Removes what the SDK adds by itself, and keeps the data that the app set.
-    const lighten = () => {
-      attempt(() => {
+    // Removes what the SDK adds by itself, and keeps the data that the app set. A
+    // page that closes gives a copy of the event, because the app can change its own objects.
+    const lighten = (sent: MothtrapEvent) =>
+      void attempt(() => {
         if (!own.exception) delete sent.contexts?.exception;
         for (const key of moved) delete sent.user?.data?.[key];
         if (!BROWSER && sent.breadcrumbs)
           sent.breadcrumbs = sent.breadcrumbs.filter((crumb) => !this.automatic.has(crumb));
-        for (const exception of sent.exceptions!) exception.frames?.splice(10);
       });
-      return JSON.stringify(sent);
-    };
-    if (!this.transport.add({ type: "event", id, lighten, ...this.encode(sent, lighten) }))
+    if (!this.transport.add({ type: "event", id, lighten, ...this.encode(event, lighten) }))
       return this.drop(this.transport.refusal);
     if (!this.events++) this.since = performance.now();
     return id;
   }
 
   // The event as JSON. An event of more than 1 MiB first loses what the SDK adds
-  // by itself, then its extra, its breadcrumbs and its contexts.
-  private encode(event: MothtrapEvent, lighten: () => unknown): { json: string; size: number } {
+  // by itself, then its extra, its breadcrumbs, the oldest frames and its contexts.
+  private encode(
+    event: MothtrapEvent,
+    lighten: (event: MothtrapEvent) => void,
+  ): { json: string; size: number } {
     const cuts = [
-      lighten,
+      () => lighten(event),
       () => delete event.extra,
       () => delete event.breadcrumbs,
+      () => cutFrames(event, 50),
       () => {
         delete event.contexts;
         delete event.message?.params;

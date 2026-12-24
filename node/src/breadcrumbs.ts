@@ -5,14 +5,19 @@
 import { Console } from "node:console";
 import type { ClientRequest, IncomingMessage } from "node:http";
 import { Writable } from "node:stream";
+import { types } from "node:util";
 import {
   type Breadcrumb,
   bareUrl,
   type ConsoleLevel,
   hideSecrets,
   httpCrumb,
+  needStack,
+  runtime,
 } from "@mothtrap/core";
 import { all, listen } from "./server";
+
+runtime.isProxy = types.isProxy;
 
 let channels: boolean | undefined;
 
@@ -29,6 +34,9 @@ function hasConsoleChannels(): boolean {
   return channels;
 }
 
+// The free calls that a breadcrumb needs. See needStack().
+const STACK = 500;
+
 // Calls add() before each of these console methods writes its line.
 export function watchConsole(
   methods: ConsoleLevel[],
@@ -40,6 +48,8 @@ export function watchConsole(
     if (reading) return;
     reading = true;
     try {
+      // The app can log a stack overflow that it caught.
+      needStack(STACK);
       add(method, args);
     } catch {
       // A breadcrumb never breaks the console.
@@ -66,15 +76,21 @@ export function watchConsole(
 }
 
 const UUID = /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i;
-// A long part with digits, and with letters of the two cases, or with no hyphen.
-const TOKEN = /^(?=.*\d)((?=.*[a-z])(?=.*[A-Z])[\w:.~-]{20,}|\w{32,})$/;
+// A long part with digits or a base64 end, and with letters of the two cases, or
+// with no hyphen, or with only hexadecimal digits.
+const TOKEN =
+  /^(?=.*[\d=])((?=.*[a-z])(?=.*[A-Z])[\w:.~+-]{20,}|\w{32,}|[\da-fA-F-]{32,})(=|%3[dD])*$/;
+// An email address.
+const EMAIL = /.(@|%40).+\.[a-z]{2,}$/i;
 
 // The URL with no user, no query string and no part that looks like a secret.
 // The path of a webhook or of a bot can have its key.
 export function safeUrl(url: string): string {
-  const parts = hideSecrets(bareUrl(url.slice(0, 2048))).split("/");
+  const parts = hideSecrets(bareUrl(url.slice(0, 8 * 1024))).split("/");
   return parts
-    .map((part, at) => (at > 2 && TOKEN.test(part) && !UUID.test(part) ? "[Filtered]" : part))
+    .map((part, at) =>
+      at > 2 && (EMAIL.test(part) || (TOKEN.test(part) && !UUID.test(part))) ? "[Filtered]" : part,
+    )
     .join("/");
 }
 
@@ -101,12 +117,17 @@ export function watchHttp<S extends object>(
   add: (breadcrumb: Breadcrumb, scope: S) => void,
 ): () => void {
   const calls = new WeakMap<object, Call<S>>();
+  // A request has its host in lower case.
+  const { origin, pathname } = new URL(ownUrl);
+  const own = origin + pathname;
   const start = (category: string, request: object, method = "GET", url: string) => {
-    if (calls.has(request) || method === "CONNECT" || url === ownUrl) return;
+    needStack(STACK);
+    if (calls.has(request) || method === "CONNECT" || url === own) return;
     const scope = scopeNow();
     if (scope) calls.set(request, { scope, started: performance.now(), category, method, url });
   };
   const end = (request: object, status?: number) => {
+    needStack(STACK);
     const call = calls.get(request);
     if (!call) return;
     calls.delete(request);

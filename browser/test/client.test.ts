@@ -174,7 +174,7 @@ describe("captureException", () => {
     expect(() => client.captureException(new Error("x"))).not.toThrow();
     expect(client.captureException(new Error("y"))).toBeUndefined();
     expect(error.mock.calls).toEqual([
-      ["[mothtrap] captureException failed: Error: bug in beforeSend"],
+      ["[mothtrap] beforeSend threw Error: bug in beforeSend, so the event is lost."],
     ]);
     error.mockRestore();
   });
@@ -430,7 +430,9 @@ describe("scope and user", () => {
     for (let i = 0; i < 3; i++) client.addBreadcrumb({ message: "private" });
     client.captureMessage("x");
     expect((await sentEvents(client, sent))[0]!.breadcrumbs).toBeUndefined();
-    expect(error.mock.calls).toEqual([["[mothtrap] addBreadcrumb failed: Error: bug in the hook"]]);
+    expect(error.mock.calls).toEqual([
+      ["[mothtrap] beforeBreadcrumb threw Error: bug in the hook, so the breadcrumb is lost."],
+    ]);
   });
 
   test("beforeBreadcrumb can drop a breadcrumb", async () => {

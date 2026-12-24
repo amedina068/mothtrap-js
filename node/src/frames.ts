@@ -6,6 +6,7 @@ import { cutString, type ExceptionValue, type Frame } from "@mothtrap/core";
 // A source file larger than this has no context lines.
 export const MAX_SOURCE_BYTES: number = 1024 * 1024;
 const MAX_CACHED_FILES = 50;
+// The source lines are most of the cost of a frame, so an event has them for few frames.
 const MAX_CONTEXT_FRAMES = 50;
 // The scrubber reads more of a line than the event gets. Else it misses a secret at the cut.
 const MAX_LINE_READ = 8192;
@@ -122,6 +123,8 @@ export function scrubText(text: string): string {
 export interface FrameOptions {
   projectRoot: string;
   contextLines: number;
+  /** The newest in-app frames of each exception that get their source lines. */
+  contextFrames: number;
   inAppInclude: string[];
   inAppExclude: string[];
   scrub: boolean;
@@ -164,6 +167,7 @@ export function prepareFrames(
 ): void {
   let read = 0;
   for (const exception of exceptions) {
+    let left = options.contextFrames;
     for (const frame of exception.frames ?? []) {
       if (!frame.abs_path) continue;
       const path = framePath(frame.abs_path);
@@ -175,7 +179,13 @@ export function prepareFrames(
       }
       const inApp = explicitInApp(path, options);
       if (inApp !== undefined) frame.in_app = inApp;
-      if ((inApp ?? isInApp(path)) && isAbsolute(path) && frame.line && read < MAX_CONTEXT_FRAMES) {
+      if (
+        (inApp ?? isInApp(path)) &&
+        isAbsolute(path) &&
+        frame.line &&
+        read < MAX_CONTEXT_FRAMES &&
+        left-- > 0
+      ) {
         read++;
         const context = reader.context(path, frame.line, options.contextLines);
         if (context) frame.context = cleanContext(context, options.scrub);

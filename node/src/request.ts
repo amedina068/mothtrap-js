@@ -12,9 +12,13 @@ import {
   normalizeMap,
   type RequestData,
   scrubbed,
+  sendAll,
   type Trace,
+  textOf,
 } from "@mothtrap/core";
 import type { RequestBodyPolicy } from "./types";
+
+const PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY/;
 
 // The headers that the SDK sends by default.
 export const DEFAULT_HEADERS: string[] = [
@@ -145,7 +149,8 @@ export function bodyData(
   options: RequestOptions,
 ): Pick<RequestData, "body" | "body_omitted"> {
   const policy = options.requestBody;
-  if (policy === "never") return { body_omitted: "policy" };
+  // Another value, for example true, is not a policy. It sends no body.
+  if (policy !== "small" && policy !== "always") return { body_omitted: "policy" };
   const limit = policy === "small" ? SMALL_BODY_BYTES : LARGE_BODY_BYTES;
   const type = headerValue(req.headers["content-type"])?.toLowerCase() ?? "";
   const length = Number(headerValue(req.headers["content-length"]) ?? 0);
@@ -171,10 +176,15 @@ export function bodyData(
     }
   }
   if (typeof body === "string" && form) body = new URLSearchParams(body);
-  // A text has no keys to filter, so one sensitive word hides all of it.
-  const verdict = typeof body === "string" ? options.rule(body) : 0;
-  if (verdict === 1) return { body: "[Filtered]" };
-  return { body: normalize(body, options.rule, false, verdict === 2) };
+  const scrub = options.rule !== sendAll;
+  // A text has no keys to filter, so one sensitive word hides all of it. A private
+  // key can be in many strings, for example one string for each line.
+  if (
+    scrub &&
+    (typeof body === "string" ? options.rule(body) === 1 : PRIVATE_KEY.test(textOf(body, sendAll)))
+  )
+    return { body: "[Filtered]" };
+  return { body: normalize(body, options.rule, false, scrub) };
 }
 
 // Reads the W3C traceparent header into the trace object of the event.

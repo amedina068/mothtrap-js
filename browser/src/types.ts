@@ -45,7 +45,7 @@ export interface Options extends BaseOptions {
   denyUrls?: (string | RegExp)[];
   /**
    * Drop the usual noise: "ResizeObserver loop", "Script error." with no file, and
-   * the errors of browser extensions. Default: true.
+   * the errors with all their URLs in a browser extension. Default: true.
    */
   defaultIgnores?: boolean;
   /** The most events that the page sends in one hour. Default: 100. */

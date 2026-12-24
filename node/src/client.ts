@@ -13,13 +13,13 @@ import {
   type ExceptionValue,
   fetchSend,
   forkScope,
-  hideSecrets,
   keyProblem,
   type Level,
+  listOf,
   type MothtrapEvent,
   type Scope,
   type Send,
-  sendAll,
+  safeText,
   type User,
 } from "@mothtrap/core";
 import { watchConsole, watchHttp } from "./breadcrumbs";
@@ -31,7 +31,7 @@ import { routeName } from "./route";
 import { httpSend } from "./send";
 import { type Events, findServer, makeRoom, watchRequests, watchServers } from "./server";
 import { NodeTransport } from "./transport";
-import type { NodeOptions } from "./types";
+import type { NodeBreadcrumbOptions, NodeOptions } from "./types";
 import { urlProblem } from "./url";
 import { PROTOCOL_VERSION, SDK_VERSION } from "./version";
 
@@ -84,13 +84,22 @@ export function switches(options: NodeOptions): Pick<NodeOptions, "enabled" | "d
   };
 }
 
-// The options with the values of the environment variables.
+const texts = (option: unknown): string[] => listOf(option).map(safeText);
+
+// The options with the values of the environment variables. A JavaScript app can give a
+// value with a wrong type. It has the effect of the default.
 function resolve(options: NodeOptions, old: string[]): NodeOptions {
   const out = { ...options, ...switches(options) };
+  const lines = out.contextLines;
+  out.contextLines = typeof lines === "number" ? Math.max(0, Math.min(5, lines || 0)) : 5;
+  out.inAppInclude = texts(out.inAppInclude);
+  out.inAppExclude = texts(out.inAppExclude);
+  out.requestHeaders = texts(out.requestHeaders);
   const url = out.url ?? env("URL", old);
   const key = out.key ?? env("KEY", old);
   const release = out.release ?? env("RELEASE", old);
-  if (url) out.url = url;
+  // The app can give an object URL.
+  if (url) out.url = safeText(url);
   if (key) out.key = key;
   if (release) out.release = release;
   out.environment ??= env("ENVIRONMENT", old) ?? (process.env.NODE_ENV || "production");
@@ -147,15 +156,20 @@ export class NodeClient extends BaseClient<NodeOptions> {
   constructor(options: NodeOptions) {
     const old: string[] = [];
     const resolved = resolve(options, old);
-    const sdk = resolved.sdk ?? {
-      name: "mothtrap.javascript.node",
-      version: SDK_VERSION,
-      packages: [{ name: "npm:@mothtrap/node", version: SDK_VERSION }],
-    };
+    const sdk = resolved.sdk?.name
+      ? resolved.sdk
+      : {
+          name: "mothtrap.javascript.node",
+          version: SDK_VERSION,
+          packages: [{ name: "npm:@mothtrap/node", version: SDK_VERSION }],
+        };
     const url = resolved.url ?? "";
     super(resolved, (log, warn) => {
       const endpoint = `${url.replace(/\/+$/, "")}/api/ingest/v1/batch`;
-      const base = resolved.fetch ? fetchSend(resolved.fetch, endpoint) : httpSend(endpoint);
+      const base =
+        typeof resolved.fetch === "function"
+          ? fetchSend(resolved.fetch, endpoint)
+          : httpSend(endpoint);
       const send: Send = async (...request) => {
         const answer = await base(...request);
         this?.debug(`the server answered ${answer.status}.`);
@@ -244,14 +258,11 @@ export class NodeClient extends BaseClient<NodeOptions> {
   private watchBreadcrumbs(): void {
     const { breadcrumbs } = this.options;
     if (breadcrumbs === false) return;
-    const { console: methods, http } = typeof breadcrumbs === "object" ? breadcrumbs : {};
+    const { console: methods, http } = Object(breadcrumbs) as NodeBreadcrumbOptions;
     this.cleanups.push(
       watchConsole(consoleMethods(methods), (method, args) => {
         const scope = this.crumbScope();
-        if (!scope) return;
-        const crumb = consoleCrumb(method, args, this.rule);
-        if (this.rule !== sendAll) crumb.message = hideSecrets(crumb.message!);
-        this.record(crumb, scope, true);
+        if (scope) this.record(consoleCrumb(method, args, this.rule), scope, true);
       }),
     );
     if (http !== false) {
@@ -265,9 +276,10 @@ export class NodeClient extends BaseClient<NodeOptions> {
     }
   }
 
-  // The scope for an automatic breadcrumb. A server has none outside of a request.
+  // The scope for an automatic breadcrumb: a request or withScope(). The scope of the
+  // process is for all the jobs, so it would give the data of one job to the next one.
   private crumbScope(): NodeScope | undefined {
-    return this.enabled && (this.store || !this.isServer()) ? this.current() : undefined;
+    return this.enabled ? this.store : undefined;
   }
 
   /** The last flush before the process ends: no retry, and no wait during an outage pause. */
@@ -461,13 +473,16 @@ export class NodeClient extends BaseClient<NodeOptions> {
   }
 
   protected override prepare(exceptions: ExceptionValue[]): void {
+    const { projectRoot } = this.options;
     prepareFrames(
       exceptions,
       {
-        projectRoot: this.options.projectRoot ?? process.cwd(),
-        contextLines: Math.max(0, Math.min(5, this.options.contextLines ?? 5)),
-        inAppInclude: this.options.inAppInclude ?? [],
-        inAppExclude: this.options.inAppExclude ?? [],
+        projectRoot: typeof projectRoot === "string" ? projectRoot : process.cwd(),
+        contextLines: this.options.contextLines!,
+        // The SDK can raise the limit of the app. This does not raise the cost of an error.
+        contextFrames: this.raised === Error.stackTraceLimit ? 10 : Error.stackTraceLimit,
+        inAppInclude: this.options.inAppInclude!,
+        inAppExclude: this.options.inAppExclude!,
         scrub: this.options.scrub !== false,
       },
       this.reader,
@@ -490,7 +505,7 @@ export class NodeClient extends BaseClient<NodeOptions> {
   protected override extend(event: MothtrapEvent, scope: Scope): void {
     const options = this.options;
     const name = options.serverName === undefined ? hostname() : options.serverName;
-    if (name) event.server_name = cutString(name, 256);
+    if (name) event.server_name = cutString(safeText(name), 256);
     const req = (scope as NodeScope).held?.request;
     if (!req) {
       // The app uses no wrapper, so the event of a request has no request data.
