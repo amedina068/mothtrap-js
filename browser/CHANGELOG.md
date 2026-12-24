@@ -4,6 +4,40 @@ All notable changes to `@rustybar/browser` are in this file. The format is based
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-24
+
+### Changed
+
+- The SDK drops the usual noise by default: `ResizeObserver loop` messages, `Script error.` with no file, and errors with all their URLs in a browser extension. To send these errors as before, set `defaultIgnores: false`. An app that runs in a browser extension must set it.
+- `init` sets `Error.stackTraceLimit` to 50, if its value is a smaller number. The events have more frames, so Mothtrap can make new issues for some errors. To keep the old limit, set `stackTraceLimit: false`.
+- A string that the page throws has a frame with its file and its line. Mothtrap can make new issues for these errors.
+- `scrub` does not filter these usual names any more: `author` (also with an ending, for example `authors` or `authority`), `boarding_pass`, and `token` or `session` before `count`, `limit`, `lifetime`, `minutes` or `seconds`.
+- `scrub` filters more names: `passcode`, `access_code`, `otp_code`, `pin_code`, `security_code`, `verification_code`, `recovery_code`, `license_key`, `credential`, `jwt`, `bearer`, `dsn`, `sid`, `sessid`, `sig`, `clave` and `contrasena`. In a URL, it also filters `key`.
+- If a pattern of an option is not valid, the SDK writes one line at the start and ignores this pattern. An empty text is valid only in `allowUrls`, where it matches each URL as before.
+- An option with a wrong type cannot turn the SDK off. The SDK writes one line, or uses the default.
+- A console breadcrumb has at most 1,024 characters.
+- If the events do not fit in one request when the page goes away, each event keeps only its 10 newest frames.
+- Some log lines have a shorter text.
+- The build is 1.5 KiB larger (gzip). Its budget is now 12.5 KiB.
+
+### Added
+
+- `ignoreTransactions` drops the events of a transaction, for example `/preview/*`.
+- `minLevel` drops the events with a lower level.
+- `tags` gives tags to each event.
+- `scrubAllow` gives the exact names of keys that `scrub` does not filter.
+- `sendErrorProperties` sends all the own fields of an error.
+- `debug` writes one line for each event that does not go out, with the cause. It also writes a line when `enabled` is `false`.
+- The context `exception` has the fields `code`, `errno`, `syscall`, `status` and `statusCode` of an error, when the value is short.
+- `setUser` keeps the fields that the protocol does not have, for example `plan`. They go into `user.data`. Before, they were lost. The fields with personal data have their own rules: see "Choose what to report" in the README.
+
+### Fixed
+
+- `allowUrls` and `denyUrls` use the newest frame that has a URL. Before, an error in `JSON.parse` or in a `Promise` was not in the filter, because its newest frame has no URL. Thus these options can now drop such an error.
+- An event of more than 1 MiB first loses the data that the SDK adds by itself, and then `extra`. Before, it lost `extra` first.
+- The SDK makes a safe event id also on a page with no HTTPS.
+- A log line of the SDK cannot start itself again, when the console of the app captures an event.
+
 ## [0.6.0] - 2026-12-24
 
 ### Added

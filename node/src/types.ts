@@ -1,10 +1,11 @@
-import type { BaseOptions } from "@mothtrap/core";
+import type { BaseOptions, ConsoleLevel } from "@mothtrap/core";
 
 export type {
   BaseOptions,
   Breadcrumb,
   BreadcrumbType,
   CaptureContext,
+  ConsoleLevel,
   EventHint,
   ExceptionValue,
   Frame,
@@ -32,7 +33,21 @@ export type RequestBodyPolicy = "never" | "small" | "always";
  */
 export type ExitMode = "node" | "always" | "never";
 
+/** The automatic breadcrumbs of a process. Each one is on by default. */
+export interface NodeBreadcrumbOptions {
+  /** The console methods that make breadcrumbs. true is all of them. Default: ["warn", "error"]. */
+  console?: boolean | ConsoleLevel[];
+  /** The outgoing requests of node:http, node:https and fetch. Default: true. */
+  http?: boolean;
+}
+
 export interface NodeOptions extends BaseOptions {
+  /** Default: MOTHTRAP_ENABLED, else true. */
+  enabled?: boolean;
+  /** Log each send, and each event that does not go out, to the console. Default: MOTHTRAP_DEBUG, else false. */
+  debug?: boolean;
+  /** The automatic breadcrumbs, only inside a request or withScope. false turns all of them off. */
+  breadcrumbs?: boolean | NodeBreadcrumbOptions;
   /** The base URL of the Mothtrap instance. Default: MOTHTRAP_URL. */
   url?: string;
   /** The server key of the project (mts_..., or rbs_... from an older server). Default: MOTHTRAP_KEY. */
@@ -59,7 +74,7 @@ export interface NodeOptions extends BaseOptions {
   inAppInclude?: string[];
   /** Path prefixes. A frame that matches gets in_app false. */
   inAppExclude?: string[];
-  /** The source lines before and after each frame line, from 0 to 5. Default: 5. */
+  /** The source lines before and after each frame line, from 0 to 5, for the 10 newest in-app frames. Default: 5. */
   contextLines?: number;
   /** The request body policy. Default: "never". */
   requestBody?: RequestBodyPolicy;
@@ -67,6 +82,4 @@ export interface NodeOptions extends BaseOptions {
   requestHeaders?: string[];
   /** Compress a body larger than 1 KiB with gzip. Default: true. */
   compress?: boolean;
-  /** Log each send and each dropped event to the console. Default: false. */
-  debug?: boolean;
 }

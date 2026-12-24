@@ -1,10 +1,11 @@
-import type { BaseOptions } from "@mothtrap/core";
+import type { BaseOptions, ConsoleLevel } from "@mothtrap/core";
 
 export type {
   BaseOptions,
   Breadcrumb,
   BreadcrumbType,
   CaptureContext,
+  ConsoleLevel,
   EventHint,
   ExceptionValue,
   Frame,
@@ -16,8 +17,6 @@ export type {
   Trace,
   User,
 } from "@mothtrap/core";
-
-export type ConsoleLevel = "debug" | "info" | "log" | "warn" | "error";
 
 export interface BreadcrumbOptions {
   /** true, false, or the console methods to record. Default: ["warn", "error"]. */
@@ -40,10 +39,15 @@ export interface Options extends BaseOptions {
   key: string;
   /** Ask the server to fill user.ip_address from the client address. Default: false. */
   sendUserIp?: boolean;
-  /** Send an error only when the URL of its newest frame matches. */
+  /** Send an error only when the URL of its newest frame with a URL matches. */
   allowUrls?: (string | RegExp)[];
-  /** Drop an error when the URL of its newest frame matches. */
+  /** Drop an error when the URL of its newest frame with a URL matches. */
   denyUrls?: (string | RegExp)[];
+  /**
+   * Drop the usual noise: "ResizeObserver loop", "Script error." with no file, and
+   * the errors with all their URLs in a browser extension. Default: true.
+   */
+  defaultIgnores?: boolean;
   /** The most events that the page sends in one hour. Default: 100. */
   maxEventsPerPage?: number;
   /** Compress with gzip. This adds a preflight. Default: false. */

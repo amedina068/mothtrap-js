@@ -6,15 +6,19 @@ import type { IncomingHttpHeaders } from "node:http";
 import {
   bareUrl,
   cutString,
-  isSensitiveKey,
-  isSensitiveParam,
   isUrl,
+  type KeyRule,
   normalize,
   normalizeMap,
   type RequestData,
+  scrubbed,
+  sendAll,
   type Trace,
+  textOf,
 } from "@mothtrap/core";
 import type { RequestBodyPolicy } from "./types";
+
+const PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY/;
 
 // The headers that the SDK sends by default.
 export const DEFAULT_HEADERS: string[] = [
@@ -62,7 +66,7 @@ export interface RequestOptions {
   requestBody: RequestBodyPolicy;
   requestHeaders: string[];
   sendUserIp: boolean;
-  scrub: boolean;
+  rule: KeyRule;
 }
 
 export interface CollectedRequest {
@@ -108,15 +112,15 @@ export function filterHeaders(
     out[headerCase(lower)] = cutString(url ? bareUrl(value) : value, 1024);
   }
   // The key rule comes last, so it wins.
-  return (normalizeMap(out, options.scrub) as Record<string, string> | undefined) ?? {};
+  return (normalizeMap(out, options.rule) as Record<string, string> | undefined) ?? {};
 }
 
 // The query as an object. A repeated key gives a list.
-export function queryData(search: string, scrub: boolean): Record<string, string | string[]> {
+export function queryData(search: string, rule: KeyRule): Record<string, string | string[]> {
   const out: Record<string, string | string[]> = {};
   let count = 0;
   for (const [key, value] of new URLSearchParams(search)) {
-    const text = scrub && isSensitiveParam(key) ? "[Filtered]" : cutString(value, 1024);
+    const text = cutString(scrubbed(rule, key, value, true), 1024);
     const before = out[key];
     if (before === undefined) {
       if (count++ >= MAX_QUERY_KEYS) break;
@@ -127,7 +131,7 @@ export function queryData(search: string, scrub: boolean): Record<string, string
       out[key] = [before, text];
     }
   }
-  return (normalizeMap(out, scrub) as Record<string, string | string[]> | undefined) ?? {};
+  return (normalizeMap(out, rule) as Record<string, string | string[]> | undefined) ?? {};
 }
 
 function byteSize(value: unknown): number {
@@ -145,7 +149,8 @@ export function bodyData(
   options: RequestOptions,
 ): Pick<RequestData, "body" | "body_omitted"> {
   const policy = options.requestBody;
-  if (policy === "never") return { body_omitted: "policy" };
+  // Another value, for example true, is not a policy. It sends no body.
+  if (policy !== "small" && policy !== "always") return { body_omitted: "policy" };
   const limit = policy === "small" ? SMALL_BODY_BYTES : LARGE_BODY_BYTES;
   const type = headerValue(req.headers["content-type"])?.toLowerCase() ?? "";
   const length = Number(headerValue(req.headers["content-length"]) ?? 0);
@@ -171,11 +176,15 @@ export function bodyData(
     }
   }
   if (typeof body === "string" && form) body = new URLSearchParams(body);
-  // A text has no keys to filter, so one sensitive word hides all of it.
-  if (typeof body === "string" && options.scrub && isSensitiveKey(body)) {
+  const scrub = options.rule !== sendAll;
+  // A text has no keys to filter, so one sensitive word hides all of it. A private
+  // key can be in many strings, for example one string for each line.
+  if (
+    scrub &&
+    (typeof body === "string" ? options.rule(body) === 1 : PRIVATE_KEY.test(textOf(body, sendAll)))
+  )
     return { body: "[Filtered]" };
-  }
-  return { body: normalize(body, options.scrub) };
+  return { body: normalize(body, options.rule, false, scrub) };
 }
 
 // Reads the W3C traceparent header into the trace object of the event.
@@ -221,7 +230,7 @@ export function collectRequest(req: RequestLike, options: RequestOptions): Colle
     // No query string and no fragment: they can hold tokens.
     url: cutString(`${scheme}://${host}${path || "/"}`, 2048),
   };
-  const query = queryData(search, options.scrub);
+  const query = queryData(search, options.rule);
   if (Object.keys(query).length > 0) request.query = query;
   const headers = filterHeaders(req.headers, options);
   if (Object.keys(headers).length > 0) request.headers = headers;

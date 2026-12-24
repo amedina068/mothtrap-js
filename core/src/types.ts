@@ -1,6 +1,9 @@
 /** The levels of protocol v1 (PROTOCOL.md, section 10). */
 export type Level = "debug" | "info" | "warning" | "error" | "critical" | "fatal";
 
+/** A method of the console that makes breadcrumbs. */
+export type ConsoleLevel = "debug" | "info" | "log" | "warn" | "error";
+
 export interface Frame {
   function?: string;
   file?: string;
@@ -53,6 +56,8 @@ export interface User {
   name?: string;
   ip_address?: string;
   data?: Record<string, unknown>;
+  /** Each other field goes into `data`. */
+  [field: string]: any;
 }
 
 /** The request of the event (PROTOCOL.md, section 10, "request"). */
@@ -104,6 +109,8 @@ export interface CaptureContext {
   mechanism?: Mechanism;
   /** For captureMessage: the values of the {placeholders} of the template. */
   params?: Record<string, unknown>;
+  /** The stack of a thrown value that is not an Error. @internal */
+  stack?: string;
 }
 
 export interface EventHint {
@@ -128,6 +135,21 @@ export interface BaseOptions {
   beforeBreadcrumb?: (breadcrumb: Breadcrumb) => Breadcrumb | null | undefined;
   /** Drop an error when its "Type: message" contains the string or matches the pattern. */
   ignoreErrors?: (string | RegExp)[];
+  /** Drop the events of a transaction. A string is the full name, and * in it is each text. */
+  ignoreTransactions?: (string | RegExp)[];
+  /** Drop the events with a lower level. Default: none. */
+  minLevel?: Level;
+  /** Write one line to the console for each event that does not go out, with the cause. Default: false. */
+  debug?: boolean;
+  /** Tags for each event. A tag of a scope or of a capture wins. */
+  tags?: Record<string, string | undefined>;
+  /** Send the own fields of an error in contexts.exception, but no request, response, header or body. Default: false. */
+  sendErrorProperties?: boolean;
+  /**
+   * The most frames of a stack. The SDK sets Error.stackTraceLimit when its value
+   * is a smaller number. false changes nothing. Default: 50 in a browser, 20 in Node.
+   */
+  stackTraceLimit?: number | false;
   /** Default: 50. Maximum: 100. */
   maxBreadcrumbs?: number;
   /** Send the IP address of the user. Default: false. */
@@ -157,6 +179,8 @@ export interface BaseOptions {
   maxQueueBytes?: number;
   /** Replace the values of sensitive keys with [Filtered]. Default: true. */
   scrub?: boolean;
+  /** Key names that the scrub does not filter. The comparison ignores upper case, - and _. */
+  scrubAllow?: string[];
   /** A function that sends the requests. Default: the global fetch in a browser, node:http in Node. */
   fetch?: typeof fetch;
   /** Used by framework packages, for example @mothtrap/vue. */

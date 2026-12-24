@@ -26,6 +26,6 @@ test("in a worker, init writes one line and sends nothing", async () => {
   expect(error).not.toHaveBeenCalled();
   expect(Mothtrap.init(options)).toBeUndefined();
   expect(error).toHaveBeenCalledTimes(1);
-  expect(error.mock.calls[0]![0]).toContain("does not run in a worker");
+  expect(error.mock.calls[0]![0]).toContain("sends nothing in a worker");
   vi.unstubAllGlobals();
 });

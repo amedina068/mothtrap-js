@@ -3,58 +3,41 @@
 
 import {
   bareUrl,
-  compact,
-  cutString,
+  consoleCrumb,
+  consoleMethods,
   type Frame,
-  isSensitiveParam,
-  normalize,
+  httpCrumb,
+  type KeyRule,
+  scrubbed,
+  sendAll,
 } from "@mothtrap/core";
-import type { Breadcrumb, BreadcrumbOptions, ConsoleLevel, Level } from "./types";
+import type { Breadcrumb, BreadcrumbOptions } from "./types";
 
 type Add = (breadcrumb: Breadcrumb) => void;
-
-const CONSOLE_LEVELS: Record<ConsoleLevel, Level> = {
-  debug: "debug",
-  info: "info",
-  log: "info",
-  warn: "warning",
-  error: "error",
-};
-
-/** One console argument as text. Objects get the budget and the scrub first. */
-function text(value: unknown, scrub: boolean): string {
-  if (typeof value === "string") return cutString(value);
-  if (value instanceof Error) return cutString(`${value.name}: ${value.message}`);
-  try {
-    return JSON.stringify(normalize(value, scrub, true)) ?? String(value);
-  } catch {
-    return "[Unserializable]";
-  }
-}
 
 /**
  * The URL of an HTTP breadcrumb: no user info and no fragment. The query only
  * with the option urlQuery, and with [Filtered] for the sensitive parameters.
  */
-export function cleanUrl(raw: string, keepQuery?: boolean, scrub?: boolean): string {
+export function cleanUrl(raw: string, keepQuery?: boolean, rule: KeyRule = sendAll): string {
   try {
-    const url = new URL(raw, typeof location === "undefined" ? undefined : location.href);
+    const url = new URL(raw, location.href);
     url.username = url.password = url.hash = "";
     if (!keepQuery) url.search = "";
-    else if (scrub) {
-      for (const key of new Set(url.searchParams.keys())) {
-        if (isSensitiveParam(key)) url.searchParams.set(key, "[Filtered]");
+    else {
+      const params = url.searchParams;
+      for (const key of new Set(params.keys())) {
+        // set() removes the other values of the key, so call it only for a change.
+        for (const value of params.getAll(key)) {
+          const clean = scrubbed(rule, key, value, true);
+          if (clean !== value) params.set(key, clean);
+        }
       }
     }
     return url.href;
   } catch {
     return bareUrl(raw);
   }
-}
-
-function httpLevel(status: number | undefined): Level {
-  if (status === undefined || status >= 500) return "error";
-  return status >= 400 ? "warning" : "info";
 }
 
 /** A short CSS selector of an element: at most 3 levels, no text. */
@@ -88,16 +71,11 @@ export function instrument(
   add: Add,
   options: BreadcrumbOptions,
   isOwnUrl: (url: string) => boolean,
-  scrub: boolean,
+  rule: KeyRule,
 ): () => void {
-  const clean = (raw: unknown) => cleanUrl(String(raw), options.urlQuery, scrub);
+  const clean = (raw: unknown) => cleanUrl(String(raw), options.urlQuery, rule);
   const http = (category: string, request: { method: string; url: string }, status?: number) =>
-    add({
-      type: "http",
-      category,
-      level: httpLevel(status),
-      data: compact({ ...request, status_code: status }),
-    });
+    add(httpCrumb(category, request, status));
   const undo: (() => void)[] = [];
   // When it is false, a wrapper only calls the original function.
   let active = false;
@@ -116,28 +94,15 @@ export function instrument(
     });
   };
 
-  const consoleOption = options.console ?? ["warn", "error"];
-  const consoleLevels: ConsoleLevel[] =
-    consoleOption === true ? (Object.keys(CONSOLE_LEVELS) as ConsoleLevel[]) : consoleOption || [];
   // A value or a hook of the app can log again while the SDK reads it.
   let reading = false;
-  for (const method of consoleLevels) {
+  for (const method of consoleMethods(options.console)) {
     patch(console, method, (original) => ({
       mothtrapWrapper(this: unknown, ...args: unknown[]) {
         if (active && !reading) {
           reading = true;
           try {
-            add({
-              type: "debug",
-              category: "console",
-              level: CONSOLE_LEVELS[method],
-              message: cutString(
-                args
-                  .slice(0, 20)
-                  .map((arg) => text(arg, scrub))
-                  .join(" "),
-              ),
-            });
+            add(consoleCrumb(method, args, rule));
           } catch {
             // A breadcrumb never breaks the console.
           }
@@ -148,14 +113,14 @@ export function instrument(
     }));
   }
 
-  if (options.fetch !== false && typeof fetch === "function") {
+  if (options.fetch !== false) {
     patch(globalThis, "fetch", (original) => ({
       mothtrapWrapper(this: unknown, input: RequestInfo | URL, init?: RequestInit) {
         const result = (original as typeof fetch).call(this, input, init);
         if (!active) return result;
         // A fault here never changes the result of the app.
         try {
-          const request = typeof Request !== "undefined" && input instanceof Request;
+          const request = input instanceof Request;
           const url = clean(request ? (input as Request).url : input);
           if (isOwnUrl(url)) return result;
           const method = String(
@@ -207,7 +172,7 @@ export function instrument(
     }));
   }
 
-  if (options.navigation !== false && typeof history !== "undefined") {
+  if (options.navigation !== false) {
     let from = location.pathname;
     const navigate = () => {
       const to = location.pathname;
@@ -227,7 +192,7 @@ export function instrument(
     undo.push(() => removeEventListener("popstate", navigate));
   }
 
-  if (options.clicks !== false && typeof document !== "undefined") {
+  if (options.clicks !== false) {
     const onClick = (event: Event) => {
       const target = event.target instanceof Element ? event.target : null;
       if (target) add({ type: "user", category: "ui.click", message: selector(target) });

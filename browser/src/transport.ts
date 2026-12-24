@@ -7,6 +7,7 @@
 
 import {
   byteLength,
+  cutFrames,
   fetchSend,
   type Item,
   later,
@@ -25,19 +26,14 @@ const TEXT = "text/plain;charset=UTF-8";
 const KEEPALIVE_BYTES = 30 * 1024;
 const KEEPALIVE_TIMEOUT_MS = 3000;
 
+const FIXES: Record<string, string> = {
+  origin_not_allowed: "Add it to the allowed origins on the Keys page.",
+  unknown_version: "The server is older than v0.4.0.",
+};
+
 function refused(status: number, code: string): string {
-  if (code === "origin_not_allowed") {
-    const origin = globalThis.location?.origin;
-    const page = origin ? `the origin ${origin}` : "the origin of this page";
-    return `The server refused ${page} (${status} ${code}). The SDK sends nothing more. Add this origin to the allowed origins of the browser key on the Keys page of Mothtrap.`;
-  }
-  const fix =
-    code === "server_key_in_browser"
-      ? " Use the browser key (mtp_ or rbp_) in the front end, not the server key."
-      : code === "unknown_version"
-        ? " The server is older than v0.4.0."
-        : " Copy the current browser key from the Keys page of the project.";
-  return `The server refused the key (${status} ${code || "no code"}). The SDK sends nothing more.${fix}`;
+  const what = code === "origin_not_allowed" ? `the origin ${location.origin}` : "the key";
+  return `The server refused ${what} (${status} ${code || "no code"}). The SDK sends nothing more. ${FIXES[code] ?? "Copy the current browser key from the Keys page."}`;
 }
 
 function gzip(body: string): Promise<ArrayBuffer> {
@@ -46,16 +42,27 @@ function gzip(body: string): Promise<ArrayBuffer> {
 }
 
 /**
- * The event as it is, or with fewer breadcrumbs when it is too large. The
- * newest breadcrumbs stay, and half of the space stays free for older events.
- * Returns undefined when the event does not fit with no breadcrumbs.
+ * The event as it is, or its light form when it is too large or when the queue is
+ * crowded. The light form has only the data of the app and 10 frames for each
+ * exception. If it is still too large, it loses its oldest breadcrumbs, and half of
+ * the space stays free for older events. Returns undefined when the event does not
+ * fit with no breadcrumbs.
  */
-function fit(item: Item, space: number): Item | undefined {
-  if (item.size <= space) return item;
+function fit(item: Item, space: number, crowded: boolean): Item | undefined {
+  if (item.size <= space && !crowded) return item;
+  // A copy. The app can change its own objects after the capture.
   const event = JSON.parse(item.json);
+  item.lighten?.(event);
+  cutFrames(event, 10);
+  const make = (): Item => {
+    const json = JSON.stringify(event);
+    return { ...item, json, size: byteLength(json) };
+  };
+  const light = make();
+  if (light.size <= space) return light;
   const all: unknown[] = [].concat(event.breadcrumbs ?? []);
   event.breadcrumbs = [];
-  let left = space - byteLength(JSON.stringify(event));
+  let left = space - make().size;
   if (left < 0) return undefined;
   while (all.length) {
     const crumb = all.pop();
@@ -63,8 +70,7 @@ function fit(item: Item, space: number): Item | undefined {
     if (left < space / 2) break;
     event.breadcrumbs.unshift(crumb);
   }
-  const json = JSON.stringify(event);
-  return { ...item, json, size: byteLength(json) };
+  return make();
 }
 
 export interface BrowserTransportOptions
@@ -120,9 +126,10 @@ export class BrowserTransport extends Transport {
     // The events of this request, and the same events in the form that fits.
     const moved: Item[] = [];
     const items: Item[] = [];
+    const crowded = sizeOf(this.queue) + 100 * this.queue.length > this.space;
     try {
       for (let n = this.queue.length; n-- && items.length < 100; ) {
-        const item = fit(this.queue[n]!, this.space - 100);
+        const item = fit(this.queue[n]!, this.space - 100, crowded);
         if (!item) continue;
         items.unshift(item);
         this.space -= item.size + 100;
@@ -157,7 +164,7 @@ export class BrowserTransport extends Transport {
     this.away = this.away.filter((item) => !moved.includes(item));
     if (result?.next === "done") return;
     if (this.disabled || this.paused || this.closed) {
-      this.dropped += moved.length;
+      this.lose(moved.length);
       return;
     }
     this.queue.unshift(...moved);

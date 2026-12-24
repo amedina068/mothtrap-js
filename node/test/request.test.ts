@@ -1,11 +1,13 @@
 // The privacy rules of the request data, with no server.
+
+import { keyRule, sendAll } from "@mothtrap/core";
 import { describe, expect, test } from "vitest";
 import { collectRequest, type RequestLike } from "../src/request";
 
 const collect = (request: Partial<RequestLike>, options = {}) =>
   collectRequest(
     { headers: {}, ...request },
-    { requestBody: "always", requestHeaders: [], sendUserIp: false, scrub: true, ...options },
+    { requestBody: "always", requestHeaders: [], sendUserIp: false, rule: keyRule(), ...options },
   ).request;
 
 describe("a body that is a text", () => {
@@ -32,7 +34,7 @@ describe("a body that is a text", () => {
   });
 
   test("scrub: false sends the text as it is", () => {
-    expect(body("text/plain", "password=hunter2", { scrub: false })).toBe("password=hunter2");
+    expect(body("text/plain", "password=hunter2", { rule: sendAll })).toBe("password=hunter2");
   });
 });
 
@@ -42,7 +44,7 @@ describe("a header that holds a URL", () => {
 
   test("it has no query string, no fragment and no user info", () => {
     const url = "https://user:hunter2@shop.example.com/reset?token=hunter2#hunter2";
-    for (const scrub of [true, false]) {
+    for (const rule of [keyRule(), sendAll]) {
       expect(
         headers(
           {
@@ -53,7 +55,7 @@ describe("a header that holds a URL", () => {
             "x-original-url": "/reset?token=hunter2",
             "content-location": "//user:hunter2@shop.example.com/a",
           },
-          { scrub },
+          { rule },
         ),
       ).toEqual({
         Referer: "https://shop.example.com/reset",
@@ -104,5 +106,34 @@ describe("a header that holds a URL", () => {
       "User-Agent": agent,
       Accept: "text/html;q=0.9",
     });
+  });
+});
+
+describe("the value rules in a JSON body", () => {
+  const token = "sk_live_abcdefghijkl1234";
+  const pem = ["-----BEGIN RSA PRIVATE KEY-----", "MIIEow", "-----END RSA PRIVATE KEY-----"];
+  const cases: [string, unknown][] = [
+    ["a card number as a number", { note: 4242424242424242 }],
+    ["a card number in a text", { note: "card 4242 4242 4242 4242" }],
+    ["a token in a list", [{ note: [token] }]],
+    ["a token as a key", { [token]: 1 }],
+    ["a private key in many strings", { lines: pem }],
+    ["a private key in one string", { note: pem.join("\n") }],
+  ];
+  const headers = { "content-type": "application/json" };
+  test.each(cases)("%s is filtered, also when the body is a text", (_, body) => {
+    const text = JSON.stringify(body);
+    const sent = [body, text, Buffer.from(text)].map((value) => collect({ headers, body: value }));
+    for (const { body: out } of sent) {
+      expect(JSON.stringify(out)).toContain("[Filtered]");
+      expect(JSON.stringify(out)).not.toMatch(/4242|sk_live|MIIE/);
+      expect(out).toEqual(sent[0]!.body);
+    }
+    // The app turned the rules off.
+    expect(collect({ headers, body: text }, { rule: sendAll }).body).toEqual(body);
+  });
+  test("a usual body does not change", () => {
+    const body = { id: 1734567890123, note: "a", items: [{ sku: "X-1", total: 99.5 }] };
+    expect(collect({ headers, body: JSON.stringify(body) }).body).toEqual(body);
   });
 });

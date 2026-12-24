@@ -17,12 +17,14 @@ export function init(options: Options): Client | undefined {
   const page = typeof window !== "undefined" && typeof document !== "undefined";
   // Only a web worker and a service worker have this function. A server has no line.
   const worker = "importScripts" in globalThis;
-  if (options?.enabled === false || !(page || worker)) return undefined;
+  if (options?.enabled === false || !(page || worker)) {
+    if (page && options.debug)
+      console.log("[mothtrap] debug: the SDK sends nothing. The cause is enabled: false.");
+    return undefined;
+  }
   if (!page || !options?.url || !options.key) {
     console.error(
-      page
-        ? "[mothtrap] The SDK has no URL or no key, so it sends nothing. Set the url and key options."
-        : "[mothtrap] The SDK does not run in a worker, so it sends nothing. Send the errors to the page.",
+      `[mothtrap] The SDK sends nothing${page ? ", because it has no URL or no key. Set the url and key options." : " in a worker. Send the errors to the page."}`,
     );
     return undefined;
   }
@@ -87,13 +89,13 @@ export function setTransaction(name: string | null): void {
 }
 
 /** Sends the queue now. Resolves true when nothing waits to send. */
-export function flush(timeoutMs?: number): Promise<boolean> {
-  return current ? current.flush(timeoutMs) : Promise.resolve(true);
+export async function flush(timeoutMs?: number): Promise<boolean> {
+  return current?.flush(timeoutMs) ?? true;
 }
 
 /** Sends the queue, then removes the handlers. */
 export async function close(timeoutMs?: number): Promise<boolean> {
   const client = current;
   current = undefined;
-  return client ? client.close(timeoutMs) : true;
+  return client?.close(timeoutMs) ?? true;
 }

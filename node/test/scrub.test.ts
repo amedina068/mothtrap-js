@@ -111,6 +111,7 @@ test("a secret that crosses the cut of a long line does not go out", () => {
         const options = {
           projectRoot: folder,
           contextLines: 1,
+          contextFrames: 10,
           inAppInclude: [],
           inAppExclude: [],
         };

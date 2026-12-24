@@ -1,5 +1,5 @@
 import { AsyncResource } from "node:async_hooks";
-import { BATCH_DELAY_MS, Transport, type TransportOptions } from "@mothtrap/core";
+import { BATCH_DELAY_MS, type Item, Transport, type TransportOptions } from "@mothtrap/core";
 
 // The wait of the first event after a quiet time.
 const FIRST_DELAY_MS = 100;
@@ -19,6 +19,11 @@ export class NodeTransport extends Transport {
         ? { compress: (body: string) => context.runInAsyncScope(compress, undefined, body) }
         : {}),
     });
+  }
+
+  // Only a page that closes needs the light form. It holds the event in memory.
+  override add({ lighten: _, ...item }: Item): boolean {
+    return super.add(item);
   }
 
   // The count of the lost events that a log line gave.
@@ -63,7 +68,7 @@ export class NodeTransport extends Transport {
   }
 
   // Why the transport refuses a new event now, for the option debug.
-  get refusal(): string {
+  override get refusal(): string {
     const wait = (until = 0) => Math.ceil((until - performance.now()) / 1000);
     const pause = wait(this.pausedUntil);
     if (pause > 0) return `an outage pause. It ends in ${pause} seconds`;

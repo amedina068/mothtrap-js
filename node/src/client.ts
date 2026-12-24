@@ -7,17 +7,22 @@ import {
   BaseClient,
   type Breadcrumb,
   type CaptureContext,
+  consoleCrumb,
+  consoleMethods,
   cutString,
   type ExceptionValue,
   fetchSend,
   forkScope,
   keyProblem,
   type Level,
+  listOf,
   type MothtrapEvent,
   type Scope,
   type Send,
+  safeText,
   type User,
 } from "@mothtrap/core";
+import { watchConsole, watchHttp } from "./breadcrumbs";
 import { NO_SCOPE } from "./fault";
 import { prepareFrames, SourceReader } from "./frames";
 import { installHandlers } from "./process";
@@ -26,7 +31,7 @@ import { routeName } from "./route";
 import { httpSend } from "./send";
 import { type Events, findServer, makeRoom, watchRequests, watchServers } from "./server";
 import { NodeTransport } from "./transport";
-import type { NodeOptions } from "./types";
+import type { NodeBreadcrumbOptions, NodeOptions } from "./types";
 import { urlProblem } from "./url";
 import { PROTOCOL_VERSION, SDK_VERSION } from "./version";
 
@@ -64,13 +69,37 @@ function env(name: string, old: string[]): string | undefined {
   return legacy || undefined;
 }
 
-// The options with the values of the environment variables.
+// Reads a variable that is true or false. Another value has no effect.
+function flag(name: string): boolean | undefined {
+  const value = process.env[`MOTHTRAP_${name}`]?.trim().toLowerCase() ?? "";
+  if (/^(1|true|yes|on)$/.test(value)) return true;
+  return /^(0|false|no|off)$/.test(value) ? false : undefined;
+}
+
+// The options enabled and debug, with the values of the environment variables.
+export function switches(options: NodeOptions): Pick<NodeOptions, "enabled" | "debug"> {
+  return {
+    enabled: options.enabled ?? flag("ENABLED") ?? true,
+    debug: options.debug ?? flag("DEBUG") ?? false,
+  };
+}
+
+const texts = (option: unknown): string[] => listOf(option).map(safeText);
+
+// The options with the values of the environment variables. A JavaScript app can give a
+// value with a wrong type. It has the effect of the default.
 function resolve(options: NodeOptions, old: string[]): NodeOptions {
-  const out = { ...options };
+  const out = { ...options, ...switches(options) };
+  const lines = out.contextLines;
+  out.contextLines = typeof lines === "number" ? Math.max(0, Math.min(5, lines || 0)) : 5;
+  out.inAppInclude = texts(out.inAppInclude);
+  out.inAppExclude = texts(out.inAppExclude);
+  out.requestHeaders = texts(out.requestHeaders);
   const url = out.url ?? env("URL", old);
   const key = out.key ?? env("KEY", old);
   const release = out.release ?? env("RELEASE", old);
-  if (url) out.url = url;
+  // The app can give an object URL.
+  if (url) out.url = safeText(url);
   if (key) out.key = key;
   if (release) out.release = release;
   out.environment ??= env("ENVIRONMENT", old) ?? (process.env.NODE_ENV || "production");
@@ -127,22 +156,25 @@ export class NodeClient extends BaseClient<NodeOptions> {
   constructor(options: NodeOptions) {
     const old: string[] = [];
     const resolved = resolve(options, old);
-    const sdk = resolved.sdk ?? {
-      name: "mothtrap.javascript.node",
-      version: SDK_VERSION,
-      packages: [{ name: "npm:@mothtrap/node", version: SDK_VERSION }],
-    };
+    const sdk = resolved.sdk?.name
+      ? resolved.sdk
+      : {
+          name: "mothtrap.javascript.node",
+          version: SDK_VERSION,
+          packages: [{ name: "npm:@mothtrap/node", version: SDK_VERSION }],
+        };
     const url = resolved.url ?? "";
     super(resolved, (log, warn) => {
       const endpoint = `${url.replace(/\/+$/, "")}/api/ingest/v1/batch`;
-      const base = resolved.fetch ? fetchSend(resolved.fetch, endpoint) : httpSend(endpoint);
-      const send: Send = resolved.debug
-        ? async (...request) => {
-            const answer = await base(...request);
-            console.debug(`[mothtrap] debug: the server answered ${answer.status}.`);
-            return answer;
-          }
-        : base;
+      const base =
+        typeof resolved.fetch === "function"
+          ? fetchSend(resolved.fetch, endpoint)
+          : httpSend(endpoint);
+      const send: Send = async (...request) => {
+        const answer = await base(...request);
+        this?.debug(`the server answered ${answer.status}.`);
+        return answer;
+      };
       return new NodeTransport({
         endpoint,
         headers: {
@@ -180,7 +212,7 @@ export class NodeClient extends BaseClient<NodeOptions> {
     const badKey = keyProblem(resolved.key);
     const problem = !url || !resolved.key ? "no-config" : (badKey ?? urlProblem(url));
     if (problem) {
-      this.transport.disabled = true;
+      this.transport.disabled = "a URL or a key that is not valid";
       this.warn(
         problem === "no-config"
           ? "The SDK has no URL or no key. It sends nothing. Set MOTHTRAP_URL and MOTHTRAP_KEY, or the url and key options."
@@ -192,6 +224,8 @@ export class NodeClient extends BaseClient<NodeOptions> {
   /** Installs the process handlers. */
   install(): void {
     if (this.transport.disabled) return;
+    // 50 frames, as in a browser, make a throw 3 times slower in Node.
+    this.raiseStackLimit(20);
     // The protocol permits 2 seconds at the end of a process.
     const limit = Math.min(atLeast(this.options.shutdownTimeout, 2000), 2000);
     this.transport.watchExit(limit);
@@ -215,9 +249,38 @@ export class NodeClient extends BaseClient<NodeOptions> {
         }),
       );
     }
+    this.watchBreadcrumbs();
     if (this.options.globalHandlers !== false) {
       this.cleanups.push(installHandlers(this, this.options.exitMode ?? "node", limit));
     }
+  }
+
+  private watchBreadcrumbs(): void {
+    const { breadcrumbs } = this.options;
+    if (breadcrumbs === false) return;
+    const { console: methods, http } = Object(breadcrumbs) as NodeBreadcrumbOptions;
+    this.cleanups.push(
+      watchConsole(
+        consoleMethods(methods),
+        () => this.crumbScope(),
+        (method, args, scope) => this.record(consoleCrumb(method, args, this.rule), scope, true),
+      ),
+    );
+    if (http !== false) {
+      this.cleanups.push(
+        watchHttp(
+          this.transport.endpoint,
+          () => this.crumbScope(),
+          (crumb, scope) => this.record(crumb, scope, true),
+        ),
+      );
+    }
+  }
+
+  // The scope for an automatic breadcrumb: a request or withScope(). The scope of the
+  // process is for all the jobs, so it would give the data of one job to the next one.
+  private crumbScope(): NodeScope | undefined {
+    return this.enabled ? this.store : undefined;
   }
 
   /** The last flush before the process ends: no retry, and no wait during an outage pause. */
@@ -321,7 +384,7 @@ export class NodeClient extends BaseClient<NodeOptions> {
   }
 
   override captureException(error: unknown, context?: CaptureContext): string | undefined {
-    return this.debug(() => super.captureException(error, context));
+    return this.tellId(super.captureException(error, context));
   }
 
   override captureMessage(
@@ -329,7 +392,7 @@ export class NodeClient extends BaseClient<NodeOptions> {
     level?: Level,
     context?: CaptureContext,
   ): string | undefined {
-    return this.debug(() => super.captureMessage(message, level, context));
+    return this.tellId(super.captureMessage(message, level, context));
   }
 
   override setUser(user: User | null): void {
@@ -370,6 +433,13 @@ export class NodeClient extends BaseClient<NodeOptions> {
   // only until the first connection.
   private owned(shared = false): boolean {
     if (this.store) return true;
+    const serves = this.isServer();
+    if (shared ? !NO_SCOPE || !this.connected : !serves) return true;
+    this.tell();
+    return false;
+  }
+
+  private isServer(): boolean {
     const time = performance.now();
     if (!this.connected && (!this.serves || NO_SCOPE) && time >= this.nextLook) {
       this.nextLook = time + LOOK_MS;
@@ -377,9 +447,7 @@ export class NodeClient extends BaseClient<NodeOptions> {
       this.serves ||= found.serves;
       this.connected = found.connected;
     }
-    if (shared ? !NO_SCOPE || !this.connected : !this.serves) return true;
-    this.tell();
-    return false;
+    return this.serves;
   }
 
   // The console gets each text one time, and the line about the version one time in the process.
@@ -400,14 +468,22 @@ export class NodeClient extends BaseClient<NodeOptions> {
     return this.store ?? this.scope;
   }
 
+  // The route of the request, when the app set no name.
+  protected override transaction(scope: NodeScope): string | undefined {
+    return scope.transaction ?? (scope.held && routeName(scope.held.request));
+  }
+
   protected override prepare(exceptions: ExceptionValue[]): void {
+    const { projectRoot } = this.options;
     prepareFrames(
       exceptions,
       {
-        projectRoot: this.options.projectRoot ?? process.cwd(),
-        contextLines: Math.max(0, Math.min(5, this.options.contextLines ?? 5)),
-        inAppInclude: this.options.inAppInclude ?? [],
-        inAppExclude: this.options.inAppExclude ?? [],
+        projectRoot: typeof projectRoot === "string" ? projectRoot : process.cwd(),
+        contextLines: this.options.contextLines!,
+        // The SDK can raise the limit of the app. This does not raise the cost of an error.
+        contextFrames: this.raised === Error.stackTraceLimit ? 10 : Error.stackTraceLimit,
+        inAppInclude: this.options.inAppInclude!,
+        inAppExclude: this.options.inAppExclude!,
         scrub: this.options.scrub !== false,
       },
       this.reader,
@@ -430,7 +506,7 @@ export class NodeClient extends BaseClient<NodeOptions> {
   protected override extend(event: MothtrapEvent, scope: Scope): void {
     const options = this.options;
     const name = options.serverName === undefined ? hostname() : options.serverName;
-    if (name) event.server_name = cutString(name, 256);
+    if (name) event.server_name = cutString(safeText(name), 256);
     const req = (scope as NodeScope).held?.request;
     if (!req) {
       // The app uses no wrapper, so the event of a request has no request data.
@@ -453,7 +529,7 @@ export class NodeClient extends BaseClient<NodeOptions> {
       requestBody: options.requestBody ?? "never",
       requestHeaders: options.requestHeaders ?? [],
       sendUserIp: options.sendUserIp === true,
-      scrub: options.scrub !== false,
+      rule: this.rule,
     };
   }
 
@@ -462,24 +538,8 @@ export class NodeClient extends BaseClient<NodeOptions> {
     return false;
   }
 
-  private debug(capture: () => string | undefined): string | undefined {
-    const { transport } = this;
-    const before = transport.dropped + transport.overflow;
-    const id = capture();
-    if (this.options.debug) {
-      // The transport counts only the events that it refuses.
-      const refused = transport.dropped + transport.overflow > before;
-      const cause = !this.enabled
-        ? "the client is off or closed"
-        : refused
-          ? transport.refusal
-          : "ignoreErrors, sampleRate, beforeSend, or an error object that the SDK got before";
-      console.debug(
-        id
-          ? `[mothtrap] debug: the SDK captured the event ${id}.`
-          : `[mothtrap] debug: the SDK dropped the event. The cause is ${cause}.`,
-      );
-    }
+  private tellId(id: string | undefined): string | undefined {
+    if (id) this.debug(`the SDK captured the event ${id}.`);
     return id;
   }
 }

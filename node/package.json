@@ -1,6 +1,6 @@
 {
   "name": "@mothtrap/node",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "The Mothtrap SDK for Node.js: errors, messages and breadcrumbs to a self-hosted Mothtrap instance.",
   "keywords": [
     "mothtrap",

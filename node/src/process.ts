@@ -107,7 +107,7 @@ export function installHandlers(client: Reporter, mode: ExitMode, timeoutMs: num
 
   const onException = (error: unknown) => {
     if (exiting) return;
-    if (mode === "always" || (mode === "node" && alone)) exit(error);
+    if (mode === "always" || (mode !== "never" && alone)) exit(error);
   };
 
   const onRejection = (reason: unknown) => {

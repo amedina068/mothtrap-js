@@ -4,6 +4,44 @@ All notable changes to `@mothtrap/node` are in this file. The format is based on
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-24
+
+### Changed
+
+- `init` sets `Error.stackTraceLimit` to 20, if its value is a smaller number. The events have more frames, so Mothtrap can make new issues for some errors. To keep the old limit, set `stackTraceLimit: false`.
+- The events have automatic breadcrumbs: `console.warn`, `console.error` and the outgoing requests of `node:http`, `node:https` and `fetch`. They exist only inside a request or `withScope`, so a script, a worker thread or a cron job with no `withScope` has none. They never take the place of a breadcrumb of the app. To turn them off, set `breadcrumbs: false`.
+- CAUTION: The text of each `console.warn` and `console.error` in a request now goes to Mothtrap as a breadcrumb. `scrub` filters the tokens with a known form, the card numbers and the values of the sensitive keys. It finds these keys in objects and in text, for example `"password":"x"` and `password=x`. Another secret in the text goes out. The README has the rule for `password: x`. To send no console text, set `breadcrumbs: { console: false }`.
+- `scrub` applies the same rules to the text of an error and of a message. If a text has such a value, its issue has a new title, so Mothtrap can make a new issue. `ignoreErrors` reads the text before `scrub`.
+- `scrub` does not filter these usual names any more: `author` (also with an ending, for example `authors` or `authority`), `boarding_pass`, and `token` or `session` before `count`, `limit`, `lifetime`, `minutes` or `seconds`.
+- `scrub` filters more names: `passcode`, `access_code`, `otp_code`, `pin_code`, `security_code`, `verification_code`, `recovery_code`, `license_key`, `credential`, `jwt`, `bearer`, `dsn`, `sid`, `sessid`, `sig`, `clave` and `contrasena`. In a URL, it also filters `key`.
+- If a pattern of an option is not valid, the SDK writes one line at the start and ignores this pattern.
+- An option with a wrong type cannot turn the SDK off. The SDK writes one line, or uses the default. A wrong `requestBody` sends no body.
+- Only the 10 newest in-app frames of each error have source lines. An app that set a higher `Error.stackTraceLimit` keeps the source lines for that number of frames.
+- `scrub` filters more values in a text: `Basic` credentials, and a sensitive parameter of a URL, for example `?access_token=`.
+- The debug lines use `console.log`. Before, they used `console.debug`.
+
+### Added
+
+- `ignoreTransactions` drops the events of a transaction, for example `GET /health*`.
+- `minLevel` drops the events with a lower level.
+- `tags` gives tags to each event.
+- `scrubAllow` gives the exact names of keys that `scrub` does not filter.
+- `sendErrorProperties` sends all the own fields of an error.
+- `MOTHTRAP_ENABLED` and `MOTHTRAP_DEBUG` set the options `enabled` and `debug`.
+- `debug` gives the exact cause for each event that does not go out. Before, one line gave a list of the possible causes.
+- The context `exception` has the fields `code`, `errno`, `syscall`, `status` and `statusCode` of an error, when the value is short.
+- `setUser` keeps the fields that the protocol does not have, for example `plan`. They go into `user.data`. Before, they were lost. The fields with personal data have their own rules: see "Choose what to report" in the README.
+
+### Fixed
+
+- An Express event has no transaction when one router has two mount paths that match the URL. Before, `use("/v1", sub).use("/:t", sub)` could give the wrong template.
+- An event of more than 1 MiB first loses the data that the SDK adds by itself, and then `extra`. Before, it lost `extra` first.
+- With `requestBody`, a card number, a token with a known form and a private key in a body become `[Filtered]`.
+- A UUID, or a number that starts with `20`, for example a compact date, is never filtered as a card number.
+- The SDK sends an event also when Node has no source of random numbers. Then the id of the event is weaker.
+- `close()` works also after the app makes `Error` frozen.
+- A log line of the SDK cannot start itself again, when the console of the app captures an event.
+
 ## [0.6.0] - 2026-12-24
 
 ### Added

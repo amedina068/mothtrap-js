@@ -4,6 +4,12 @@ All notable changes to `@rustybar/vue` are in this file. The format is based on 
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-24
+
+### Changed
+
+- The changes of `@mothtrap/browser`. The most important one: the SDK drops the usual noise by default (`ResizeObserver loop`, `Script error.` with no file, and errors with all their URLs in a browser extension). To send these errors as before, set `defaultIgnores: false`. Read its changelog.
+
 ## [0.6.0] - 2026-12-24
 
 ### Added

@@ -4,6 +4,8 @@ import { defineConfig } from "vitest/config";
 const root = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 
 export default defineConfig({
+  // The tests run the code of the browser build.
+  define: { MOTHTRAP_BROWSER: "true" },
   resolve: {
     // The tests use the source of @mothtrap/browser, so no build is needed.
     alias: {

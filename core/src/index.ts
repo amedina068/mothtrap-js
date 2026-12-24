@@ -1,18 +1,26 @@
 // The code that @mothtrap/browser and @mothtrap/node share. This package is
 // private. Each SDK bundles it into its own build, so it is never on npm.
-export { BaseClient, compact, iso, matches } from "./client";
+export { BaseClient, compact, cutFrames, iso, needStack } from "./client";
+export { consoleCrumb, consoleMethods, httpCrumb } from "./crumbs";
 export { hideKey, keyProblem } from "./key";
+export { runtime } from "./runtime";
 export { forkScope, newScope, type Scope } from "./scope";
+export { hideSecrets } from "./secrets";
 export {
   bareUrl,
   byteLength,
   cutString,
   isSensitiveKey,
-  isSensitiveParam,
   isUrl,
+  type KeyRule,
+  keyRule,
+  listOf,
   normalize,
   normalizeMap,
   safeText,
+  scrubbed,
+  sendAll,
+  textOf,
 } from "./serialize";
 export { parseStack, toExceptions } from "./stack";
 export {

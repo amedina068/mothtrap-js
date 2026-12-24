@@ -6,7 +6,7 @@ import {
   safeText,
   type User,
 } from "@mothtrap/core";
-import { NodeClient } from "./client";
+import { NodeClient, switches } from "./client";
 import { getClient, setClient } from "./current";
 import type { NodeOptions } from "./types";
 
@@ -25,12 +25,20 @@ export type * from "./types";
 export { SDK_VERSION } from "./version";
 
 /**
- * Starts the SDK and installs the process handlers. With enabled: false, it
- * does nothing and returns undefined. A second call replaces the first client.
+ * Starts the SDK and installs the process handlers. With enabled: false or
+ * MOTHTRAP_ENABLED=false, it does nothing and returns undefined. A second call
+ * replaces the first client.
  */
 export function init(options: NodeOptions = {}): NodeClient | undefined {
   try {
-    if (options?.enabled === false) return undefined;
+    const { enabled, debug } = switches(options ?? {});
+    if (enabled === false) {
+      if (debug)
+        console.log(
+          "[mothtrap] debug: the SDK is off, so it sends nothing. The cause is the enabled option or MOTHTRAP_ENABLED.",
+        );
+      return undefined;
+    }
     void getClient()?.close(0);
     const client = new NodeClient(options);
     client.install();

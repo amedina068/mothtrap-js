@@ -286,9 +286,7 @@ describe("refusals", () => {
     }
     expect(sent).toHaveLength(2);
     expect(error.mock.calls).toEqual([
-      [
-        `[mothtrap] The server refused an event (${text}), so the event is lost. The README has the fix for each code.`,
-      ],
+      [`[mothtrap] The server refused an event (${text}), so the event is lost.`],
     ]);
   });
 
@@ -335,7 +333,7 @@ describe("origin_not_allowed (PROTOCOL.md, section 4)", () => {
     const message = String(error.mock.calls[0][0]);
     expect(message).toContain("origin_not_allowed");
     expect(message).toContain(location.origin);
-    expect(message).toContain("Keys page of Mothtrap");
+    expect(message).toContain("Keys page");
     expect(message).not.toContain("Copy the current browser key");
   });
 
