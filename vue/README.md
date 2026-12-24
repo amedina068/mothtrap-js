@@ -12,6 +12,7 @@ Mothtrap (formerly rustybar) is a self-hosted error tracker. This package is the
 | 0.2.0 | 1.1 | v0.4.0 |
 
 - Vue 3.3 and later.
+- vue-router 4 and 5, as an option.
 - Inertia (`@inertiajs/vue3`) 1, 2 and 3, as an option.
 - Inertia SSR and Vue SSR: on the server, the plugin installs nothing.
 
@@ -95,14 +96,35 @@ The component name comes from `name`, then from the name of `<script setup>`, th
 
 ## Options
 
-`createMothtrap` takes each option of [`@mothtrap/browser`](https://github.com/amedina068/mothtrap-js/tree/main/browser#options), and these two:
+`createMothtrap` takes each option of [`@mothtrap/browser`](https://github.com/amedina068/mothtrap-js/tree/main/browser#options), and these three:
 
 | Option | Default | Effect |
 |---|---|---|
 | `attachProps` | `false` | Sends the props of the component in `contexts.framework.props`. The values of sensitive keys become `[Filtered]`. See the caution below. |
-| `logErrors` | `true` | Logs the error to the console when the app had no `errorHandler`. |
+| `logErrors` | `true` | Logs the error to the console when the app had no `errorHandler`. With `router`, it also logs the errors of the navigation. |
+| `router` | none | The router of vue-router. See "vue-router". |
 
 CAUTION: Do not set `attachProps: true` if the props of a component can hold personal data. The scrub filters keys by name only, for example `password` or `token`. With Inertia, the props of a page often hold the user: the email, the phone number and the address. These values go to Mothtrap as they are.
+
+## vue-router
+
+vue-router catches the errors of a navigation, so Vue and the browser do not show them to the SDK. Examples are a lazy page that does not load after a deploy, and a guard that throws. Give the router to the plugin:
+
+```js
+const router = createRouter({ history: createWebHistory(), routes })
+
+app.use(router)
+app.use(createMothtrap({ url: 'https://errors.example.com', key: 'mtp_...', router }))
+app.mount('#app')
+```
+
+- The SDK sends each error of a navigation one time, with `mechanism.type` `vue.router`. `contexts.navigation` has the path templates `from` and `to`.
+- A redirect, and a navigation that a guard stops or that a newer navigation replaces, is not an error. The SDK does not send it.
+- The transaction is the path template of the page, for example `/orders/:id`. It has no value of the user.
+- Your own `router.onError` handlers continue to work. If a handler also calls `captureException`, the event arrives one time. The handler that runs first gives the event its `mechanism` and its contexts.
+- vue-router logs an error to the console only when it has no `onError` handler. The plugin adds a handler, so the plugin logs the error in its place. If your own handler logs it too, set `logErrors: false`.
+
+With Inertia, do not use this option. Use the Inertia helper.
 
 ## The Inertia helper
 
@@ -127,6 +149,17 @@ The package exports the full API of `@mothtrap/browser`: `captureException`, `ca
 ```js
 import { captureException } from '@mothtrap/vue'
 ```
+
+## Source maps
+
+Without a source map, the frames of a minified bundle have short names and one long line. To see your source in Mothtrap:
+
+1. Set `release` in the options. Use the same text for the upload, for example the git SHA.
+2. Set `build.sourcemap` to `'hidden'` in `vite.config.js`, then build.
+3. Before the deploy, upload the `.map` files with an API token that has the ability `releases:write`. For a Laravel app, the folder is `public/build/assets` and the prefix is `~/build/assets/`.
+4. Delete the `.map` files, so that the deploy does not make your source public.
+
+["Source maps"](https://github.com/amedina068/mothtrap-js/tree/main/browser#source-maps) of `@mothtrap/browser` has the commands.
 
 ## When Mothtrap is down
 

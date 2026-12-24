@@ -1,3 +1,5 @@
+"use client";
+
 import {
   SDK_VERSION as BROWSER_VERSION,
   type Client,
@@ -15,7 +17,26 @@ import {
 } from "react";
 import { SDK_VERSION } from "./version";
 
-export * from "@mothtrap/browser";
+export type * from "@mothtrap/browser";
+// Each name, and not "export *": Next.js refuses "export *" in a "use client" file.
+export {
+  addBreadcrumb,
+  Client,
+  captureException,
+  captureMessage,
+  close,
+  flush,
+  getClient,
+  parseStack,
+  SDK_VERSION,
+  setContext,
+  setExtra,
+  setFingerprint,
+  setTag,
+  setTags,
+  setTransaction,
+  setUser,
+} from "@mothtrap/browser";
 export { SDK_VERSION as REACT_SDK_VERSION } from "./version";
 
 /**

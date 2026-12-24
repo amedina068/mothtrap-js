@@ -4,6 +4,24 @@ All notable changes to `@mothtrap/node` are in this file. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- The transaction of a request in Express 4, Express 5 and Fastify 5 is the method and the route template, for example `GET /orders/:id`. A name from `setTransaction` wins. For Fastify 4, the README has a hook.
+- One log line when the server refuses an event, with the status and the code. Before, the event was lost with no line.
+- The README tells to start Node with `--enable-source-maps`. An uploaded source map has no effect on a Node app.
+
+### Changed
+
+- A thrown value that is not an `Error` has a more useful text. For example, a `Response` gives its status and its URL with no query string. The titles of these issues change, so Mothtrap makes new issues for them.
+- A `Map`, a `Set`, a `Headers`, a `FormData` or a `URLSearchParams` in extra, contexts or breadcrumb data keeps its entries, and the scrub filters its keys. Before, it became `{}`.
+- If `beforeSend` or `beforeBreadcrumb` returns a promise, the SDK writes one line and sends the value of before the hook. Before, it sent an event with no data.
+
+### Fixed
+
+- A frame `at async <url>` with no function name has the correct file and its source lines. Before, the file was `async file:///...`. The frames of these events change, so Mothtrap can make new issues for them.
+- A pattern with the flag `g` in `ignoreErrors` matches each error. Before, it missed every second error.
+- If one field of an error or one value of extra throws when the SDK reads it, the SDK sends the other fields. Before, the event was lost or had less data.
+
 ## [0.5.0] - 2026-12-23
 
 A Mothtrap server that is down, slow or behind a broken proxy does not affect the app. Each HTTP request has its own scope, with no code in the app.

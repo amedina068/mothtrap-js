@@ -25,12 +25,15 @@ import { uuid } from "./uuid";
 
 const MAX_EVENT_BYTES = 1024 * 1024;
 const LOOP_WINDOW_MS = 1000;
+/** The time window of maxEvents(). */
+const LIMIT_WINDOW_MS = 60 * 60 * 1000;
 
 export const iso = (): string => new Date().toISOString();
 
 export function matches(value: string, patterns: (string | RegExp)[] | undefined): boolean {
   return (patterns ?? []).some((pattern) =>
-    typeof pattern === "string" ? value.includes(pattern) : pattern.test(value),
+    // test() of a pattern with the flag g starts where the last match ended.
+    typeof pattern === "string" ? value.includes(pattern) : pattern && value.search(pattern) >= 0,
   );
 }
 
@@ -65,13 +68,16 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
   readonly transport: Transport;
   /** The scope outside of withScope. */
   protected readonly scope: Scope = newScope();
-  protected readonly cleanups: (() => void)[] = [];
+  /** The functions that close() runs. @internal */
+  readonly cleanups: (() => void)[] = [];
   protected abstract readonly platform: string;
   private readonly seen = new WeakSet<object>();
   private readonly recent = new Map<string, number>();
   private readonly logged = new Set<string>();
   private readonly console: Pick<Console, "error" | "warn">;
+  /** The count of events of the time window, and the start of this window. */
   private events = 0;
+  private since = 0;
   /** True while a hook of the app runs. The hook makes no new event and no new breadcrumb. */
   private inHook = false;
 
@@ -101,7 +107,7 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
     return true;
   }
 
-  /** The SDK sends no more events after this count. */
+  /** The most events of one hour. */
   protected maxEvents(): number {
     return Infinity;
   }
@@ -137,25 +143,45 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
   }
 
   // Runs a hook of the app. A hook that logs or captures does not call itself again.
-  private hook<T>(run: () => T): T {
+  private hook<T extends object>(
+    name: "beforeSend" | "beforeBreadcrumb",
+    value: T,
+    run: (value: T) => T | null | undefined,
+  ): T | null | undefined {
     this.inHook = true;
     try {
-      return run();
+      const out = run(value);
+      const { then } = (out ?? {}) as PromiseLike<unknown>;
+      if (typeof then !== "function") return out;
+      // A rejection of this promise is not an error of the app.
+      then.call(out, undefined, () => {});
+      this.warn(
+        `${name} returned a promise. The SDK cannot wait for it, and does not use its result.`,
+      );
+      return value;
     } finally {
       this.inHook = false;
     }
+  }
+
+  // True when the window has no space for an event. So a page that stays open
+  // for a day sends its next errors, and a loop of errors sends few of them.
+  private full(): boolean {
+    const max = this.maxEvents();
+    if (this.events < max) return false;
+    if (performance.now() - this.since >= LIMIT_WINDOW_MS) this.events = 0;
+    if (this.events < max) return false;
+    this.warn(
+      `The page sent ${max} events in one hour (maxEventsPerPage). The SDK drops the new events until the hour ends.`,
+    );
+    return true;
   }
 
   // True when the SDK can send one more event. The SDK asks before it builds
   // the event, so an event that it drops costs almost nothing.
   private ready(): boolean {
     needStack(500);
-    return (
-      this.enabled &&
-      !this.inHook &&
-      this.events < this.maxEvents() &&
-      this.transport.accepts("event")
-    );
+    return this.enabled && !this.inHook && !this.full() && this.transport.accepts("event");
   }
 
   private sampled(): boolean {
@@ -195,7 +221,7 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
     } catch (failure) {
       // With a full stack, a frame that has more stack can send the error.
       if (known) this.seen.delete(known);
-      this.warn(`captureException failed: ${safeText(failure)}`);
+      this.warn(`captureException failed, and the event is lost: ${safeText(failure)}`);
       return undefined;
     }
   }
@@ -230,7 +256,7 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
       if (matches(formatted, this.options.ignoreErrors)) return undefined;
       return this.send({ level, message: body }, context, undefined);
     } catch (failure) {
-      this.warn(`captureMessage failed: ${safeText(failure)}`);
+      this.warn(`captureMessage failed, and the event is lost: ${safeText(failure)}`);
       return undefined;
     }
   }
@@ -240,7 +266,7 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
     try {
       let crumb: Breadcrumb | null | undefined = { timestamp: iso(), ...breadcrumb };
       const { beforeBreadcrumb } = this.options;
-      if (beforeBreadcrumb) crumb = this.hook(() => beforeBreadcrumb(crumb as Breadcrumb));
+      if (beforeBreadcrumb) crumb = this.hook("beforeBreadcrumb", crumb, beforeBreadcrumb);
       if (!crumb) return;
       if (crumb.message !== undefined) crumb.message = cutString(String(crumb.message), 8192);
       if (crumb.category !== undefined) crumb.category = cutString(String(crumb.category), 64);
@@ -396,13 +422,15 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
     this.extend(event, scope);
     const { beforeSend } = options;
     if (beforeSend) {
-      const built = event;
-      event = this.hook(() => beforeSend(built, { originalException: original }));
+      // The hook can remove personal data. So if it throws, the event does not go out.
+      event = this.hook("beforeSend", event, (built) =>
+        beforeSend(built, { originalException: original }),
+      );
       if (!event) return undefined;
     }
     const id = uuid();
     if (!this.transport.add({ type: "event", id, ...this.encode(event) })) return undefined;
-    this.events++;
+    if (!this.events++) this.since = performance.now();
     return id;
   }
 

@@ -4,6 +4,18 @@ All notable changes to `@mothtrap/react` are in this file. The format is based o
 
 ## [Unreleased]
 
+### Added
+
+- The README tells how to use the package with Next.js, and how to upload source maps.
+
+### Changed
+
+- The changes of `@mothtrap/browser`: `maxEventsPerPage` is a limit for one hour, and the events have no frame of the SDK. Read its changelog.
+
+### Fixed
+
+- A Next.js server component can import `ErrorBoundary`. The built files start with `"use client"`. Before, the build stopped with "Class extends value undefined is not a constructor or null".
+
 ## [0.5.0] - 2026-12-23
 
 ### Changed

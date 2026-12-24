@@ -21,9 +21,22 @@ import {
 import { NO_SCOPE } from "./fault";
 import { prepareFrames, SourceReader } from "./frames";
 import { installHandlers } from "./process";
-import { collectRequest, type RequestLike, type RequestOptions, slimRequest } from "./request";
+import {
+  collectRequest,
+  type RequestLike,
+  type RequestOptions,
+  routeName,
+  slimRequest,
+} from "./request";
 import { httpSend } from "./send";
-import { type Events, findServer, makeRoom, watchRequests, watchServers } from "./server";
+import {
+  type Events,
+  findServer,
+  makeRoom,
+  watchRequests,
+  watchRoutes,
+  watchServers,
+} from "./server";
 import { NodeTransport } from "./transport";
 import type { NodeOptions } from "./types";
 import { urlProblem } from "./url";
@@ -40,6 +53,8 @@ interface Held {
   request: RequestLike;
   /** True after the response. The request is then a small copy. */
   done?: true;
+  /** The method and the route template, from Fastify. */
+  route?: string;
 }
 
 // The stream is the same in each form of an HTTP/2 request. An HTTP/1 app can
@@ -205,6 +220,10 @@ export class NodeClient extends BaseClient<NodeOptions> {
         this.serves = true;
         this.connected ||= connected;
       }),
+      watchRoutes((request, route) => {
+        const held = this.owners.get(keyOf(request))?.held;
+        if (held) held.route = route;
+      }),
     );
     if (!NO_SCOPE) {
       this.cleanups.push(
@@ -306,7 +325,7 @@ export class NodeClient extends BaseClient<NodeOptions> {
     const before = this.syncScope;
     const own = this.owners.get(keyOf(request)) ?? this.base();
     const scope = own.held && this.store?.held === own.held ? this.store : own;
-    this.syncScope = { ...forkScope(scope), held: { request } };
+    this.syncScope = { ...forkScope(scope), held: { ...own.held, request } };
     try {
       capture();
     } finally {
@@ -430,7 +449,7 @@ export class NodeClient extends BaseClient<NodeOptions> {
     const options = this.options;
     const name = options.serverName === undefined ? hostname() : options.serverName;
     if (name) event.server_name = cutString(name, 256);
-    const req = (scope as NodeScope).held?.request;
+    const { request: req, route } = (scope as NodeScope).held ?? {};
     if (!req) {
       // The app uses no wrapper, so the event of a request has no request data.
       if (NO_SCOPE && this.connected && !this.storage) this.tell();
@@ -438,6 +457,8 @@ export class NodeClient extends BaseClient<NodeOptions> {
     }
     const collected = collectRequest(req, this.requestOptions());
     event.request = collected.request;
+    const transaction = route ?? routeName(req);
+    if (transaction) event.transaction ??= cutString(transaction, 200);
     if (options.sendUserIp && collected.ip && !event.user?.ip_address) {
       event.user = { ...event.user, ip_address: collected.ip };
     }

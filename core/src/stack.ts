@@ -1,4 +1,4 @@
-import { normalize } from "./serialize";
+import { normalize, safeText, tagOf } from "./serialize";
 import type { ExceptionValue, Frame, Mechanism } from "./types";
 
 const MAX_FRAMES = 250;
@@ -42,7 +42,9 @@ function parseLine(raw: string): Frame | undefined {
     } else {
       where = body;
     }
-    name = name?.replace(/^async /, "");
+    // An async function with no name has no parentheses: "at async url:1:2".
+    if (name) name = name.replace(/^async /, "");
+    else where = where.replace(/^async /, "");
   } else {
     // SpiderMonkey and JavaScriptCore: "fn@url:1:2", "@url:1:2".
     const at = line.indexOf("@");
@@ -74,10 +76,21 @@ export function parseStack(stack: unknown): Frame[] {
 /** A value that is not an Error, as text. normalize() cuts it before the encode. */
 function describe(value: unknown, scrub: boolean): string {
   try {
-    const text = typeof value === "string" ? value : JSON.stringify(normalize(value, scrub));
-    return cut(String(text), 1024);
+    const normal = typeof value === "string" ? value : normalize(value, scrub);
+    return cut(String(typeof normal === "string" ? normal : JSON.stringify(normal)), 1024);
   } catch {
     return "[Unserializable]";
+  }
+}
+
+/** The value, or undefined when a getter or a Proxy of the app throws. */
+function attempt<T>(read: () => T): T | undefined {
+  try {
+    return read();
+  } catch (error) {
+    // The stack is full. A frame that has more stack can send the error.
+    if (error instanceof RangeError) throw error;
+    return undefined;
   }
 }
 
@@ -100,13 +113,23 @@ export function toExceptions(error: unknown, mechanism: Mechanism, scrub = true)
     link.exception_id = id;
     if (
       empty ||
-      (!(value instanceof Error) &&
-        !(typeof value === "object" && "stack" in value && "message" in value))
+      !attempt(
+        () =>
+          value instanceof Error ||
+          (typeof value === "object" && "stack" in value && "message" in value),
+      )
     ) {
       out.push({
         type: "Error",
         message: cut(`Non-Error value: ${describe(value, scrub)}`, 8192),
         mechanism: { ...link, synthetic: true },
+      });
+      // An ErrorEvent and a PromiseRejectionEvent hold the real error.
+      attempt(() => {
+        if (empty || !tagOf(value).endsWith("Event")) return;
+        const event = value as { error?: unknown; reason?: unknown };
+        const source = event.error ? "error" : "reason";
+        walk(event[source], { type: "chained", source, parent_id: id });
       });
       return;
     }
@@ -115,17 +138,21 @@ export function toExceptions(error: unknown, mechanism: Mechanism, scrub = true)
     const group = typeof AggregateError === "function" && err instanceof AggregateError;
     if (group) link.is_exception_group = true;
     out.push({
-      type: cut(err.name || err.constructor?.name || "Error", 256),
-      message: cut(String(err.message ?? ""), 8192),
+      type: cut(safeText(attempt(() => err.name || err.constructor?.name) || "Error"), 256),
+      message: cut(attempt(() => String(err.message ?? "")) ?? "[Unreadable]", 8192),
       mechanism: link,
-      frames: parseStack(err.stack),
+      frames: parseStack(attempt(() => err.stack)),
     });
-    if (group && Array.isArray(err.errors)) {
-      err.errors.forEach((member, index) => {
+    const members = group && attempt(() => err.errors);
+    if (Array.isArray(members)) {
+      members.forEach((member, index) => {
         walk(member, { type: "chained", source: `errors[${index}]`, parent_id: id });
       });
     }
-    walk(err.cause, { type: "chained", source: "cause", parent_id: id });
+    walk(
+      attempt(() => err.cause),
+      { type: "chained", source: "cause", parent_id: id },
+    );
   };
   walk(error, { ...mechanism });
   // With one exception, the list is not a tree, so the SDK omits the id.

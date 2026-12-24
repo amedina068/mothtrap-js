@@ -1,7 +1,14 @@
 // Automatic breadcrumbs: console, fetch, XMLHttpRequest, navigation, clicks.
 // Each patch keeps the function of the app and calls it.
 
-import { cutString, isSensitiveKey, normalize } from "@mothtrap/core";
+import {
+  bareUrl,
+  cutString,
+  type Frame,
+  isSensitiveKey,
+  normalize,
+  parseStack,
+} from "@mothtrap/core";
 import type { Breadcrumb, BreadcrumbOptions, ConsoleLevel, Level } from "./types";
 
 type Add = (breadcrumb: Breadcrumb) => void;
@@ -41,7 +48,7 @@ export function cleanUrl(raw: string, keepQuery?: boolean, scrub?: boolean): str
     }
     return url.href;
   } catch {
-    return (raw.split(/[?#]/)[0] as string).replace(/\/\/[^/]*@/, "//");
+    return bareUrl(raw);
   }
 }
 
@@ -70,6 +77,17 @@ export function selector(element: Element | null): string {
   return parts.join(" > ");
 }
 
+// The places in the build where the wrappers call the functions of the app.
+const wrapperCalls = new Set<string>();
+
+const placeOf = (frame: Frame | undefined): string =>
+  `${frame?.abs_path}:${frame?.line}:${frame?.column}`;
+
+/** True for the frame of a wrapper of the SDK, also in a bundle and in a minified file. */
+export function isWrapper(frame: Frame): boolean {
+  return wrapperCalls.has(placeOf(frame));
+}
+
 export function instrument(
   add: Add,
   options: BreadcrumbOptions,
@@ -78,6 +96,8 @@ export function instrument(
 ): () => void {
   const clean = (raw: unknown) => cleanUrl(String(raw), options.urlQuery, scrub);
   const undo: (() => void)[] = [];
+  // When it is false, a wrapper only calls the original function.
+  let active = false;
   const patch = <T extends object, K extends keyof T>(
     target: T,
     name: K,
@@ -85,9 +105,20 @@ export function instrument(
   ) => {
     const original = target[name];
     if (typeof original !== "function") return;
-    target[name] = make(original);
+    // Call the wrapper one time with a test function that reads the stack. The
+    // frame after the test function is the wrapper.
+    let stack: string | undefined;
+    const test = () => {
+      stack = new Error().stack;
+    };
+    (make(test as T[K]) as () => void).call(target);
+    const call = parseStack(stack)[1];
+    if (call?.line) wrapperCalls.add(placeOf(call));
+    const wrapper = make(original);
+    target[name] = wrapper;
     undo.push(() => {
-      target[name] = original;
+      // Other code can have its own wrapper on top. Then this wrapper stays.
+      if (target[name] === wrapper) target[name] = original;
     });
   };
 
@@ -102,7 +133,7 @@ export function instrument(
       method,
       (original) =>
         function (this: unknown, ...args: unknown[]) {
-          if (!reading) {
+          if (active && !reading) {
             reading = true;
             try {
               add({
@@ -133,6 +164,7 @@ export function instrument(
       (original) =>
         function (this: unknown, input: RequestInfo | URL, init?: RequestInit) {
           const result = (original as typeof fetch).call(this, input, init);
+          if (!active) return result;
           // A fault here never changes the result of the app.
           try {
             const request = typeof Request !== "undefined" && input instanceof Request;
@@ -167,44 +199,37 @@ export function instrument(
 
   if (options.xhr !== false && typeof XMLHttpRequest !== "undefined") {
     const info = new WeakMap<XMLHttpRequest, { method: string; url: string }>();
-    const proto = XMLHttpRequest.prototype;
+    const done = (event: Event) => {
+      const xhr = event.target as XMLHttpRequest;
+      const request = info.get(xhr);
+      // State 2 has the status, and it comes before each listener of the app for
+      // the end of the request. A request with no answer goes to state 4.
+      if (!active || xhr.readyState < 2 || !request || isOwnUrl(request.url)) return;
+      info.delete(xhr);
+      const status = xhr.status || undefined;
+      add({
+        type: "http",
+        category: "xhr",
+        level: httpLevel(status),
+        data: { ...request, ...(status === undefined ? {} : { status_code: status }) },
+      });
+    };
     patch(
-      proto,
+      XMLHttpRequest.prototype,
       "open",
       (original) =>
         function (this: XMLHttpRequest, method: string, url: string | URL, ...rest: unknown[]) {
+          const result = (original as (...a: unknown[]) => void).call(this, method, url, ...rest);
           try {
-            info.set(this, { method: String(method).toUpperCase(), url: clean(url) });
-          } catch {
-            // The native open reports a bad method or URL.
-          }
-          return (original as (...a: unknown[]) => void).call(this, method, url, ...rest);
-        } as typeof original,
-    );
-    patch(
-      proto,
-      "send",
-      (original) =>
-        function (this: XMLHttpRequest, body?: Document | XMLHttpRequestBodyInit | null) {
-          try {
-            const request = info.get(this);
-            if (request && !isOwnUrl(request.url)) {
-              const done = () => {
-                const status = this.status || undefined;
-                add({
-                  type: "http",
-                  category: "xhr",
-                  level: httpLevel(status),
-                  data: { ...request, ...(status === undefined ? {} : { status_code: status }) },
-                });
-              };
-              // The app can use the same object for many requests.
-              this.addEventListener("loadend", done, { once: true });
+            if (active) {
+              info.set(this, { method: String(method).toUpperCase(), url: clean(url) });
+              // A second open() adds the same function, so it has no effect.
+              this.addEventListener("readystatechange", done);
             }
           } catch {
             // A breadcrumb never breaks the request.
           }
-          return (original as (b: unknown) => void).call(this, body);
+          return result;
         } as typeof original,
     );
   }
@@ -223,7 +248,7 @@ export function instrument(
         (original) =>
           function (this: History, ...args: unknown[]) {
             const result = (original as (...a: unknown[]) => void).apply(this, args);
-            navigate();
+            if (active) navigate();
             return result;
           } as typeof original,
       );
@@ -241,7 +266,9 @@ export function instrument(
     undo.push(() => document.removeEventListener("click", onClick, true));
   }
 
+  active = true;
   return () => {
+    active = false;
     for (const step of undo.reverse()) step();
   };
 }

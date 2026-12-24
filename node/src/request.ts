@@ -47,6 +47,10 @@ export interface RequestLike {
   body?: unknown;
   /** HTTP/2: the stream of the request. */
   stream?: object | undefined;
+  /** Express: the route that serves the request. */
+  route?: { path?: unknown } | undefined;
+  /** Express: the path of the router that serves the request. */
+  baseUrl?: string | undefined;
 }
 
 export interface RequestOptions {
@@ -184,6 +188,24 @@ export function traceData(header: string | undefined): Trace | undefined {
   return match ? { trace_id: match[1]!, parent_span_id: match[2]! } : undefined;
 }
 
+const parts = (path: string): string[] => path.split("/").filter(Boolean);
+
+// The method and the route template of an Express request, for example
+// "GET /orders/:id". A route with a pattern or a list of paths has no template.
+export function routeName(req: RequestLike): string | undefined {
+  const route = req.route?.path;
+  if (typeof route !== "string") return undefined;
+  let base = req.baseUrl ?? "";
+  // After the router ends, for example in the error middleware, Express clears
+  // baseUrl. The start of the URL is then the path of the router.
+  if (!base && !/[*?+(){}]/.test(route)) {
+    const path = parts((req.originalUrl ?? "").split(/[?#]/)[0]!);
+    const count = path.length - parts(route).length;
+    if (count > 0) base = `/${path.slice(0, count).join("/")}`;
+  }
+  return `${(req.method ?? "GET").toUpperCase()} ${base + (base && route === "/" ? "" : route)}`;
+}
+
 // The fields that an event after the response needs, with no body. The scope
 // keeps this copy, because the request itself can use much memory.
 export function slimRequest(req: RequestLike, options: RequestOptions): RequestLike {
@@ -197,6 +219,8 @@ export function slimRequest(req: RequestLike, options: RequestOptions): RequestL
     method: req.method,
     url: req.url,
     originalUrl: req.originalUrl,
+    route: req.route,
+    baseUrl: req.baseUrl,
     headers,
     protocol: req.protocol ?? (req.socket?.encrypted ? "https" : "http"),
     ip: options.sendUserIp ? (req.ip ?? req.socket?.remoteAddress) : undefined,

@@ -4,6 +4,7 @@ export { BaseClient, compact, iso, matches } from "./client";
 export { hideKey, keyProblem } from "./key";
 export { forkScope, newScope, type Scope } from "./scope";
 export {
+  bareUrl,
   byteLength,
   cutString,
   isSensitiveKey,

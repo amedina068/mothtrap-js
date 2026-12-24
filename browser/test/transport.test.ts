@@ -269,6 +269,27 @@ describe("refusals", () => {
     expect(error).toHaveBeenCalledTimes(1);
   });
 
+  const rejected = { status: "rejected", error: { code: "item_too_large" } };
+  test.each([
+    [202, { items: [rejected] }, "202 item_too_large"],
+    [422, { items: [rejected], error: { code: "no_item_accepted" } }, "422 item_too_large"],
+    [422, { error: { code: "no_item_accepted" } }, "422 no_item_accepted"],
+  ])("%s with a refused item writes one line with the code", async (status, body, text) => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { client, sent } = makeClient({}, [
+      { status, body },
+      { status, body },
+    ]);
+    for (const name of ["one", "two"]) {
+      client.captureMessage(name);
+      await client.flush(1000);
+    }
+    expect(sent).toHaveLength(2);
+    expect(error.mock.calls).toEqual([
+      [`[mothtrap] The server refused an event (${text}). The SDK dropped it.`],
+    ]);
+  });
+
   test("an HTML answer is dropped with no retry", async () => {
     const { client, sent } = makeClient({}, [{ status: 200, body: "<html>" }]);
     vi.spyOn(console, "warn").mockImplementation(() => {});

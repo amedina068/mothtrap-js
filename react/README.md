@@ -13,6 +13,7 @@ Mothtrap (formerly rustybar) is a self-hosted error tracker. This package is the
 - The root error handlers (`reactErrorHandler`) need React 19.
 - Inertia (`@inertiajs/react`) 1, 2 and 3, as an option.
 - Inertia SSR and React SSR: on the server, `init` starts nothing and sends nothing.
+- Next.js with the App Router: a server component can import `ErrorBoundary`. See "Next.js".
 
 ## Install
 
@@ -82,6 +83,23 @@ createRoot(document.getElementById('root')).render(
   </ErrorBoundary>,
 )
 ```
+
+## Next.js
+
+The package has the `"use client"` directive. Thus a server component, for example a `layout.jsx`, can render `ErrorBoundary` with no file of your own. Next.js cannot send a function from a server component to a client component. So give `fallback` a node there, not a function.
+
+Start the SDK in `instrumentation-client.js`, at the root of the project:
+
+```js
+import { init } from '@mothtrap/react'
+
+init({
+  url: process.env.NEXT_PUBLIC_MOTHTRAP_URL,
+  key: process.env.NEXT_PUBLIC_MOTHTRAP_BROWSER_KEY,
+})
+```
+
+The package sends the errors of the browser only. It does not send the errors of the Next.js server.
 
 ## init
 
@@ -208,6 +226,17 @@ The package exports the full API of `@mothtrap/browser`: `captureException`, `ca
 ```js
 import { captureException, setUser } from '@mothtrap/react'
 ```
+
+## Source maps
+
+Without a source map, the frames of a minified bundle have short names and one long line. To see your source in Mothtrap:
+
+1. Set `release` in the options. Use the same text for the upload, for example the git SHA.
+2. Set `build.sourcemap` to `'hidden'` in `vite.config.js`, then build.
+3. Before the deploy, upload the `.map` files with an API token that has the ability `releases:write`. For a Laravel app, the folder is `public/build/assets` and the prefix is `~/build/assets/`.
+4. Delete the `.map` files, so that the deploy does not make your source public.
+
+["Source maps"](https://github.com/amedina068/mothtrap-js/tree/main/browser#source-maps) of `@mothtrap/browser` has the commands.
 
 ## When Mothtrap is down
 

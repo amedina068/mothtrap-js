@@ -330,3 +330,87 @@ test.each([null, undefined])(
     expect(rest).toEqual([]);
   },
 );
+
+describe("an async function with no name", () => {
+  test.each([
+    ["https://shop.example/a.js", 3, 200],
+    ["file:///home/me/app/sp%20ace/x.mjs", 5, 9],
+    ["node:internal/modules/esm/loader", 639, 26],
+  ])("at async %s", (file, line, column) => {
+    expect(parseStack(`Error: x\n    at async ${file}:${line}:${column}`)).toEqual([
+      { abs_path: file, file, line, column },
+    ]);
+  });
+});
+
+describe("an error with fields that throw", () => {
+  test("the SDK sends the fields that it can read", () => {
+    class ApiError extends Error {
+      response?: { data: { message: string } };
+      override get message(): string {
+        return this.response!.data.message;
+      }
+    }
+    const [first] = toExceptions(new ApiError(), { type: "generic" });
+    // V8 reads the message for the stack, so there is no stack.
+    expect(first).toMatchObject({ type: "Error", message: "[Unreadable]", frames: [] });
+  });
+
+  test.each(["name", "stack", "cause"])("the getter of %s", (field) => {
+    const error = Object.defineProperty(new TypeError("kept"), field, {
+      get() {
+        throw new Error("no");
+      },
+    });
+    const list = toExceptions(error, { type: "generic" });
+    expect(list).toHaveLength(1);
+    expect(list[0]!.message).toBe("kept");
+  });
+
+  test("a Proxy that throws in each trap", () => {
+    const { proxy, revoke } = Proxy.revocable({}, {});
+    revoke();
+    expect(toExceptions(proxy, { type: "generic" })[0]!.message).toMatch(/^Non-Error value: /);
+  });
+});
+
+describe("an event or a response that is not an Error", () => {
+  test("a response gives its status and its URL with no query string", () => {
+    const response = Object.defineProperty(new Response("", { status: 503 }), "url", {
+      value: "https://me:pw@api.example/cart?token=SECRET#x",
+    });
+    expect(toExceptions(response, { type: "generic" })).toMatchObject([
+      { message: "Non-Error value: Response 503 https://api.example/cart" },
+    ]);
+  });
+
+  test("an event gives its type and the URL of its target", () => {
+    const target = Object.assign(new EventTarget(), { src: "https://cdn.example/a.js?v=1" });
+    let caught: Event | undefined;
+    target.addEventListener("error", (event) => {
+      caught = event;
+    });
+    target.dispatchEvent(new Event("error"));
+    const list = toExceptions(caught, { type: "onunhandledrejection", handled: false });
+    expect(list).toHaveLength(1);
+    expect(list[0]!.message).toBe("Non-Error value: Event error https://cdn.example/a.js");
+  });
+
+  test.each([
+    ["ErrorEvent", "error"],
+    ["PromiseRejectionEvent", "reason"],
+  ])("the inner error of an %s is a linked error with its frames", (tag, source) => {
+    const inner = new RangeError("the real error");
+    const event = Object.assign(new Event("error"), { [source]: inner });
+    Object.defineProperty(event, Symbol.toStringTag, { value: tag });
+    const list = toExceptions(event, { type: "onunhandledrejection", handled: false });
+    expect(list[0]!.message).toBe(`Non-Error value: ${tag} error`);
+    expect(list[1]).toMatchObject({
+      type: "RangeError",
+      message: "the real error",
+      mechanism: { type: "chained", source, parent_id: 0 },
+    });
+    expect(list[1]!.frames!.length).toBeGreaterThan(0);
+    expect(exceptionTreeErrors({ exceptions: list })).toEqual([]);
+  });
+});

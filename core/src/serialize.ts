@@ -31,6 +31,29 @@ export function safeText(value: unknown): string {
   }
 }
 
+/** The URL with no user info, no query string and no fragment. They can hold tokens. */
+export function bareUrl(raw: string): string {
+  return (raw.split(/[?#]/)[0] as string).replace(/\/\/[^/]*@/, "//");
+}
+
+/** The class of a native object, for example "Map". An object of the app gives "Object". */
+export const tagOf = (value: unknown): string => Object.prototype.toString.call(value).slice(8, -1);
+
+/**
+ * An event or a response of the browser as text: its class, type, message,
+ * status and URL. These fields are not its own fields, so a walk finds nothing.
+ */
+function nativeText(object: object, tag: string): string {
+  const { type, message, status, target } = object as Record<string, any>;
+  const urls = [object, target].flatMap((at) => [at?.url, at?.responseURL, at?.src, at?.href]);
+  const url = urls.find((part) => part && typeof part === "string");
+  // The type of a response tells only how the browser got it.
+  const kind = tag.endsWith("Event") && type;
+  return [tag, kind, message, status ?? target?.status, url && bareUrl(url)]
+    .filter(Boolean)
+    .join(" ");
+}
+
 interface State {
   /** The count of values that the walk can still read. */
   nodes: number;
@@ -50,7 +73,16 @@ interface VueFields {
   __isVue?: boolean;
 }
 
+// A value that throws when the SDK reads it, for example a Proxy, does not lose the others.
 function walk(value: unknown, depth: number, state: State): unknown {
+  try {
+    return read(value, depth, state);
+  } catch {
+    return "[Unreadable]";
+  }
+}
+
+function read(value: unknown, depth: number, state: State): unknown {
   if (--state.nodes < 0 || state.chars < 0) return "[Truncated]";
   switch (typeof value) {
     case "string": {
@@ -92,11 +124,23 @@ function walk(value: unknown, depth: number, state: State): unknown {
   if (dom.Node && object instanceof dom.Node)
     return `[${(object as { nodeName: string }).nodeName}]`;
   if (dom.Window && object instanceof dom.Window) return "[Window]";
+  const tag = tagOf(object);
+  if (/Event$|^(Response|XMLHttpRequest)$/.test(tag)) return cutString(nativeText(object, tag));
+  if (tag === "URL") return cutString(bareUrl(String(object)));
+  let source = object;
+  if (/^(Map|Set|Headers|FormData|URLSearchParams)$/.test(tag)) {
+    const entries: [string, unknown][] = [];
+    // A collection can be very large, so stop at the limit.
+    for (const entry of (object as Map<string, unknown>).entries()) {
+      if (entries.push(entry) >= MAX_KEYS) break;
+    }
+    source = tag === "Set" ? entries.map(([item]) => item) : Object.fromEntries(entries);
+  }
   state.seen.add(object);
   try {
-    if (Array.isArray(object)) {
+    if (Array.isArray(source)) {
       const list: unknown[] = [];
-      for (const item of object.slice(0, MAX_KEYS)) {
+      for (const item of source.slice(0, MAX_KEYS)) {
         list.push(walk(item, depth + 1, state) ?? null);
         if (state.nodes < 0 || state.chars < 0) break;
       }
@@ -104,8 +148,8 @@ function walk(value: unknown, depth: number, state: State): unknown {
     }
     const out: Record<string, unknown> = {};
     let count = 0;
-    for (const key in object) {
-      if (!Object.hasOwn(object, key)) continue;
+    for (const key in source) {
+      if (!Object.hasOwn(source, key)) continue;
       if (count++ >= MAX_KEYS || state.nodes < 0 || state.chars < 0) break;
       const name = cutString(key, 256);
       state.chars -= name.length;
@@ -116,16 +160,17 @@ function walk(value: unknown, depth: number, state: State): unknown {
       let child: unknown;
       try {
         child =
-          state.quiet && Object.getOwnPropertyDescriptor(object, key)?.get
+          state.quiet && Object.getOwnPropertyDescriptor(source, key)?.get
             ? "[Getter]"
-            : (object as Record<string, unknown>)[key];
+            : (source as Record<string, unknown>)[key];
       } catch {
         child = "[Unreadable]";
       }
       const next = walk(child, depth + 1, state);
       if (next !== undefined) out[name] = next;
     }
-    return out;
+    // A native object with no fields of its own, for example a File or a Promise.
+    return count || tag === "Object" ? out : `[${tag}]`;
   } finally {
     state.seen.delete(object);
   }

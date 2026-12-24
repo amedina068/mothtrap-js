@@ -3,12 +3,13 @@ import {
   BaseClient,
   compact,
   cutString,
+  type ExceptionValue,
   type Frame,
   keyProblem,
   matches,
   type RequestData,
 } from "@mothtrap/core";
-import { cleanUrl, instrument } from "./breadcrumbs";
+import { cleanUrl, instrument, isWrapper } from "./breadcrumbs";
 import { BrowserTransport } from "./transport";
 import type { Options } from "./types";
 import { SDK_VERSION } from "./version";
@@ -73,14 +74,17 @@ export class Client extends BaseClient<Options> {
   install(): void {
     if (this.transport.disabled) return;
     const own = cleanUrl(this.options.url).replace(/\/+$/, "");
-    this.cleanups.push(
-      instrument(
-        (crumb) => this.addBreadcrumb(crumb),
-        this.options.breadcrumbs ?? {},
-        (url) => url.startsWith(own) && url.includes("/api/ingest/"),
-        this.options.scrub !== false,
-      ),
-    );
+    const { breadcrumbs } = this.options;
+    if (breadcrumbs !== false) {
+      this.cleanups.push(
+        instrument(
+          (crumb) => this.addBreadcrumb(crumb),
+          breadcrumbs === true ? {} : (breadcrumbs ?? {}),
+          (url) => url.startsWith(own) && url.includes("/api/ingest/"),
+          this.options.scrub !== false,
+        ),
+      );
+    }
     if (this.options.globalHandlers !== false) {
       const onError = (event: ErrorEvent) => {
         const error =
@@ -112,6 +116,16 @@ export class Client extends BaseClient<Options> {
       removeEventListener("pagehide", onHide);
       document.removeEventListener("visibilitychange", onVisibility);
     });
+  }
+
+  // A failed fetch has the wrapper of the SDK as its newest frame. Remove it,
+  // so that allowUrls and denyUrls look at the code of the app.
+  protected override prepare(exceptions: ExceptionValue[]): void {
+    for (const exception of exceptions) {
+      if (exception.frames) {
+        exception.frames = exception.frames.filter((frame) => !isWrapper(frame));
+      }
+    }
   }
 
   protected override keep(top: Frame | undefined): boolean {

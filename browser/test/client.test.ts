@@ -62,10 +62,39 @@ describe("captureException", () => {
     expect(await sentEvents(client, sent)).toHaveLength(1);
   });
 
-  test("maxEventsPerPage stops a loop", async () => {
+  test("maxEventsPerPage stops a loop for the rest of the hour, with one line", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const { client, sent } = makeClient({ maxEventsPerPage: 3 });
-    for (let n = 0; n < 10; n++) client.captureException(thrown(`n${n}`));
+    const clock = vi.spyOn(performance, "now");
+    const start = performance.now();
+    const loop = () => {
+      for (let n = 0; n < 10; n++) client.captureException(thrown(`n${n}`));
+    };
+    clock.mockReturnValue(start);
+    loop();
+    clock.mockReturnValue(start + 59 * 60_000);
+    loop();
+    clock.mockRestore();
     expect(await sentEvents(client, sent)).toHaveLength(3);
+    expect(error.mock.calls).toEqual([
+      [
+        "[mothtrap] The page sent 3 events in one hour (maxEventsPerPage). The SDK drops the new events until the hour ends.",
+      ],
+    ]);
+    vi.spyOn(performance, "now").mockReturnValue(start + 61 * 60_000);
+    loop();
+    vi.mocked(performance.now).mockRestore();
+    expect(await sentEvents(client, sent)).toHaveLength(6);
+    expect(error).toHaveBeenCalledTimes(1);
+  });
+
+  test("maxEventsPerPage 0 sends nothing, also after an hour", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { client, sent } = makeClient({ maxEventsPerPage: 0 });
+    vi.spyOn(performance, "now").mockReturnValue(2 * 60 * 60_000);
+    client.captureException(thrown("x"));
+    vi.mocked(performance.now).mockRestore();
+    expect(await sentEvents(client, sent)).toHaveLength(0);
   });
 
   test("ignoreErrors, allowUrls and denyUrls drop errors", async () => {
@@ -86,6 +115,26 @@ describe("captureException", () => {
     const allowed = makeClient({ allowUrls: ["https://shop.example.com"] });
     allowed.client.captureException(error);
     expect(await sentEvents(allowed.client, allowed.sent)).toHaveLength(0);
+  });
+
+  test("a pattern with the flag g matches each error", async () => {
+    const { client, sent } = makeClient({
+      ignoreErrors: [/ResizeObserver/g],
+      denyUrls: [/extension/g],
+    });
+    for (let n = 0; n < 4; n++) {
+      client.captureException(new Error("ResizeObserver loop"));
+      const error = new Error("x");
+      error.stack = "Error: x\n    at x (chrome-extension://abc/content.js:1:1)";
+      client.captureException(error);
+    }
+    expect(await sentEvents(client, sent)).toHaveLength(0);
+  });
+
+  test("a pattern with no value matches nothing", async () => {
+    const { client, sent } = makeClient({ ignoreErrors: [undefined as unknown as string] });
+    client.captureException(new Error("kept"));
+    expect(await sentEvents(client, sent)).toHaveLength(1);
   });
 
   test("sampleRate drops a share of the events", async () => {
@@ -116,15 +165,38 @@ describe("captureException", () => {
   });
 
   test("an SDK fault never reaches the app", () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const { client } = makeClient({
       beforeSend: () => {
         throw new Error("bug in beforeSend");
       },
     });
-    const error = vi.spyOn(console, "error").mockImplementation(() => {});
     expect(() => client.captureException(new Error("x"))).not.toThrow();
     expect(client.captureException(new Error("y"))).toBeUndefined();
+    expect(error.mock.calls).toEqual([
+      ["[mothtrap] captureException failed, and the event is lost: Error: bug in beforeSend"],
+    ]);
     error.mockRestore();
+  });
+
+  test("a hook that returns a promise does not replace the event, and gives one line", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { client, sent } = makeClient({
+      beforeSend: (async () => {
+        throw new Error("rejected");
+      }) as never,
+      beforeBreadcrumb: (async (crumb: object) => crumb) as never,
+    });
+    client.addBreadcrumb({ message: "crumb" });
+    client.captureException(new Error("one"));
+    client.captureException(new Error("two"));
+    const events = await sentEvents(client, sent);
+    expect(events.map((event) => event.exceptions?.[0]?.message)).toEqual(["one", "two"]);
+    expect(events[0]!.breadcrumbs?.[0]?.message).toBe("crumb");
+    expect(error.mock.calls.map(([line]) => line)).toEqual([
+      expect.stringContaining("beforeBreadcrumb returned a promise"),
+      expect.stringContaining("beforeSend returned a promise"),
+    ]);
   });
 });
 
@@ -149,6 +221,7 @@ describe("a bad value never throws into the app", () => {
       },
     });
     expect(client.captureException(hostile)).toBeUndefined();
+    expect(makeClient().client.captureException(hostile)).toBeDefined();
   });
 
   test("the scope functions", async () => {
@@ -172,6 +245,15 @@ describe("a bad value never throws into the app", () => {
     expect(Mothtrap.init(null as unknown as Mothtrap.Options)).toBeUndefined();
     expect(Mothtrap.init(undefined as unknown as Mothtrap.Options)).toBeUndefined();
     expect(Mothtrap.init({} as Mothtrap.Options)).toBeUndefined();
+    const missing = { url: undefined, key: KEYS.browser } as unknown as Mothtrap.Options;
+    expect(Mothtrap.init(missing)).toBeUndefined();
+    const lines = vi.mocked(console.error).mock.calls;
+    expect(lines).toHaveLength(4);
+    for (const [line] of lines) {
+      expect(line).toBe(
+        "[mothtrap] The SDK has no URL or no key. It sends nothing. Set the url and key options.",
+      );
+    }
   });
 
   test("a hook that captures or logs does not call itself again", async () => {

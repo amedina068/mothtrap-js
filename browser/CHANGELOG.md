@@ -4,6 +4,31 @@ All notable changes to `@rustybar/browser` are in this file. The format is based
 
 ## [Unreleased]
 
+### Added
+
+- `breadcrumbs: false` turns off all the automatic breadcrumbs. Before, it had no effect.
+- One log line when the server refuses an event, with the status and the code. Before, the event was lost with no line.
+- One log line when `init` runs in a worker. The SDK does not run there.
+- One log line when `init` has no `url` or no `key`. Before, the line was a `TypeError` of the SDK.
+- The README tells how to upload source maps.
+
+### Changed
+
+- `maxEventsPerPage` is a limit for one hour, not for the life of the page. At the limit, the SDK writes one line. Before, a page that stayed open sent nothing more after 100 events, with no line.
+- A thrown value that is not an `Error` has a more useful text. An `Event` gives its type and the URL of its target, and the error that it holds is a linked error. A `Response` or an `XMLHttpRequest` gives its status and its URL. These URLs have no query string. The titles of these issues change, so Mothtrap makes new issues for them.
+- A `Map`, a `Set`, a `Headers`, a `FormData` or a `URLSearchParams` in extra, contexts or breadcrumb data keeps its entries, and the scrub filters its keys. Before, it became `{}`.
+- If `beforeSend` or `beforeBreadcrumb` returns a promise, the SDK writes one line and sends the value of before the hook. Before, it sent an event with no data.
+- The build is 0.91 KiB larger (gzip). Its budget is now 11 KiB.
+
+### Fixed
+
+- An event has no frame of the wrappers of the SDK, also in a bundle and in a minified file. Thus `allowUrls` and `denyUrls` look at the code of the app. Before, `allowUrls` dropped the error of a failed `fetch`. The first frame of these events changes, so Mothtrap can make new issues for them.
+- `close` and a second `init` keep a wrapper that other code added later to `fetch`, `console`, `XMLHttpRequest` or `history`. Before, they removed it, for example a wrapper that adds an authorization header.
+- The breadcrumb of an `XMLHttpRequest` is in the event when the app captures the error in a listener of the request, for example with axios.
+- A frame `at async <url>` with no function name has the correct file. Before, the file was `async https://...`.
+- A pattern with the flag `g` in `ignoreErrors`, `allowUrls` or `denyUrls` matches each error. Before, it missed every second error.
+- If one field of an error or one value of extra throws when the SDK reads it, the SDK sends the other fields. Before, the event was lost or had less data.
+
 ## [0.5.0] - 2026-12-23
 
 A Mothtrap server that is down, slow or behind a broken proxy does not affect the page.

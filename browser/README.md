@@ -13,7 +13,7 @@ For a Vue 3 app, use [`@mothtrap/vue`](https://github.com/amedina068/mothtrap-js
 | 0.3.0 | 1.1 | v0.4.0. The allowed origins of a browser key need v0.6.0. |
 | 0.2.0 | 1.1 | v0.4.0 |
 
-The SDK works in the browsers that have `fetch` and `Promise`: Chrome, Edge, Firefox and Safari of the last 5 years. The default entry is about 10 KiB with gzip.
+The SDK works in the browsers that have `fetch` and `Promise`: Chrome, Edge, Firefox and Safari of the last 5 years. The default entry is about 11 KiB with gzip.
 
 ## Install
 
@@ -87,7 +87,7 @@ CAUTION: Never put the server key (`mts_...`) in the front end. A server key is 
 
 | Function | Effect |
 |---|---|
-| `init(options)` | Starts the SDK. Returns the client, or `undefined` on a server (SSR) or with `enabled: false`. A second call replaces the first client. |
+| `init(options)` | Starts the SDK. Returns the client, or `undefined` on a server (SSR), in a worker, with no `url` or `key`, or with `enabled: false`. A second call replaces the first client. |
 | `captureException(error, context?)` | Sends an error. Returns the event id, or `undefined` when the SDK dropped it. |
 | `captureMessage(text, level?, context?)` | Sends a message. The default level is `info`. |
 | `addBreadcrumb(breadcrumb)` | Adds a breadcrumb: `{ type, category, message, level, data }`. |
@@ -98,7 +98,7 @@ CAUTION: Never put the server key (`mts_...`) in the front end. A server key is 
 | `setFingerprint(parts \| null)` | Sets the grouping override. `{{ default }}` means the default hash. |
 | `setTransaction(name \| null)` | Sets the transaction, for example the route name. |
 | `flush(timeoutMs?)` | Sends the queue now. Resolves `true` when nothing waits to send. |
-| `close(timeoutMs?)` | Sends the queue, then removes the handlers and the breadcrumb patches. |
+| `close(timeoutMs?)` | Sends the queue, then removes the handlers and the breadcrumb wrappers. If other code wrapped the same function later, its wrapper stays. |
 | `getClient()` | Returns the current client. |
 
 `context` of a capture can have `level`, `tags`, `extra`, `contexts`, `fingerprint` and `mechanism`. For `captureMessage`, it can also have `params`, the values of the `{placeholders}`:
@@ -119,13 +119,13 @@ Mothtrap.captureMessage("Order {order} failed", "error", { params: { order: 42 }
 | `release` | none | For example a git SHA or `shop@2.4.0`. |
 | `dist` | none | The build of the release. |
 | `sampleRate` | `1` | The share of events to send, from 0 to 1. |
-| `beforeSend` | none | `(event, hint) => event \| null`. Changes or drops each event. `hint.originalException` is the error. |
-| `beforeBreadcrumb` | none | `(breadcrumb) => breadcrumb \| null`. Changes or drops each breadcrumb. |
+| `beforeSend` | none | `(event, hint) => event \| null`. Changes or drops each event. `hint.originalException` is the error. See "The hooks". |
+| `beforeBreadcrumb` | none | `(breadcrumb) => breadcrumb \| null`. Changes or drops each breadcrumb. See "The hooks". |
 | `ignoreErrors` | `[]` | Strings or patterns. The SDK drops an error when `"Type: message"` contains the string or matches the pattern. |
 | `allowUrls` | `[]` | Strings or patterns. When the list is not empty, the SDK sends only errors from a script URL that matches. |
 | `denyUrls` | `[]` | Strings or patterns. The SDK drops errors from a script URL that matches, for example `/extension:\/\//`. |
 | `maxBreadcrumbs` | `50` | The maximum is 100. |
-| `maxEventsPerPage` | `100` | The SDK sends no more events from this page after this count. |
+| `maxEventsPerPage` | `100` | The most events that the page sends in one hour. The hour starts with its first event. After this count, the SDK writes one line and drops the new events until the hour ends. |
 | `sendUserEmail` | `false` | Sends `user.email`. |
 | `sendUserName` | `false` | Sends `user.username` and `user.name`. |
 | `sendUserIp` | `false` | Asks the server to fill `user.ip_address` from the address of the request (`infer_ip`). |
@@ -136,14 +136,60 @@ Mothtrap.captureMessage("Order {order} failed", "error", { params: { order: 42 }
 | `maxQueueSize` | `100` | The most events that wait to send, retries included. A queue with this count goes out at once. While the queue is full, the SDK drops each new event. |
 | `maxQueueBytes` | `2097152` | The most bytes of the events that wait to send, retries included. |
 | `globalHandlers` | `true` | Installs the `error` and `unhandledrejection` handlers. |
-| `breadcrumbs` | all on | `{ console, fetch, xhr, navigation, clicks, urlQuery }`. `console` is `true`, `false` or a list of methods. The default list is `["warn", "error"]`. `urlQuery` is `false` by default. See "What the SDK sends". |
+| `breadcrumbs` | all on | `false` turns off all the automatic breadcrumbs. As an alternative, give `{ console, fetch, xhr, navigation, clicks, urlQuery }`. `console` is `true`, `false` or a list of methods. The default list is `["warn", "error"]`. `urlQuery` is `false` by default. See "What the SDK sends". |
 | `scrub` | `true` | Replaces the values of sensitive keys (`password`, `token`, `secret`, `cookie`, `session` and more) with `[Filtered]` in extra, contexts, breadcrumb data, the object arguments of console breadcrumbs and a thrown value that is not an `Error`. The SDK does not scrub strings. |
+
+### The hooks
+
+`beforeSend` and `beforeBreadcrumb` must return the value at once. They cannot be `async`.
+
+CAUTION: Do not remove personal data in an `async` hook. The SDK cannot wait for a promise. It writes one line and sends the event as it was before the hook.
+
+If `beforeSend` throws, the SDK writes one line and the event is lost. The SDK does not send it, because the hook can be the code that removes personal data.
+
+## Source maps
+
+Without a source map, the frames of a minified bundle have short names and one long line. With the map, Mothtrap shows the file, the line and the code of your source. The server applies a map to the events that come after its upload.
+
+1. Set `release` in `init`. Use the same text for the upload, for example the git SHA.
+2. Build with source maps. With Vite, `hidden` writes the maps and puts no link to them in the bundle:
+
+   ```js
+   // vite.config.js
+   export default { build: { sourcemap: "hidden" } };
+   ```
+
+3. Make an API token with the ability `releases:write` in Mothtrap.
+4. After the build and before the deploy, upload the maps. Replace `1` with the id of the project:
+
+   ```sh
+   cd dist/assets
+   for map in *.js.map; do
+     curl --fail -X POST https://errors.example.com/api/v1/projects/1/source-maps \
+       -H "Authorization: Bearer $MOTHTRAP_TOKEN" \
+       -F "release=$RELEASE" \
+       -F 'url_prefix=~/assets/' \
+       -F "files[]=@$map"
+   done
+   ```
+
+5. Delete the `.map` files, so that the deploy does not make your source public.
+
+`url_prefix` is the path of the scripts on your site. `~` matches each host. For a Laravel app with Vite, the folder is `public/build/assets` and the prefix is `~/build/assets/`.
+
+The client CLI of Mothtrap does steps 4 and 5 in one command:
+
+```sh
+mothtrap sourcemaps upload dist/assets --release "$RELEASE" --url-prefix '~/assets/' --project 1 --delete-after
+```
 
 ## What the SDK sends
 
 - Errors that the page does not catch (`error` and `unhandledrejection`). The handlers of the app still run.
 - The linked errors of an error, at most 10 in all (protocol 1.3). The SDK follows the cause of an error (`error.cause`) and the members of an `AggregateError` (`error.errors`). The list is depth first: the error, then each member of a group, then the cause. With more than one error, each one has `mechanism.exception_id`. Each linked error has `mechanism.type` `chained`, `parent_id` and `source` (`cause` or `errors[<index>]`). An `AggregateError` has `is_exception_group` true. A cause or a member that is not an `Error` becomes a synthetic error with its value as text. A server older than protocol 1.3 drops these fields and reads the list as a chain.
 - The stack frames, newest first, from the V8, SpiderMonkey and JavaScriptCore stack formats. `file` and `abs_path` are the script URL with no query string and no fragment, so `?v=` and `?t=` of the Vite dev server do not change them. The server removes the content hash of a bundle name, so `app-3f9c2a1b.js` and `app-9d8e7f6a.js` give the same issue.
+- The SDK wraps `fetch`, `console`, `XMLHttpRequest` and `history`. It removes the frames of these wrappers from each event. Thus the newest frame of a failed `fetch` is the code of your app, and `allowUrls` and `denyUrls` look at this frame.
+- A thrown value or a rejection that is not an `Error`, as text. An `Event` gives its type and the URL of its target. If the event holds an error (`event.error` or `event.reason`), this error is a linked error. A `Response` or an `XMLHttpRequest` gives its status and its URL. These URLs have no query string.
 - Breadcrumbs: console warnings and errors, `fetch` and `XMLHttpRequest` (method, URL, status), navigation (`pushState`, `replaceState`, `popstate`) and clicks (a short CSS selector, never the text of an element or the value of an input).
 - A console breadcrumb has the arguments as text. The SDK cuts each object argument to the budget (depth 5, 100 keys, 1,024 characters for each string, 16 KiB in all) and scrubs its sensitive keys. It does not run the getters of an object. The SDK does not scrub strings. Thus `console.error("Bearer abc")` sends `Bearer abc`. To remove such text, use `beforeBreadcrumb`, or set `breadcrumbs: { console: false }`.
 - The SDK wraps `console.warn` and `console.error`. Thus the developer tools can show the file of the SDK as the source of a line. To see the source of your app, add the SDK file to the ignore list of the developer tools. As an alternative, set `breadcrumbs: { console: false }`.
@@ -193,6 +239,8 @@ The SDK also writes one line in these cases, not one line for each event:
 
 - A rate limit starts. The line gives the status and the length of the wait.
 - The queue is full.
+- The server refuses an event, for example because it is too large. The line gives the status and the code.
+- The page sent `maxEventsPerPage` events in one hour.
 
 The option `outagePause` changes the length of the pause. If the server sends a longer `Retry-After`, the longer time applies.
 
@@ -218,7 +266,19 @@ The SDK does not use `eval` or `new Function`. Thus it does not need `'unsafe-ev
 
 The import does not touch `window` or `document`. On the server, `init` does nothing and returns `undefined`. The other functions do nothing.
 
+## Workers
+
+The SDK does not run in a web worker or a service worker. There, `init` writes one line, sends nothing and returns `undefined`. An error that a web worker does not catch goes to the `error` event of the `Worker` object. Send it from the page:
+
+```js
+worker.addEventListener("error", (event) => {
+  Mothtrap.captureException(event.error ?? new Error(event.message));
+});
+```
+
 ## Troubleshooting
+
+If the console shows "The SDK has no URL or no key", set the options `url` and `key`. An environment variable that the build does not have is the usual cause.
 
 The SDK logs the error code of a refusal to the console. Each code has its fix:
 
