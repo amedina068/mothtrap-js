@@ -19,7 +19,7 @@ function text(value: unknown, scrub: boolean): string {
   if (typeof value === "string") return cutString(value);
   if (value instanceof Error) return cutString(`${value.name}: ${value.message}`);
   try {
-    return JSON.stringify(normalize(value, scrub)) ?? String(value);
+    return JSON.stringify(normalize(value, scrub, true)) ?? String(value);
   } catch {
     return "[Unserializable]";
   }
@@ -94,21 +94,32 @@ export function instrument(
   const consoleOption = options.console ?? ["warn", "error"];
   const consoleLevels: ConsoleLevel[] =
     consoleOption === true ? ["debug", "info", "log", "warn", "error"] : consoleOption || [];
+  // A value or a hook of the app can log again while the SDK reads it.
+  let reading = false;
   for (const method of consoleLevels) {
     patch(
       console,
       method,
       (original) =>
         function (this: unknown, ...args: unknown[]) {
-          try {
-            add({
-              type: "debug",
-              category: "console",
-              level: CONSOLE_LEVELS[method],
-              message: cutString(args.map((arg) => text(arg, scrub)).join(" ")),
-            });
-          } catch {
-            // A breadcrumb never breaks the console.
+          if (!reading) {
+            reading = true;
+            try {
+              add({
+                type: "debug",
+                category: "console",
+                level: CONSOLE_LEVELS[method],
+                message: cutString(
+                  args
+                    .slice(0, 20)
+                    .map((arg) => text(arg, scrub))
+                    .join(" "),
+                ),
+              });
+            } catch {
+              // A breadcrumb never breaks the console.
+            }
+            reading = false;
           }
           return (original as (...a: unknown[]) => unknown).apply(this, args);
         } as typeof original,
@@ -178,7 +189,7 @@ export function instrument(
           try {
             const request = info.get(this);
             if (request && !isOwnUrl(request.url)) {
-              this.addEventListener("loadend", () => {
+              const done = () => {
                 const status = this.status || undefined;
                 add({
                   type: "http",
@@ -186,7 +197,9 @@ export function instrument(
                   level: httpLevel(status),
                   data: { ...request, ...(status === undefined ? {} : { status_code: status }) },
                 });
-              });
+              };
+              // The app can use the same object for many requests.
+              this.addEventListener("loadend", done, { once: true });
             }
           } catch {
             // A breadcrumb never breaks the request.

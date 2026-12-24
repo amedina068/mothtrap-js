@@ -4,6 +4,59 @@ All notable changes to `@mothtrap/node` are in this file. The format is based on
 
 ## [Unreleased]
 
+A Mothtrap server that is down, slow or behind a broken proxy does not affect the app.
+
+### Added
+
+- The outage pause (PROTOCOL.md, section 7). When a send fails and no retry remains, the SDK drops the events and opens no connection for 60 seconds. Then one request is the probe. The option `outagePause` sets the length. One log line gives the host, the cause and the length.
+- The option `maxQueueBytes` (default 10 MiB) limits the bytes of the events that wait to send.
+- One log line tells about a rate limit, and one about a full queue. One log line at the end of the process, or at `close`, gives the count of all the lost events and the cause.
+- The contract suite uses the `mothtrap-protocol` tag `protocol-v1.3.2` (`.protocol-ref`). The driver runs the scenarios `outage_*` with the capabilities `outage_pause` and `background_queue`.
+
+### Changed
+
+- The SDK sends one request at a time. Before, each full batch opened one more connection to a slow server.
+- An answer that is not from Mothtrap starts a pause with no retry: a `2xx` or `3xx` with no valid body, or a `401`, `403`, `404` or `405` with no Mothtrap error code. A `5xx` that is not in the retry list does the same. Before, a `404` page of a proxy turned the SDK off for the process.
+- The SDK does not follow a redirect.
+- `timeout` is 10 seconds at most. `Retry-After` is one hour at most when the answer has no Mothtrap error code.
+- A small `maxQueueSize` sends the queue when it has this count. Before, the queue waited for the timer and dropped events.
+- `flush` resolves `false` at once when the next retry comes after its time limit.
+- The SDK sends with `node:http` or `node:https`, not with the global `fetch`. Thus `setGlobalDispatcher` of `undici` has no effect on the SDK. On Node 24 and later, `NODE_USE_ENV_PROXY=1` still applies. The option `fetch` still replaces the sender.
+- A request does not keep the process alive. At the end of the process, the SDK sends the queue with no retry. It waits at most `shutdownTimeout` (2 seconds), or 0 seconds during a pause. Before, a server that did not answer held a script for 5 to 30 seconds.
+- `shutdownTimeout` is 2000 at most (PROTOCOL.md, section 2). To wait longer, call `await Mothtrap.flush(timeoutMs)`.
+- The SDK sends with `node:http` or `node:https`, not with the global `fetch`. A mock of the global `fetch` has no effect now: give it to the SDK with the option `fetch`. With this option, a request can keep the process alive until `timeout`.
+- A header value that is a URL or a path goes out with no query string, no fragment and no user info, for example `Referer` and `X-Original-URI`. Before, a token in the `Referer` went out.
+- With `debug: true`, the line of a dropped event names the true cause: a pause or a rate limit with the seconds that remain, a full queue, a client that is off, or a filter of the app.
+- With `--unhandled-rejections=warn-with-error-code`, the SDK sends a rejection only when the app has its own `unhandledRejection` listener. A listener of the SDK removes the warning and the exit code of Node. This applies to each `exitMode`. If the app has no listener at `init`, the SDK writes one line.
+- A rejection with an object that is not an `Error` has the text of Node, for example `#<Object>`. If the app has its own `unhandledRejection` listener, the SDK sends the object itself, as before. The README shows this listener.
+
+### Fixed
+
+- The time limit of a request covers the body of the answer, and the SDK reads 64 KiB at most. Before, a body with no end used the memory and the connection of the app with no limit.
+- The limit of the queue counts the events that wait for a retry.
+- The SDK does no work for an event that it drops, for example during a pause or after `429`. The app can capture the same error object again after the pause.
+- A value with no text form, for example `Object.create(null)`, does not make a function of the SDK throw. This applies to `init(null)`, the scope functions, `beforeSend` and an error with a `message` that throws.
+- A `beforeSend` or a `beforeBreadcrumb` that captures or logs does not call itself again.
+- A typed array or an `ArrayBuffer` becomes its type and its size, for example `[Uint8Array 10000000]`. Before, 10 MB blocked the app for 2 seconds. One capture keeps 256 KiB of text at most from each value.
+- A stack line with many parentheses does not take seconds.
+- A key with a space, a line break or another bad character turns the SDK off with one setup line. The SDK also removes the key from each line that it logs. In v0.4.1, the text of an error can show the key.
+- `captureException(null)` and a promise that is rejected with no reason make an event. Before, the SDK lost them.
+- The text of `captureMessage` filters the sensitive keys in an object parameter. Before, only `params` had the filter. A text parameter with a sensitive name, for example `{password}`, is `[Filtered]` in the text and in `params`. Before, its value went out.
+- With `requestBody`, a text body or a JSON body that does not parse becomes `[Filtered]` when it contains a sensitive word. Before, it went out as it was.
+- A proxy of `NODE_USE_ENV_PROXY` that opens no good tunnel does not hold the process or a socket.
+- A closed client removes its listeners from the process when its last batch ends.
+- A batch that the server refuses with `413` after the split writes one line. Before, the SDK dropped it in silence.
+- A capture on a full stack does not stop the process. Before, it stopped Node 24 when the app used an `AsyncLocalStorage`.
+- An uncaught error stays an unhandled event when a listener of the app captures the same error first.
+- A secret at the end of a long source line does not go out in part. The SDK scrubs the line before it cuts the line.
+- The SDK sends a stack overflow that the app captures in each frame. Before, a capture that failed with a full stack marked the error as sent, so the SDK dropped it.
+- With `exitMode: "node"`, the process ends or lives as it does with no SDK. Before, an app with only an `uncaughtException` listener ended after a rejection.
+- In a worker thread, the parent gets the `error` event of an uncaught error.
+- A command line flag `--unhandled-rejections` wins over `NODE_OPTIONS`, also in the form with a space.
+- With a DNS server that does not answer, the SDK does not call `dns.lookup`. Before, its lookups used the threads of Node, so a lookup of the app waited for up to 25 seconds.
+- The scrubber of the source lines takes a linear time. It also hides a password after `://` when the URL has no valid scheme.
+- `errorHandler()` always calls the next error middleware, also when `shouldHandle` throws.
+
 ## [0.4.1] - 2026-12-23
 
 ### Changed

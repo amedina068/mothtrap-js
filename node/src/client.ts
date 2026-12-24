@@ -3,19 +3,24 @@ import { hostname, release, type } from "node:os";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import {
+  atLeast,
   BaseClient,
   type CaptureContext,
   cutString,
   type ExceptionValue,
+  fetchSend,
   forkScope,
+  keyProblem,
   type Level,
   type MothtrapEvent,
   type Scope,
-  Transport,
+  type Send,
 } from "@mothtrap/core";
 import { prepareFrames, SourceReader } from "./frames";
 import { installHandlers } from "./process";
 import { collectRequest, type RequestLike } from "./request";
+import { httpSend } from "./send";
+import { NodeTransport } from "./transport";
 import type { NodeOptions } from "./types";
 import { urlProblem } from "./url";
 import { PROTOCOL_VERSION, SDK_VERSION } from "./version";
@@ -28,6 +33,7 @@ interface NodeScope extends Scope {
 const GZIP_OVER_BYTES = 1024;
 const BATCH_ITEMS = 50;
 const BATCH_BYTES = 1024 * 1024;
+const QUEUE_BYTES = 10 * 1024 * 1024;
 const compress = promisify(gzip);
 const START_TIME = new Date(Date.now() - process.uptime() * 1000).toISOString();
 
@@ -77,6 +83,7 @@ function refused(status: number, code: string): string {
 }
 
 export class NodeClient extends BaseClient<NodeOptions> {
+  declare readonly transport: NodeTransport;
   protected readonly platform: string = "node";
   private readonly storage = new AsyncLocalStorage<NodeScope>();
   private readonly reader = new SourceReader();
@@ -90,17 +97,18 @@ export class NodeClient extends BaseClient<NodeOptions> {
       packages: [{ name: "npm:@mothtrap/node", version: SDK_VERSION }],
     };
     const url = resolved.url ?? "";
-    super(resolved, (log) => {
-      const base = resolved.fetch ?? globalThis.fetch.bind(globalThis);
-      const fetch: typeof globalThis.fetch = resolved.debug
-        ? async (input, init) => {
-            const response = await base(input, init);
-            console.debug(`[mothtrap] debug: the server answered ${response.status}.`);
-            return response;
+    super(resolved, (log, warn) => {
+      const endpoint = `${url.replace(/\/+$/, "")}/api/ingest/v1/batch`;
+      const base = resolved.fetch ? fetchSend(resolved.fetch, endpoint) : httpSend(endpoint);
+      const send: Send = resolved.debug
+        ? async (...request) => {
+            const answer = await base(...request);
+            console.debug(`[mothtrap] debug: the server answered ${answer.status}.`);
+            return answer;
           }
         : base;
-      return new Transport({
-        endpoint: `${url.replace(/\/+$/, "")}/api/ingest/v1/batch`,
+      return new NodeTransport({
+        endpoint,
         headers: {
           Authorization: `Bearer ${resolved.key ?? ""}`,
           "Content-Type": "application/json",
@@ -116,12 +124,15 @@ export class NodeClient extends BaseClient<NodeOptions> {
                   : undefined,
             }),
         sdk,
-        timeout: resolved.timeout ?? 5000,
-        fetch,
+        timeout: atLeast(resolved.timeout, 5000),
+        send,
         log,
+        warn,
         batchItems: BATCH_ITEMS,
         batchBytes: BATCH_BYTES,
-        maxQueue: resolved.maxQueueSize ?? 100,
+        maxQueue: atLeast(resolved.maxQueueSize, 100),
+        maxQueueBytes: atLeast(resolved.maxQueueBytes, QUEUE_BYTES),
+        outagePause: atLeast(resolved.outagePause, 60_000),
         refused,
       });
     });
@@ -130,13 +141,14 @@ export class NodeClient extends BaseClient<NodeOptions> {
         `The SDK read RUSTYBAR_${name}. Rename it to MOTHTRAP_${name}. The old name works until Mothtrap v1.0.0.`,
       );
     }
-    const problem = !url || !resolved.key ? "no-config" : urlProblem(url);
+    const badKey = keyProblem(resolved.key);
+    const problem = !url || !resolved.key ? "no-config" : (badKey ?? urlProblem(url));
     if (problem) {
       this.transport.disabled = true;
       this.warn(
         problem === "no-config"
           ? "The SDK has no URL or no key. It sends nothing. Set MOTHTRAP_URL and MOTHTRAP_KEY, or the url and key options."
-          : `${problem} The SDK sends nothing.`,
+          : (badKey ?? `${problem} The SDK sends nothing.`),
       );
     }
   }
@@ -144,20 +156,18 @@ export class NodeClient extends BaseClient<NodeOptions> {
   /** Installs the process handlers. */
   install(): void {
     if (this.transport.disabled) return;
-    // When the event loop is empty, send the queue. The batch timer does not
-    // keep the process alive.
-    const onBeforeExit = () => this.transport.flushQueue();
-    process.on("beforeExit", onBeforeExit);
-    this.cleanups.push(() => process.off("beforeExit", onBeforeExit));
+    // The protocol permits 2 seconds at the end of a process.
+    const limit = Math.min(atLeast(this.options.shutdownTimeout, 2000), 2000);
+    this.transport.watchExit(limit);
+    this.cleanups.push(() => this.transport.release());
     if (this.options.globalHandlers !== false) {
-      this.cleanups.push(
-        installHandlers(
-          this,
-          this.options.exitMode ?? "node",
-          this.options.shutdownTimeout ?? 2000,
-        ),
-      );
+      this.cleanups.push(installHandlers(this, this.options.exitMode ?? "node", limit));
     }
+  }
+
+  /** The last flush before the process ends: no retry, and no wait during an outage pause. */
+  finish(timeoutMs: number): Promise<void> {
+    return this.transport.finish(timeoutMs);
   }
 
   /**
@@ -180,7 +190,7 @@ export class NodeClient extends BaseClient<NodeOptions> {
   }
 
   override captureException(error: unknown, context?: CaptureContext): string | undefined {
-    return this.debug(super.captureException(error, context));
+    return this.debug(() => super.captureException(error, context));
   }
 
   override captureMessage(
@@ -188,7 +198,7 @@ export class NodeClient extends BaseClient<NodeOptions> {
     level?: Level,
     context?: CaptureContext,
   ): string | undefined {
-    return this.debug(super.captureMessage(message, level, context));
+    return this.debug(() => super.captureMessage(message, level, context));
   }
 
   protected override current(): Scope {
@@ -246,12 +256,22 @@ export class NodeClient extends BaseClient<NodeOptions> {
     return false;
   }
 
-  private debug(id: string | undefined): string | undefined {
+  private debug(capture: () => string | undefined): string | undefined {
+    const { transport } = this;
+    const before = transport.dropped + transport.overflow;
+    const id = capture();
     if (this.options.debug) {
+      // The transport counts only the events that it refuses.
+      const refused = transport.dropped + transport.overflow > before;
+      const cause = !this.enabled
+        ? "the client is off or closed"
+        : refused
+          ? transport.refusal
+          : "ignoreErrors, sampleRate, beforeSend, or an error object that the SDK got before";
       console.debug(
         id
           ? `[mothtrap] debug: the SDK captured the event ${id}.`
-          : "[mothtrap] debug: the SDK dropped the event. The cause is ignoreErrors, sampleRate, beforeSend, an error object that it sent before, or a disabled client.",
+          : `[mothtrap] debug: the SDK dropped the event. The cause is ${cause}.`,
       );
     }
     return id;

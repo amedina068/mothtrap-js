@@ -98,6 +98,43 @@ describe("automatic breadcrumbs", () => {
     });
   });
 
+  test("one XMLHttpRequest object with many requests makes one breadcrumb for each", () => {
+    const { client } = makeClient({ breadcrumbs: { console: false, clicks: false } });
+    const add = vi.spyOn(client, "addBreadcrumb");
+    const send = vi.spyOn(XMLHttpRequest.prototype, "send").mockImplementation(function (
+      this: XMLHttpRequest,
+    ) {
+      this.dispatchEvent(new ProgressEvent("loadend"));
+    });
+    client.install();
+    const request = new XMLHttpRequest();
+    for (let n = 0; n < 10; n++) {
+      request.open("GET", "/api/poll");
+      request.send();
+    }
+    expect(add).toHaveBeenCalledTimes(10);
+    void client.close(0);
+    send.mockRestore();
+  });
+
+  test("a getter that logs does not call the console wrapper again", () => {
+    const { client } = makeClient({ breadcrumbs: { fetch: false, xhr: false, clicks: false } });
+    const original = vi.spyOn(console, "warn").mockImplementation(() => {});
+    client.install();
+    const value = new Proxy(
+      { a: 1 },
+      {
+        get(target, key) {
+          console.warn("read", value);
+          return Reflect.get(target, key);
+        },
+      },
+    );
+    console.warn(value);
+    expect(original.mock.calls.length).toBeLessThan(20);
+    void client.close(0);
+  });
+
   test("navigation records pushState and popstate", async () => {
     const { client, sent } = installed({ console: false, fetch: false, xhr: false, clicks: false });
     history.pushState({}, "", "/checkout?step=2");

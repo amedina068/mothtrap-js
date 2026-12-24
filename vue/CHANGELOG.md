@@ -4,6 +4,15 @@ All notable changes to `@rustybar/vue` are in this file. The format is based on 
 
 ## [Unreleased]
 
+### Changed
+
+- The changes of `@mothtrap/browser`: a Mothtrap server that is down or slow does not affect the page. Read its changelog.
+
+### Fixed
+
+- `attachProps` does not make the component depend on its props.
+- `createMothtrap()` with no options logs one error. Before, it threw into the app.
+
 ## [0.4.1] - 2026-12-23
 
 ### Changed

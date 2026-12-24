@@ -101,6 +101,8 @@ describe("page hide fallback (J14)", () => {
       const [url, blob] = beacon.mock.calls[0] as unknown as [string, Blob];
       expect(url).toBe(client.transport.endpoint);
       expect(await blob.text()).toContain("last words");
+      // The browser refused the request, so this is not an outage.
+      expect(client.transport.paused).toBe(false);
       await client.close(0);
     } finally {
       delete (navigator as { sendBeacon?: unknown }).sendBeacon;
@@ -267,9 +269,9 @@ describe("refusals", () => {
     expect(error).toHaveBeenCalledTimes(1);
   });
 
-  test("an HTML answer is dropped", async () => {
+  test("an HTML answer is dropped with no retry", async () => {
     const { client, sent } = makeClient({}, [{ status: 200, body: "<html>" }]);
-    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
     client.captureMessage("one");
     expect(await client.flush(1000)).toBe(true);
     expect(sent).toHaveLength(1);
@@ -287,6 +289,7 @@ describe("origin_not_allowed (PROTOCOL.md, section 4)", () => {
     const { client, sent } = makeClient({}, [refused]);
     client.captureMessage("one");
     client.transport.flushQueue();
+    await Promise.resolve();
     client.captureMessage("two");
     expect(queueOf(client)).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(10);
@@ -313,12 +316,13 @@ describe("origin_not_allowed (PROTOCOL.md, section 4)", () => {
     expect(message).not.toContain("Copy the current browser key");
   });
 
-  test("two batches in flight log one error", async () => {
+  test("a refusal of one batch drops the next batch and logs one error", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const { client, sent } = makeClient({}, [refused, refused]);
     for (let n = 0; n < 40; n++) client.captureMessage(`m${n}`);
     await client.flush(1000);
-    expect(sent).toHaveLength(2);
+    // The SDK sends one request at a time.
+    expect(sent).toHaveLength(1);
     expect(client.enabled).toBe(false);
     expect(error).toHaveBeenCalledTimes(1);
   });
@@ -389,7 +393,9 @@ describe("retryAfterSeconds", () => {
   test("it reads seconds and an HTTP date", () => {
     expect(retryAfterSeconds("12")).toBe(12);
     expect(retryAfterSeconds(null)).toBeUndefined();
-    expect(retryAfterSeconds("soon")).toBeUndefined();
+    for (const bad of ["soon", "-5", "1.5", "1e3", "5 seconds", "Monday soon"]) {
+      expect(retryAfterSeconds(bad), bad).toBeUndefined();
+    }
     const date = new Date(Date.now() + 10_000).toUTCString();
     expect(retryAfterSeconds(date)).toBeGreaterThan(8);
   });

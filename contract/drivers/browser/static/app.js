@@ -11,9 +11,21 @@ function start(env, options = {}) {
     key: env.browserKey,
     release: env.release,
     environment: env.environment,
+    ...(env.outagePause ? { outagePause: env.outagePause } : {}),
     ...options,
   });
 }
+
+/** Sends each message with one capture and one flush. */
+async function sendEach(...texts) {
+  for (const text of texts) {
+    Mothtrap.captureMessage(text);
+    await Mothtrap.flush(15_000);
+  }
+}
+
+/** Waits until the outage pause is over. */
+const pauseEnd = (env) => sleep(env.outagePause + 500);
 
 function throwError(message) {
   throw new Error(message);
@@ -329,7 +341,58 @@ const scenarios = {
     }
     return { timeout_ms: timeout, cases };
   },
+
+  // The outage scenarios (PROTOCOL.md, section 7, "The outage pause").
+  async outage_pause(env) {
+    start(env);
+    await sendEach("outage first");
+    const started = performance.now();
+    await sendEach("outage paused 1", "outage paused 2", "outage paused 3");
+    return { paused_ms: Math.round(performance.now() - started) };
+  },
+
+  async outage_probe(env) {
+    start(env);
+    await sendEach("outage first");
+    await pauseEnd(env);
+    await sendEach("outage probe", "outage paused 1", "outage paused 2");
+  },
+
+  async outage_recovery(env) {
+    start(env);
+    await sendEach("outage first", "outage paused 1");
+    await pauseEnd(env);
+    await sendEach("outage back 1", "outage back 2", "outage back 3");
+  },
+
+  async outage_foreign_refusal(env) {
+    start(env);
+    await sendEach("outage first", "outage paused 1");
+    await pauseEnd(env);
+    await sendEach("outage probe", "outage paused 2");
+    await pauseEnd(env);
+    await sendEach("outage back");
+  },
+
+  async outage_queue(env) {
+    start(env);
+    Mothtrap.captureMessage("outage first");
+    const first = Mothtrap.flush(15_000);
+    await sleep(200);
+    for (const n of [1, 2, 3]) Mothtrap.captureMessage(`outage waiting ${n}`);
+    await first;
+    await pauseEnd(env);
+    await sendEach("outage back");
+  },
 };
+
+// The steps are the same. Only the answers of the server are different.
+scenarios.outage_proxy_error = scenarios.outage_pause;
+scenarios.outage_html_answer = scenarios.outage_recovery;
+scenarios.outage_redirect = scenarios.outage_recovery;
+scenarios.outage_key_refused = scenarios.outage_recovery;
+scenarios.outage_large_answer = scenarios.outage_recovery;
+scenarios.outage_retry_after = scenarios.outage_recovery;
 
 window.runScenario = async (name, env) => {
   const scenario = scenarios[name];

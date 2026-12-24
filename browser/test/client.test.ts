@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import * as Mothtrap from "../src/index";
 import { SDK_VERSION } from "../src/version";
 import { KEYS, makeClient, sentEvents, thrown } from "./helpers";
@@ -125,6 +125,80 @@ describe("captureException", () => {
     expect(() => client.captureException(new Error("x"))).not.toThrow();
     expect(client.captureException(new Error("y"))).toBeUndefined();
     error.mockRestore();
+  });
+});
+
+describe("a bad value never throws into the app", () => {
+  const noText = Object.create(null) as string;
+
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  test("an error that throws a value with no text", () => {
+    const { client } = makeClient({
+      beforeSend: () => {
+        throw noText;
+      },
+    });
+    expect(client.captureException(new Error("x"))).toBeUndefined();
+    expect(client.captureMessage("x")).toBeUndefined();
+    const hostile = Object.defineProperty(new Error("x"), "message", {
+      get: () => {
+        throw noText;
+      },
+    });
+    expect(client.captureException(hostile)).toBeUndefined();
+  });
+
+  test("the scope functions", async () => {
+    const { client, sent } = makeClient();
+    client.setTags(undefined as unknown as Record<string, string>);
+    client.setTag("a", noText);
+    client.setTag(noText, "a");
+    client.setFingerprint("abc" as unknown as string[]);
+    client.setFingerprint([noText]);
+    client.setTransaction(noText);
+    client.setUser({ id: noText });
+    client.setExtra(noText, 1);
+    client.setContext(noText, {});
+    client.addBreadcrumb(null as unknown as object);
+    client.captureMessage("still works", "info", { tags: { b: noText } });
+    const [event] = await sentEvents(client, sent);
+    expect(event!.tags).toEqual({ a: "[No text]", b: "[No text]" });
+  });
+
+  test("init with no options", () => {
+    expect(Mothtrap.init(null as unknown as Mothtrap.Options)).toBeUndefined();
+    expect(Mothtrap.init(undefined as unknown as Mothtrap.Options)).toBeUndefined();
+    expect(Mothtrap.init({} as Mothtrap.Options)).toBeUndefined();
+  });
+
+  test("a hook that captures or logs does not call itself again", async () => {
+    const beforeSend = vi.fn((event) => {
+      client.captureException(new Error("in the hook"));
+      return event;
+    });
+    const beforeBreadcrumb = vi.fn((crumb) => {
+      console.warn("in the hook");
+      client.addBreadcrumb({ message: "in the hook" });
+      return crumb;
+    });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { client, sent } = makeClient({
+      beforeSend,
+      beforeBreadcrumb,
+      breadcrumbs: { fetch: false, xhr: false, navigation: false, clicks: false },
+    });
+    client.install();
+    console.warn("one");
+    client.captureException(new Error("two"));
+    expect(beforeSend).toHaveBeenCalledTimes(1);
+    expect(beforeBreadcrumb).toHaveBeenCalledTimes(1);
+    const events = await sentEvents(client, sent);
+    expect(events).toHaveLength(1);
+    expect(events[0]!.breadcrumbs).toHaveLength(1);
+    await client.close(0);
   });
 });
 
@@ -410,4 +484,23 @@ describe("the request of an event (J8)", () => {
       Object.defineProperty(document, "referrer", { value: "", configurable: true });
     }
   });
+});
+
+test("a sensitive key in a parameter of a message is filtered in the text also", async () => {
+  const { client, sent } = makeClient();
+  client.captureMessage("login {user}", "info", { params: { user: { password: "hunter2" } } });
+  client.captureMessage("{password} {user.api_key} {order}", "info", {
+    params: { password: "hunter2", "user.api_key": "hunter2", order: 42 },
+  });
+  const [event, named] = await sentEvents(client, sent);
+  expect(event!.message!.formatted).toBe('login {"password":"[Filtered]"}');
+  expect(named!.message).toEqual({
+    formatted: "[Filtered] [Filtered] 42",
+    template: "{password} {user.api_key} {order}",
+    params: ["[Filtered]", "[Filtered]", 42],
+  });
+  const raw = makeClient({ scrub: false });
+  raw.client.captureMessage("{token}", "info", { params: { token: "visible" } });
+  const [plain] = await sentEvents(raw.client, raw.sent);
+  expect(plain!.message!.formatted).toBe("visible");
 });

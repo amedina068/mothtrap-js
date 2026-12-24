@@ -49,7 +49,7 @@ export function createMothtrap(options: VueOptions): { install(app: App): void }
   return {
     install(app: App): void {
       if (typeof window === "undefined") return;
-      const { attachProps = false, logErrors = true, ...browserOptions } = options;
+      const { attachProps = false, logErrors = true, ...browserOptions } = options ?? {};
       const client = init({
         ...browserOptions,
         sdk: {
@@ -73,7 +73,7 @@ export function createMothtrap(options: VueOptions): { install(app: App): void }
             lifecycle: info,
             parents: parents(instance),
           };
-          if (attachProps && instance) framework.props = { ...instance.$props };
+          if (attachProps && instance) framework.props = instance.$props;
           getClient()?.captureException(error, {
             mechanism: { type: "vue.error_handler", handled: false },
             contexts: { framework },

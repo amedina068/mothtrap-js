@@ -7,6 +7,9 @@ import { cutString, type ExceptionValue, type Frame } from "@mothtrap/core";
 export const MAX_SOURCE_BYTES: number = 1024 * 1024;
 const MAX_CACHED_FILES = 50;
 const MAX_CONTEXT_FRAMES = 50;
+/** The scrubber reads more of a line than the event gets. Else it misses a secret at the cut. */
+const MAX_LINE_READ = 8192;
+const MAX_LINE = 1024;
 
 /** A path of a stack frame as a file path: file:///app/a.mjs becomes /app/a.mjs. */
 export function framePath(raw: string): string {
@@ -61,7 +64,7 @@ export class SourceReader {
       if (stat.isFile() && stat.size <= MAX_SOURCE_BYTES) {
         lines = readFileSync(path, "utf8")
           .split("\n")
-          .map((text) => cutString(text.replace(/\r$/, ""), 1024));
+          .map((text) => text.replace(/\r$/, "").slice(0, MAX_LINE_READ));
       }
     } catch {
       // The file is not there or cannot be read. The frame gets no context.
@@ -75,17 +78,40 @@ export class SourceReader {
 }
 
 /**
+ * Replaces each JSON Web Token in a run of [A-Za-z0-9_.-]: two parts that start
+ * with eyJ, then a part that can be empty. One regular expression for the token
+ * is slow on a long line of "eyJ-eyJ-".
+ */
+function scrubJwt(run: string): string {
+  if (!run.includes(".eyJ")) return run;
+  const parts = run.split(".");
+  const out: string[] = [];
+  for (let n = 0; n < parts.length; n++) {
+    const part = parts[n]!;
+    const start = n + 2 < parts.length ? part.search(/\beyJ[\w-]/) : -1;
+    if (start >= 0 && /^eyJ[\w-]/.test(parts[n + 1]!)) {
+      out.push(`${part.slice(0, start)}[Filtered]`);
+      n += 2;
+    } else {
+      out.push(part);
+    }
+  }
+  return out.join(".");
+}
+
+/**
  * The value patterns of the PHP SDK for free text. A source line can hold a
  * secret, for example a token in a test file. With scrub, each match becomes
  * [Filtered].
  */
-const SECRET_PATTERNS: [RegExp, string][] = [
-  // The password in the user info of a URL: scheme://user:password@host.
-  [/\b([a-z][a-z0-9+.-]*:\/\/[^\s/:@]*):[^\s/@]+@/gi, "$1:[Filtered]@"],
+const SECRET_PATTERNS: [RegExp, string | ((run: string) => string)][] = [
+  // The password in the user info of a URL: scheme://user:password@host. The
+  // pattern does not read the scheme: that is slow on a long line of "a.a.a.".
+  [/(:\/\/[^\s/:@]*):[^\s/@]+@/g, "$1:[Filtered]@"],
   // A Mothtrap key: mts_ and mtp_, or rbs_ and rbp_ from before the rename.
   [/\b(?:mt|rb)[sp]_[0-9a-f]{32}\b/g, "[Filtered]"],
   // A JSON Web Token.
-  [/\beyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g, "[Filtered]"],
+  [/[\w.-]+/g, scrubJwt],
   // A bearer token of 8 or more characters with a digit or a symbol.
   [/\b(bearer)\s+(?=[A-Za-z0-9._~+/=|-]*[0-9._~+/=|-])[A-Za-z0-9._~+/=|-]{8,}/gi, "$1 [Filtered]"],
 ];
@@ -93,7 +119,7 @@ const SECRET_PATTERNS: [RegExp, string][] = [
 /** Replaces the secrets of the value patterns in a line with [Filtered]. */
 export function scrubText(text: string): string {
   let out = text;
-  for (const [pattern, replacement] of SECRET_PATTERNS) out = out.replace(pattern, replacement);
+  for (const [pattern, by] of SECRET_PATTERNS) out = out.replace(pattern, by as string);
   return out;
 }
 
@@ -122,11 +148,16 @@ function explicitInApp(path: string, options: FrameOptions): boolean | undefined
   return undefined;
 }
 
-function scrubContext(context: NonNullable<Frame["context"]>): NonNullable<Frame["context"]> {
+/** Scrubs each line, then cuts it. */
+function cleanContext(
+  context: NonNullable<Frame["context"]>,
+  scrub: boolean,
+): NonNullable<Frame["context"]> {
+  const clean = (line: string) => cutString(scrub ? scrubText(line) : line, MAX_LINE);
   const out: NonNullable<Frame["context"]> = {};
-  if (context.pre) out.pre = context.pre.map(scrubText);
-  if (context.line !== undefined) out.line = scrubText(context.line);
-  if (context.post) out.post = context.post.map(scrubText);
+  if (context.pre) out.pre = context.pre.map(clean);
+  if (context.line !== undefined) out.line = clean(context.line);
+  if (context.post) out.post = context.post.map(clean);
   return out;
 }
 
@@ -155,7 +186,7 @@ export function prepareFrames(
       if ((inApp ?? isInApp(path)) && isAbsolute(path) && frame.line && read < MAX_CONTEXT_FRAMES) {
         read++;
         const context = reader.context(path, frame.line, options.contextLines);
-        if (context) frame.context = options.scrub ? scrubContext(context) : context;
+        if (context) frame.context = cleanContext(context, options.scrub);
       }
     }
   }

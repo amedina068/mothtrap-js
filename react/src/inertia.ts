@@ -57,7 +57,7 @@ export function instrumentInertia(router: InertiaRouter, options: InertiaOptions
     // "httpException" and "networkError".
     ...["invalid", "httpException"].map((type) =>
       router.on(type, (event) => {
-        const status = event.detail?.response?.status;
+        const status = event?.detail?.response?.status;
         addBreadcrumb({
           type: "http",
           category: "inertia.invalid",

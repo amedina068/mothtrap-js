@@ -45,6 +45,27 @@ describe("parseStack", () => {
     ]);
   });
 
+  test("a V8 eval frame keeps the parentheses of the URL", () => {
+    const at = (where: string) => parseStack(`    at eval (${where})`)[0];
+    expect(
+      at("eval at run (webpack-internal:///(rsc)/./app/page.tsx:5:9), <anonymous>:1:1"),
+    ).toEqual({
+      function: "eval",
+      abs_path: "webpack-internal:///(rsc)/./app/page.tsx",
+      file: "webpack-internal:///(rsc)/./app/page.tsx",
+      line: 5,
+      column: 9,
+    });
+    expect(at("eval at a (eval at b (https://x.example/a.js:7:1)), <anonymous>:1:1")?.line).toBe(7);
+  });
+
+  test("a hostile eval line takes a linear time", () => {
+    // The time of the first pattern was quadratic. The limit is wide.
+    const started = Date.now();
+    parseStack(`Error\n    at eval (eval at ${"(".repeat(200_000)})`);
+    expect(Date.now() - started).toBeLessThan(3000);
+  });
+
   test("a V8 eval frame uses the eval call site", () => {
     const [frame] = parseStack(
       "    at eval (eval at run (https://x.example/a.js:5:9), <anonymous>:1:1)",
@@ -300,3 +321,12 @@ describe("toExceptions", () => {
     );
   });
 });
+
+test.each([null, undefined])(
+  "an error with the value %s is an event, not a fault of the SDK",
+  (value) => {
+    const [first, ...rest] = toExceptions(value, { type: "generic", handled: true });
+    expect(first).toMatchObject({ type: "Error", message: `Non-Error value: ${value}` });
+    expect(rest).toEqual([]);
+  },
+);

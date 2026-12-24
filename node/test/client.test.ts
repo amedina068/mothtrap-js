@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { scrubText } from "../src/frames";
 import * as Mothtrap from "../src/index";
+import type { NodeOptions } from "../src/types";
 import { SDK_VERSION } from "../src/version";
 import { KEYS, makeClient, sentEvents, thrown } from "./helpers";
 
@@ -222,6 +223,43 @@ describe("the scope and the privacy defaults", () => {
     expect(lines.filter((line) => line.includes("captured the event"))).toHaveLength(2);
     expect(lines.some((line) => line.includes("the server answered 202"))).toBe(true);
     for (const line of lines) expect(line).not.toContain(KEYS.server);
+  });
+});
+
+describe("debug names the cause of a drop", () => {
+  const down = { status: 522 };
+  const limited = { status: 429, headers: { "retry-after": "20" } };
+  const cases: [string, NodeOptions, unknown[], number, RegExp][] = [
+    ["a pause", { outagePause: 30_000 }, [down], 1, /outage pause\. It ends in (29|30) seconds\.$/],
+    ["a rate limit", {}, [limited], 1, /rate limit of the server\. It ends in (19|20) seconds\.$/],
+    [
+      "a full queue",
+      { maxQueueSize: 1 },
+      [],
+      0,
+      /a full queue \(maxQueueSize or maxQueueBytes\)\.$/,
+    ],
+    ["a filter", { ignoreErrors: ["second"] }, [], 1, /ignoreErrors, sampleRate, beforeSend/],
+  ];
+  test.each(cases)("%s", async (_name, options, replies, flushes, line) => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const debug = vi.spyOn(console, "debug").mockImplementation(() => {});
+    const { client } = makeClient({ debug: true, ...options }, replies as never);
+    client.captureMessage("first");
+    if (flushes) await client.flush(5000);
+    debug.mockClear();
+    expect(client.captureMessage("second")).toBeUndefined();
+    expect(debug).toHaveBeenCalledTimes(1);
+    expect(String(debug.mock.calls[0]![0])).toMatch(line);
+    await client.close(0);
+  });
+
+  test("a closed client", async () => {
+    const debug = vi.spyOn(console, "debug").mockImplementation(() => {});
+    const { client } = makeClient({ debug: true });
+    await client.close(0);
+    client.captureException(new Error("x"));
+    expect(String(debug.mock.calls[0]![0])).toContain("the client is off or closed.");
   });
 });
 

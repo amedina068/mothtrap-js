@@ -3,15 +3,27 @@
 // It sends a "simple" request with no preflight: POST, text/plain, the key in
 // the query. On page hide it sends with keepalive, and with sendBeacon when
 // the browser refuses the keepalive request. core/src/transport.ts has the
-// batches, the retries and the rate limits.
+// batches, the retries, the rate limits and the outage pause.
 
-import { byteLength, errorCode, type Item, Transport } from "@mothtrap/core";
-import type { SdkInfo } from "./types";
+import {
+  byteLength,
+  fetchSend,
+  type Item,
+  later,
+  type Result,
+  sizeOf,
+  Transport,
+  type TransportOptions,
+} from "@mothtrap/core";
 
 export { answerHeader, retryAfterSeconds } from "@mothtrap/core";
 
-const KEEPALIVE_BYTES = 60 * 1024;
-const TURN_OFF = [401, 403, 404, 405];
+const TEXT = "text/plain;charset=UTF-8";
+// A browser gives 64 KiB to all the keepalive requests and beacons of a page
+// that have no answer. The SDK takes less than half, for a short time, so that
+// the app can always send its own beacon.
+const KEEPALIVE_BYTES = 30 * 1024;
+const KEEPALIVE_TIMEOUT_MS = 3000;
 
 function refused(status: number, code: string): string {
   if (code === "origin_not_allowed") {
@@ -33,90 +45,124 @@ function gzip(body: string): Promise<ArrayBuffer> {
   return new Response(stream).arrayBuffer();
 }
 
-export interface BrowserTransportOptions {
-  url: string;
-  key: string;
-  sdk: SdkInfo;
-  timeout: number;
-  compress: boolean;
-  fetch: typeof fetch;
-  log: (message: string) => void;
+/**
+ * The event as it is, or with fewer breadcrumbs when it is too large. The
+ * newest breadcrumbs stay, and half of the space stays free for older events.
+ * Returns undefined when the event does not fit with no breadcrumbs.
+ */
+function fit(item: Item, space: number): Item | undefined {
+  if (item.size <= space) return item;
+  const event = JSON.parse(item.json);
+  const all: unknown[] = [].concat(event.breadcrumbs ?? []);
+  event.breadcrumbs = [];
+  let left = space - byteLength(JSON.stringify(event));
+  if (left < 0) return undefined;
+  while (all.length) {
+    const crumb = all.pop();
+    left -= byteLength(JSON.stringify(crumb)) + 1;
+    if (left < space / 2) break;
+    event.breadcrumbs.unshift(crumb);
+  }
+  const json = JSON.stringify(event);
+  return { ...item, json, size: byteLength(json) };
 }
 
+export interface BrowserTransportOptions
+  extends Pick<
+    TransportOptions,
+    "sdk" | "timeout" | "log" | "warn" | "maxQueue" | "maxQueueBytes" | "outagePause"
+  > {
+  url: string;
+  key: string;
+  compress: boolean;
+  fetch: typeof fetch;
+}
+
+const SIMPLE: RequestInit = { credentials: "omit", mode: "cors" };
+
 export class BrowserTransport extends Transport {
-  constructor(options: BrowserTransportOptions) {
-    const key = encodeURIComponent(options.key);
+  /** What the open keepalive requests leave free. The rest is for the envelope of the body. */
+  private space = KEEPALIVE_BYTES - 1024;
+
+  constructor(private readonly browser: BrowserTransportOptions) {
+    const { url, key, compress, fetch, ...options } = browser;
+    const endpoint = `${url.replace(/\/+$/, "")}/api/ingest/v1/batch?key=${encodeURIComponent(key)}&protocol=1.3`;
     super({
-      endpoint: `${options.url.replace(/\/+$/, "")}/api/ingest/v1/batch?key=${key}&protocol=1.3`,
-      headers: { "Content-Type": "text/plain;charset=UTF-8" },
-      init: { credentials: "omit", mode: "cors" },
-      ...(options.compress && typeof CompressionStream !== "undefined" ? { compress: gzip } : {}),
-      sdk: options.sdk,
-      timeout: options.timeout,
-      fetch: options.fetch,
-      log: options.log,
+      ...options,
+      endpoint,
+      headers: { "Content-Type": TEXT },
+      send: fetchSend(fetch, endpoint, SIMPLE),
+      ...(compress && typeof CompressionStream !== "undefined" ? { compress: gzip } : {}),
       batchItems: 20,
+      batchBytes: 1024 * 1024,
       refused,
     });
   }
 
   /** Sends the queue now. With keepalive, the request outlives the page. */
   override flushQueue(keepalive = false): void {
-    if (!keepalive) {
-      super.flushQueue();
+    if (keepalive) void this.sendKeepalive();
+    else super.flushQueue();
+  }
+
+  /**
+   * Sends the newest events in one keepalive request. The page can stay open,
+   * for example after a change of the tab. So the other events stay in the
+   * queue. After a failed send, the events go back to the queue, and the usual
+   * sender applies its retries. This send never starts a pause. A browser can
+   * hide a page with more than one event, so more than one request can be open.
+   */
+  private async sendKeepalive(): Promise<void> {
+    if (this.disabled || this.paused || this.isBlocked("event")) return;
+    if (this.resumeAt > performance.now()) return;
+    let result: Result | undefined;
+    let beacon: boolean | undefined;
+    // The events of this request, and the same events in the form that fits.
+    const moved: Item[] = [];
+    const items: Item[] = [];
+    try {
+      for (let n = this.queue.length; n-- && items.length < 100; ) {
+        const item = fit(this.queue[n]!, this.space - 100);
+        if (!item) continue;
+        items.unshift(item);
+        this.space -= item.size + 100;
+        moved.unshift(...this.remove(n, 1));
+        this.away.push(moved[0]!);
+      }
+      if (!items.length) return;
+      const send = fetchSend(this.browser.fetch, this.endpoint, { ...SIMPLE, keepalive: true });
+      result = await this.request(items, {
+        timeout: KEEPALIVE_TIMEOUT_MS,
+        send: async (body, headers, signal) => {
+          try {
+            return await send(body, headers, signal);
+          } catch (error) {
+            // The browser can refuse a keepalive request, for example when the
+            // app uses the keepalive quota. Then send with sendBeacon.
+            beacon =
+              !signal.aborted &&
+              navigator.sendBeacon?.(this.endpoint, new Blob([body as string], { type: TEXT }));
+            throw error;
+          }
+        },
+      });
+    } catch {
+      // The stack of the app is full.
+    }
+    // The result of a beacon is not known. If the page lives after one second,
+    // send the events again. The server stores each id one time. In a page that
+    // closes, this timer never runs. The wait also gives an empty stack.
+    await (beacon && new Promise<void>((resolve) => later(resolve, 1000)));
+    this.space += sizeOf(items) + 100 * items.length;
+    this.away = this.away.filter((item) => !moved.includes(item));
+    if (result?.next === "done") return;
+    if (this.disabled || this.paused || this.closed) {
+      this.dropped += moved.length;
       return;
     }
-    const items = this.take();
-    if (items.length > 0 && !this.disabled) this.sendKeepalive(items);
-  }
-
-  private sendKeepalive(items: Item[]): void {
-    // The browser limits the keepalive bodies of a page to 64 KiB. Drop the
-    // oldest items until the body is 60 KiB or less.
-    let body = this.body(items);
-    while (items.length > 1 && byteLength(body) > KEEPALIVE_BYTES) {
-      items.shift();
-      body = this.body(items);
-    }
-    if (byteLength(body) > KEEPALIVE_BYTES) return;
-    // The browser can refuse a keepalive request at once or later, for
-    // example when the keepalive quota is full. Then send with sendBeacon.
-    const beacon = () => {
-      try {
-        navigator.sendBeacon?.(
-          this.endpoint,
-          new Blob([body], { type: "text/plain;charset=UTF-8" }),
-        );
-      } catch {
-        // Nothing more to do on page hide.
-      }
-    };
-    // sendBeacon gives no answer. A keepalive fetch can give an answer, for
-    // example after visibilitychange when the page stays open. Then a refusal
-    // of the key or the origin turns the transport off.
-    try {
-      void this.options
-        .fetch(this.endpoint, {
-          method: "POST",
-          body,
-          headers: this.options.headers,
-          credentials: "omit",
-          mode: "cors",
-          keepalive: true,
-        })
-        .then((response) => this.readKeepalive(response), beacon);
-    } catch {
-      beacon();
-    }
-  }
-
-  private async readKeepalive(response: Response): Promise<void> {
-    try {
-      if (TURN_OFF.includes(response.status)) {
-        this.turnOff(response.status, await errorCode(response));
-      }
-    } catch (error) {
-      this.options.log(`The transport failed: ${String(error)}`);
-    }
+    this.queue.unshift(...moved);
+    this.bytes += sizeOf(moved);
+    if (result?.wait) this.resumeAt = performance.now() + result.wait * 1000;
+    this.schedule(Math.random() * 1000);
   }
 }

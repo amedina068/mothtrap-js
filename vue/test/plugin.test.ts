@@ -1,5 +1,14 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { createApp, defineComponent, h, type Plugin, version as vueVersion } from "vue";
+import {
+  createApp,
+  defineComponent,
+  h,
+  nextTick,
+  type Plugin,
+  reactive,
+  ref,
+  version as vueVersion,
+} from "vue";
 import { fakeFetch } from "../../browser/test/helpers";
 import {
   captureMessage,
@@ -58,6 +67,39 @@ const CheckoutForm = defineComponent({
 const Page = defineComponent({
   name: "CheckoutPage",
   render: () => h(CheckoutForm, { orderId: 7, password: "hunter2" }),
+});
+
+describe("the reactivity of Vue", () => {
+  test("a log of a reactive value in a render does not render again", async () => {
+    const { plugin, sent } = setup({
+      breadcrumbs: { fetch: false, xhr: false, navigation: false, clicks: false },
+    });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const state = reactive({ items: [{ price: 1 }], count: 0 });
+    const total = ref({ sum: 5 });
+    let renders = 0;
+    const List = defineComponent({
+      name: "LogList",
+      render() {
+        renders++;
+        console.warn("state", state, total, this);
+        return h("p");
+      },
+    });
+    mount(List, { global: { plugins: [plugin] } });
+    state.items[0]!.price = 2;
+    state.items.push({ price: 3 });
+    state.count++;
+    total.value.sum = 6;
+    await nextTick();
+    expect(renders).toBe(1);
+    captureMessage("x");
+    const [event] = await events(sent);
+    const message = event!.breadcrumbs?.[0]?.message;
+    expect(message).toContain('{"items":[{"price":1}],"count":0}');
+    expect(message).toContain('{"sum":5}');
+    expect(message).toContain("[Vue component]");
+  });
 });
 
 describe("the error handler", () => {

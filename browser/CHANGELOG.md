@@ -4,6 +4,47 @@ All notable changes to `@rustybar/browser` are in this file. The format is based
 
 ## [Unreleased]
 
+A Mothtrap server that is down, slow or behind a broken proxy does not affect the page.
+
+### Added
+
+- The outage pause (PROTOCOL.md, section 7). When a send fails and no retry remains, the SDK drops the events and opens no connection for 60 seconds. Then one request is the probe. The option `outagePause` sets the length. One log line gives the host, the cause and the length.
+- The option `maxQueueBytes` (default 2 MiB) limits the bytes of the events that wait to send. The option `maxQueueSize` (default 100) sets the limit by count.
+- One log line tells about a rate limit, and one about a full queue.
+- The contract suite uses the `mothtrap-protocol` tag `protocol-v1.3.2` (`.protocol-ref`). The driver runs the scenarios `outage_*` with the capabilities `outage_pause` and `background_queue`.
+
+### Changed
+
+- The SDK sends one request at a time. Before, each full batch opened one more connection to a slow server.
+- An answer that is not from Mothtrap starts a pause with no retry: a `2xx` or `3xx` with no valid body, or a `401`, `403`, `404` or `405` with no Mothtrap error code. A `5xx` that is not in the retry list does the same. Before, a `404` page of a proxy turned the SDK off for the page.
+- The SDK does not follow a redirect.
+- `timeout` is 10 seconds at most. `Retry-After` is one hour at most when the answer has no Mothtrap error code.
+- A small `maxQueueSize` sends the queue when it has this count. Before, the queue waited for the timer and dropped events.
+- `flush` resolves `false` at once when the next retry comes after its time limit.
+- When the page goes away, the SDK sends the newest events that fit in 30 KiB, and closes the request after 3 seconds. Before, it used up to 60 KiB of the 64 KiB of the page, with no time limit. Then the browser refused the beacons of the app. The other events stay in the queue.
+- When the page goes away, an event that is too large for this request goes out with only its newest breadcrumbs. An event that has more than about 29 KiB with no breadcrumbs waits for the usual batch, and is lost if the page closes first.
+- A failed send of a page that goes away never starts a pause. If the page stays open, the events go back to the queue and the SDK sends them again with the same ids.
+- `flush` also waits for the request of a page that goes away.
+- The build is 2.25 KiB larger (gzip). Its budget is now 10 KiB.
+
+### Fixed
+
+- The time limit of a request covers the body of the answer, and the SDK reads 64 KiB at most. Before, a body with no end used the memory and the connection of the app with no limit.
+- The limit of the queue counts the events that wait for a retry.
+- The SDK does no work for an event that it drops, for example during a pause or after `429`. The app can capture the same error object again after the pause.
+- A value with no text form, for example `Object.create(null)`, does not make a function of the SDK throw. This applies to `init(null)`, the scope functions, `beforeSend` and an error with a `message` that throws.
+- A `beforeSend` or a `beforeBreadcrumb` that captures or logs does not call itself again.
+- A typed array or an `ArrayBuffer` becomes its type and its size, for example `[Uint8Array 10000000]`. Before, 10 MB blocked the app for 2 seconds. One capture keeps 256 KiB of text at most from each value.
+- A stack line with many parentheses does not take seconds.
+- A key with a space, a line break or another bad character turns the SDK off with one setup line. The SDK also removes the key from each line that it logs. In v0.4.1, the text of an error can show the key.
+- `captureException(null)` and a promise that is rejected with no reason make an event. Before, the SDK lost them.
+- The text of `captureMessage` filters the sensitive keys in an object parameter. Before, only `params` had the filter. A text parameter with a sensitive name, for example `{password}`, is `[Filtered]` in the text and in `params`. Before, its value went out.
+- A batch that the server refuses with `413` after the split writes one line. Before, the SDK dropped it in silence.
+- The SDK sends a stack overflow that the app captures in each frame. Before, a capture that failed with a full stack marked the error as sent, so the SDK dropped it.
+- A log of a reactive value of Vue in a render does not render the component again. A console breadcrumb runs no getter of an object.
+- An `XMLHttpRequest` object with many requests makes one breadcrumb for each request.
+- The `pagehide` handler encodes no event. Before, it encoded the batch again for each event that it dropped.
+
 ## [0.4.1] - 2026-12-23
 
 ### Changed

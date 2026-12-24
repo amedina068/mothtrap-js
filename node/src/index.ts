@@ -1,4 +1,11 @@
-import type { Breadcrumb, CaptureContext, Level, User } from "@mothtrap/core";
+import {
+  type Breadcrumb,
+  type CaptureContext,
+  hideKey,
+  type Level,
+  safeText,
+  type User,
+} from "@mothtrap/core";
 import { NodeClient } from "./client";
 import { getClient, setClient } from "./current";
 import type { NodeOptions } from "./types";
@@ -22,15 +29,15 @@ export { SDK_VERSION } from "./version";
  * does nothing and returns undefined. A second call replaces the first client.
  */
 export function init(options: NodeOptions = {}): NodeClient | undefined {
-  if (options.enabled === false) return undefined;
   try {
+    if (options?.enabled === false) return undefined;
     void getClient()?.close(0);
     const client = new NodeClient(options);
     client.install();
     setClient(client);
     return client;
   } catch (error) {
-    console.error("[mothtrap] init failed:", error);
+    console.error(`[mothtrap] init failed: ${hideKey(safeText(error), options?.key)}`);
     setClient(undefined);
     return undefined;
   }

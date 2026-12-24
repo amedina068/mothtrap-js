@@ -34,9 +34,11 @@ function parseLine(raw: string): Frame | undefined {
     if (open > 0 && body.endsWith(")")) {
       name = body.slice(0, open);
       where = body.slice(open + 2, -1);
-      // "eval at fn (url:1:2), <anonymous>:3:4": the eval call site.
-      const nested = /\((.*?:\d+(?::\d+)?)\)/.exec(where);
-      if (where.startsWith("eval at") && nested) where = nested[1]!;
+      // "eval at fn (url:1:2), <anonymous>:3:4": the eval call site. One regular
+      // expression for the two parentheses is slow on a line of "((((".
+      const nested = where.startsWith("eval at") ? where.slice(where.indexOf("(") + 1) : "";
+      const end = /:\d+(?::\d+)?(?=\))/.exec(nested);
+      if (end) where = nested.slice(0, end.index + end[0].length);
     } else {
       where = body;
     }
@@ -90,13 +92,16 @@ export function toExceptions(error: unknown, mechanism: Mechanism, scrub = true)
   const out: ExceptionValue[] = [];
   const seen = new Set<unknown>();
   const walk = (value: unknown, link: Mechanism): void => {
-    if (out.length >= MAX_CHAIN || value === undefined || value === null || seen.has(value)) return;
+    const empty = value === undefined || value === null;
+    // An app can throw null, or reject a promise with no reason.
+    if (out.length >= MAX_CHAIN || (empty && out.length) || seen.has(value)) return;
     seen.add(value);
     const id = out.length;
     link.exception_id = id;
     if (
-      !(value instanceof Error) &&
-      !(typeof value === "object" && "stack" in value && "message" in value)
+      empty ||
+      (!(value instanceof Error) &&
+        !(typeof value === "object" && "stack" in value && "message" in value))
     ) {
       out.push({
         type: "Error",
