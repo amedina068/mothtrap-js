@@ -159,6 +159,40 @@ describe("errorHandler and requestHandler", () => {
     expect(event!.request!.headers!["X-Forwarded-For"]).toBe("203.0.113.9");
   });
 
+  test("JSON in JSON at 24 levels does not grow in a message, in extra and in a body", async () => {
+    const sent = start({ requestBody: "always" });
+    let text = "password=hunter2";
+    for (let level = 0; level < 24; level++)
+      text = `["${text.replaceAll("\\", "\\u005c").replaceAll('"', "\\u0022")}"]`;
+    const url = await listen(
+      expressLike(
+        [
+          Mothtrap.requestHandler(),
+          (req, _res, next) => {
+            req.body = { text };
+            next();
+          },
+          () => {
+            Mothtrap.captureException(new Error(text), { extra: { text } });
+            throw new Error("end");
+          },
+        ],
+        [Mothtrap.errorHandler()],
+      ),
+    );
+    const started = performance.now();
+    await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    await Mothtrap.flush(1000);
+    const events = JSON.stringify(sent);
+    expect(events).toContain("u005c");
+    expect(events.length).toBeLessThan(20 * text.length);
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+
   test("requestBody: always sends a JSON body with the secrets filtered", async () => {
     const sent = start({ requestBody: "always", requestHeaders: ["X-Custom"] });
     const json: Handler = (req, _res, next) => {
