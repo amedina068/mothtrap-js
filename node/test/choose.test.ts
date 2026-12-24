@@ -310,10 +310,12 @@ describe("a name at a depth of the user", () => {
     expect(await send(data)).toEqual({ id: 1, data });
   });
   test("a long name of a field costs linear time", () => {
-    const { client } = start();
+    // With beforeSend, the queue stays empty, so the SDK reads each event.
+    let read = 0;
+    const { client } = start({ beforeSend: () => (read++, null) });
     const time = (key: string): number => {
       let best = Number.POSITIVE_INFINITY;
-      for (let i = 0; i < 3; i++) {
+      for (let i = 0; i < 5; i++) {
         client?.setUser({ id: 1, [`${key}!`]: "a", data: { b: 1 }, more: { [key]: "a" } });
         const from = performance.now();
         client?.captureMessage("x");
@@ -321,17 +323,18 @@ describe("a name at a depth of the user", () => {
       }
       return best;
     };
-    const parts = "e_mail_address mail_ mailaddr ip_addr remote_addr name_ user_name_ first_name";
+    const people = ["e_mail_address", "mail_", "mailaddr", "name_", "user_name_", "first_name"];
+    const others = ["ip_addr", "remote_addr", "nombre_", "apellido_", "correo_", "customer_"];
+    const parts = [...people, ...others, "1", "_", "aB", "phone_", "dob_"];
     const slow: unknown[] = [];
-    for (const part of `${parts} nombre_ apellido_ correo_ customer_ 1 _ aB phone_ dob_`.split(
-      " ",
-    )) {
+    for (const part of parts) {
       const key = (size: number) => part.repeat(Math.ceil(size / part.length));
-      const [small, large] = [time(key(16_000)), time(key(64_000))];
-      // The 4 ms are for the noise of a very short time.
-      if (large > 9 * small + 4) slow.push([part, small, large]);
+      const [small, large] = [time(key(16_000)), time(key(128_000))];
+      // Linear is 8 times and quadratic is 64 times. The 10 ms are for the noise of a slow computer.
+      if (large > 24 * small + 10) slow.push([part, small, large]);
     }
     expect(slow).toEqual([]);
+    expect(read).toBe(parts.length * 10);
   }, 60_000);
   test("the line of debug has no line break and no more than 100 characters of the name", () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
