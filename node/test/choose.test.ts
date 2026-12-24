@@ -309,6 +309,39 @@ describe("a name at a depth of the user", () => {
     const data = { ...names, ...facts, ...things, ...other, rename: true, namespace: "a" };
     expect(await send(data)).toEqual({ id: 1, data });
   });
+  test("a long name of a field costs linear time", () => {
+    const { client } = start();
+    const time = (key: string): number => {
+      let best = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < 3; i++) {
+        client?.setUser({ id: 1, [`${key}!`]: "a", data: { b: 1 }, more: { [key]: "a" } });
+        const from = performance.now();
+        client?.captureMessage("x");
+        best = Math.min(best, performance.now() - from);
+      }
+      return best;
+    };
+    const parts = "e_mail_address mail_ mailaddr ip_addr remote_addr name_ user_name_ first_name";
+    const slow: unknown[] = [];
+    for (const part of `${parts} nombre_ apellido_ correo_ customer_ 1 _ aB phone_ dob_`.split(
+      " ",
+    )) {
+      const key = (size: number) => part.repeat(Math.ceil(size / part.length));
+      const [small, large] = [time(key(16_000)), time(key(64_000))];
+      // The 4 ms are for the noise of a very short time.
+      if (large > 9 * small + 4) slow.push([part, small, large]);
+    }
+    expect(slow).toEqual([]);
+  }, 60_000);
+  test("the line of debug has no line break and no more than 100 characters of the name", () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const { client } = start({ debug: true });
+    client?.setUser({ id: 1, more: { [`first_name\n[mothtrap] ${"x".repeat(200)}\nemail`]: "a" } });
+    client?.captureMessage("x");
+    expect(log.mock.calls[0]).toEqual([
+      `[mothtrap] debug: the SDK removed first_name [mothtrap] ${"x".repeat(78)} of the user. To send it, set sendUserName.`,
+    ]);
+  });
   test("only the direct parent counts, and only the key name stays", async () => {
     const owner = { name: "Ana", email: "a@b.c", ip: "1.2.3.4", size: 2 };
     const team = { owner, name: "Core", first_name: "Ana", email: "a@b.c", phone: "555" };

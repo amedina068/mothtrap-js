@@ -62,10 +62,11 @@ const short = (value: string | undefined, max: number) =>
 /**
  * The words of an email address (the first group), of an IP address (the second
  * group) and of the name of a person, in English and in Spanish. A plural and a
- * number at the end do not change the word.
+ * number at the end do not change the word. A client of the app can choose the
+ * name of a field, so no part of the pattern reads to the end of a long name.
  */
 const PRIVATE_USER =
-  /(?:^|_)(?:((?:e_?)?mail(?:s|_?addr\w*)?|correos?(?:_?electronico)?)|(?:[fl]|sur|first|middle|last|full|display|given|family|user|nick)_?names?|names?_?(?:first|last|full)|apellidos?(?:_?[pm]aterno)?|nombres?(?:_?completo)?)_?\d*$|(?:^|_)(ip(?:s|v\d|addr\w*)?\d*(?:_|$)|remote_?addr)|^(?:names?_?\d*|(?:user_?)?logins?)$/m;
+  /(?:^|_)(?:(e?mail(?:s|_?addr\w{0,40})?|correos?(?:_?electronico)?)|(?:[fl]|sur|first|middle|last|full|display|given|family|user|nick)_?names?|names?_?(?:first|last|full)|apellidos?(?:_?[pm]aterno)?|nombres?(?:_?completo)?)_?\d*$|(?:^|_)(ip(?:addr|(?:s|v\d)?\d*(?:_|$))|remote_?addr)|^(?:names?_?\d*|(?:user_?)?logins?)$/m;
 /** The words of a phone number, an address and a birth date. */
 const CONTACT =
   /phone|mobile|whatsapp|address|street|birth|telefono|celular|direccion|domicilio|nacimiento|(^|_)(cell|tel|dob|calle)s?\d*(_|$)/m;
@@ -610,6 +611,8 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
         : otherOption(name);
     if (!option) return undefined;
     if (this.options[option]) return false;
+    // A long name must not stay in memory, and a line break must not make a false line.
+    if (!BROWSER) field = field.slice(0, 100).replace(/\s/g, " ");
     if (this.logged.size < 999 && !this.logged.has(field)) {
       this.logged.add(field);
       this.debug(`the SDK removed ${field} of the user. To send it, set ${option}.`);

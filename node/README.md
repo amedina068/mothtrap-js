@@ -455,7 +455,7 @@ The SDK sends little personal data by default:
 - `scrub` also reads the text of an error, of a message and of a console breadcrumb. There, a token with a known form, a card number and the password of a URL become `[Filtered]`. The value after a sensitive key also becomes `[Filtered]`.
 - `scrub` finds a key in JSON, also in JSON inside JSON, and in `password=x` and `{ password: 'x' }`. The values `none`, `null`, `true`, `false` and a placeholder (`?`, `$1`, `:name`, `%s`) stay.
 - `password: x` with no quotes is often a usual sentence. So the key must end with a word such as `password`, `secret`, `token` or `api_key`. The value must have 6 or more characters, with a letter and a digit. A token must have 16 or more characters. For `Authorization`, `Cookie`, `Set-Cookie` and `X-Api-Key`, the text must have a digit or a word of 16 or more characters.
-- A value with no quotes ends at the first space. It also ends at a comma, a semicolon, a closing bracket or a quote that has no text after it. The value of a parameter of a URL ends at `&`, `;` or `#`. The value of the four headers ends at the end of the line.
+- A value with no quotes ends at the first space. It also ends at a comma, a semicolon, a closing bracket or a quote that has no text after it. The value of a parameter of a URL also ends at `&`, `;`, `#`, `<`, `>` or a quote. The value of the four headers ends at the end of the line.
 - All other secrets in a text go out, for example `the password is x` or `password: Mark`. To remove them, use `beforeSend`.
 - No environment variables, no local variables and no frame arguments.
 
