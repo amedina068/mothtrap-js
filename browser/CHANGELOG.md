@@ -4,6 +4,8 @@ All notable changes to `@rustybar/browser` are in this file. The format is based
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-24
+
 ### Changed
 
 - The SDK drops the usual noise by default: `ResizeObserver loop` messages, `Script error.` with no file, and errors with all their URLs in a browser extension. To send these errors as before, set `defaultIgnores: false`. An app that runs in a browser extension must set it.

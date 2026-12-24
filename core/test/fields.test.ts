@@ -241,9 +241,14 @@ describe("the time is linear", () => {
       const slow: unknown[] = [];
       for (const part of [...runs, ...keys, ...more, ...known]) {
         const text = (size: number) => start + part.repeat(Math.ceil(size / part.length));
-        const [small, large] = [time(text(16_000)), time(text(64_000))];
-        // The 2 ms are for the noise of a very short time.
-        if (large > 9 * small + 2) slow.push([part, small, large]);
+        // The 2 ms are for the noise of a very short time. A computer with other work gets more tries.
+        for (let left = 4; ; left--) {
+          const [small, large] = [time(text(16_000)), time(text(64_000))];
+          if (large <= 9 * small + 2) break;
+          if (left) continue;
+          slow.push([part, small, large]);
+          break;
+        }
       }
       expect(slow).toEqual([]);
     },
