@@ -404,6 +404,8 @@ describe("a server that does not answer", () => {
   });
 
   test("one request takes 10 seconds at most, for each value of the timeout option", async () => {
+    // The wait before a retry is random. A long one keeps the retry out of the test.
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.9);
     const { client, state } = stuck({ timeout: 60_000 });
     client.captureMessage("x");
     client.transport.flushQueue();
@@ -411,6 +413,7 @@ describe("a server that does not answer", () => {
     expect(state.open).toBe(1);
     await vi.advanceTimersByTimeAsync(200);
     expect(state.open).toBe(0);
+    random.mockRestore();
   });
 });
 
