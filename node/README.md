@@ -126,6 +126,10 @@ class ErrorFilter extends BaseExceptionFilter {
 }
 ```
 
+### Next.js
+
+If `init()` runs in `instrumentation.js`, add `serverExternalPackages: ["@mothtrap/node"]` to `next.config.js`, or 0.7.0 sends nothing from a route handler.
+
 ### node:http
 
 ```js

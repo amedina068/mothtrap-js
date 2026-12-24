@@ -226,6 +226,8 @@ The SDK does not need `'unsafe-eval'`.
 
 On a server (SSR), `init` does nothing, so you can import the package there. In a web worker or a service worker, the SDK sends nothing. [Browser details](https://github.com/amedina068/mothtrap-js/blob/main/docs/browser.md#web-workers) has the code that sends the errors of a worker.
 
+With zone.js (Angular), the timers of the SDK run in the zone. After an error, the zone has a pending timer for 5 seconds.
+
 ## When Mothtrap is down
 
 The SDK sends in the background, so the page does not wait. It tries a failed batch again, 3 times at most. Then it drops the events and sends nothing for 60 seconds (`outagePause`). The events of this pause are lost, and the console has one line.
