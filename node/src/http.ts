@@ -60,12 +60,11 @@ export function errorHandler(
     try {
       const client = getClient();
       if (client && shouldHandle(error)) {
-        const report = () =>
+        client.captureRequest(req, () => {
           client.captureException(error, {
             mechanism: { type: "express.error_handler", handled: false },
           });
-        if (client.currentRequest() === req) report();
-        else client.withRequest(req, report);
+        });
       }
     } catch {
       // The next error middleware always gets the error.

@@ -8,7 +8,8 @@ A Mothtrap server that is down, slow or behind a broken proxy does not affect th
 
 ### Added
 
-- Each HTTP request has its own scope and its request data, in each framework on `node:http`, `node:https` and `node:http2`. The README has a table of the Node versions for HTTP/2. `requestHandler()` is not necessary now, and continues to work.
+- Each HTTP request has its own scope and its request data, in each framework on `node:http`, `node:https` and `node:http2`. It is automatic on Node 20.20, 22.22, 24 and later. The README has a table with the versions for HTTP/2. `requestHandler()` continues to work.
+- On Node 18, 19, 21, 23, 20 before 20.20.0 and 22 before 22.22.0, the scope is not automatic. On these versions, an active `AsyncLocalStorage` can stop the app (CVE-2025-59466). Use `requestHandler()`, `wrapRequestHandler()` or `withScope()`. If the app does not, the SDK ignores the data of a request and writes one line. It sends all the errors.
 - The outage pause (PROTOCOL.md, section 7). When a send fails and no retry remains, the SDK drops the events and opens no connection for 60 seconds. Then one request is the probe. The option `outagePause` sets the length. One log line gives the host, the cause and the length.
 - The option `maxQueueBytes` (default 10 MiB) limits the bytes of the events that wait to send.
 - One log line tells about a rate limit, and one about a full queue. One log line at the end of the process, or at `close`, gives the count of all the lost events and the cause.
@@ -16,7 +17,8 @@ A Mothtrap server that is down, slow or behind a broken proxy does not affect th
 
 ### Changed
 
-- In a process that listens for connections, the SDK ignores `setUser` and `addBreadcrumb` outside of a scope, and writes one line. Run the code of a timer, a queue job or a WebSocket message in `withScope`.
+- In a process that listens for connections, the SDK ignores `setUser`, `addBreadcrumb`, `setExtra`, `setFingerprint` and `setTransaction` outside of a scope, and writes one line. Run the code of a timer, a queue job or a WebSocket message in `withScope`.
+- `errorHandler()` sends the data of the request with no `AsyncLocalStorage`.
 - The first event after 5 seconds with no send goes out after 100 ms, not after 5 seconds. The events that follow wait for the batch as before.
 - The SDK sends one request at a time. Before, each full batch opened one more connection to a slow server.
 - An answer that is not from Mothtrap starts a pause with no retry: a `2xx` or `3xx` with no valid body, or a `401`, `403`, `404` or `405` with no Mothtrap error code. A `5xx` that is not in the retry list does the same. Before, a `404` page of a proxy turned the SDK off for the process.

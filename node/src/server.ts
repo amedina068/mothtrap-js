@@ -8,6 +8,8 @@ import { type Channel, channel } from "node:diagnostics_channel";
 import type { EventEmitter } from "node:events";
 import type { IncomingHttpHeaders, IncomingMessage } from "node:http";
 import type { ServerHttp2Stream } from "node:http2";
+import { Server } from "node:net";
+import { UPDATE } from "./fault";
 import type { RequestLike } from "./request";
 
 type Enter = (request: RequestLike, body: EventEmitter) => void;
@@ -60,7 +62,19 @@ function listen(name: string, run: (message: unknown) => void): () => void {
   return () => void source.unsubscribe(listener);
 }
 
+// The open handles. An accepted connection has the field server.
+const handles = () =>
+  (process as { _getActiveHandles?(): { server?: unknown }[] })._getActiveHandles?.() ?? [];
+
+// True when the process has an accepted connection. It works with no listener on
+// a channel, for the versions of Node in fault.ts.
+export const hasConnection = (): boolean => handles().some((handle) => handle.server);
+
 // True when the process listens for connections. A worker of a cluster does not
-// show its server in the list.
+// show its server in the list. The list has no Unix socket, so the versions of
+// Node in fault.ts, which do not see the requests, also read the handles.
 export const isServer = (): boolean =>
-  cluster.isWorker || process.getActiveResourcesInfo?.().includes("TCPServerWrap") === true;
+  cluster.isWorker ||
+  process.getActiveResourcesInfo?.().includes("TCPServerWrap") === true ||
+  (UPDATE !== undefined &&
+    (handles().some((handle) => handle instanceof Server) || hasConnection()));

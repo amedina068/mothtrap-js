@@ -26,6 +26,9 @@ import * as Mothtrap from "../src/index";
 import type { MothtrapEvent, NodeOptions } from "../src/types";
 import { fakeFetch, KEYS, type Sent } from "./helpers";
 
+// The automatic scope of each version of Node. fault.test.ts has the versions with the fault.
+vi.mock("../src/fault", () => ({ UPDATE: undefined }));
+
 const closers: (() => unknown)[] = [];
 afterEach(async () => {
   await Mothtrap.close(0);
@@ -348,15 +351,22 @@ describe("code with no scope in a server process", () => {
   test("a user and a breadcrumb do not go into the global scope, and one line tells it", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     const sent = start();
-    await port(createTcp());
+    const server = createTcp();
+    const socket = connect(await port(server), "127.0.0.1");
+    closers.push(() => socket.destroy());
+    await once(server, "connection");
     Mothtrap.setUser({ id: "alice" });
     Mothtrap.addBreadcrumb({ message: "alice pays" });
     Mothtrap.setUser({ id: "bob" });
+    Mothtrap.setExtra("card", 1);
+    Mothtrap.setFingerprint(["bob"]);
+    Mothtrap.setTransaction("message");
     Mothtrap.setTag("region", "mx");
     Mothtrap.captureMessage("global");
     const { global } = await events(sent);
-    expect(global!.user).toBeUndefined();
-    expect(global!.breadcrumbs).toBeUndefined();
+    for (const key of ["user", "breadcrumbs", "extra", "fingerprint", "transaction"] as const) {
+      expect(global![key], key).toBeUndefined();
+    }
     expect(global!.tags).toEqual({ region: "mx" });
     expect(log).toHaveBeenCalledTimes(1);
     expect(log.mock.calls[0]![0]).toContain("withScope");

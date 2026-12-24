@@ -52,7 +52,7 @@ CAUTION: The server key is a secret. Keep it in the environment of the server. D
 
 ## Requests
 
-Each HTTP request has its own scope. You do not add code for this. The user, the tags and the breadcrumbs that one request sets do not go into the events of another request. The events of a request also have the request data.
+Each HTTP request has its own scope. With the versions of Node that the table shows, you do not add code for this. The user, the tags and the breadcrumbs that one request sets do not go into the events of another request. The events of a request also have the request data.
 
 ```js
 import Fastify from "fastify";
@@ -75,23 +75,56 @@ await app.listen({ port: 3000 });
 
 | Node | HTTP/1.1 and HTTPS | HTTP/2 |
 |---|---|---|
-| 18, 20, 22.0 to 22.16, 24.0, 24.1 | Automatic | Use `wrapRequestHandler` |
-| 22.17 and later, 24.2 and later, 26 | Automatic | Automatic |
+| 18, 19, 20.0 to 20.19, 21, 22.0 to 22.21, 23 | Use a wrapper | Use a wrapper |
+| 20.20 and later | Automatic | Use a wrapper |
+| 22.22 and later | Automatic | Automatic |
+| 24.0, 24.1 | Automatic | Use a wrapper |
+| 24.2 and later, 25, 26 | Automatic | Automatic |
+
+### Versions of Node with no automatic scope
+
+The versions in the first row have a fault (CVE-2025-59466). When an `AsyncLocalStorage` is active, a promise on a full stack stops the process, for example in an endless recursion. No `catch` can prevent it. So the SDK activates no `AsyncLocalStorage` on these versions. The same applies to Node 24 before 24.13 with the flag `--no-async-context-frame`.
+
+On these versions, the SDK sends all the errors. But it ignores the user, the breadcrumbs and the other data that a request sets, because it cannot know the request. It writes one line to the console. There are two solutions:
+
+- Update Node to 20.20.0, 22.22.0, 24.13.0 or later.
+- Use a wrapper: `requestHandler()` for Express and Nest, or `wrapRequestHandler()` for each other framework.
+
+```js
+import { createServer } from "node:http";
+
+// Fastify
+const app = Fastify({
+  serverFactory: (handler) => createServer(Mothtrap.wrapRequestHandler(handler)),
+});
+
+// Koa
+createServer(Mothtrap.wrapRequestHandler(koa.callback())).listen(3000);
+```
+
+CAUTION: On these versions, a wrapper or `withScope` activates an `AsyncLocalStorage`. Then an endless recursion can stop the process. Update Node when you can.
+
+### Code with no scope
 
 In these cases, the code has no scope of its own:
 
-- HTTP/2 with a version of Node that does not have the automatic scope.
+- A request with a version of Node that has no automatic scope, and with no wrapper.
 - A WebSocket or another connection after an HTTP upgrade. The `upgrade` listener and each message have no scope.
 - A `data` listener of a request body on Node 24 and later. The `end` listener and `for await` have the scope.
 - A cron job, a `setInterval` or a queue consumer.
 
-In a process that listens for connections, the SDK then ignores `setUser` and `addBreadcrumb`, and writes one line to the console. Without this rule, the data of one person can go into the events of another person. Run this code in `withScope` (see "Queue jobs, timers and WebSockets"). `setTag`, `setContext` and the other functions still change the global scope, so do not give them personal data outside of a scope.
+In a process that listens for connections, the global scope goes into the events of all the requests. So the SDK does not put the data of one request there:
 
-CAUTION: Before Node 20.20.0 and 22.22.0, and in all versions of Node 18, an active `AsyncLocalStorage` has a fault (CVE-2025-59466). If the app makes a promise when its stack is full, for example in an endless recursion, the process stops. No `catch` can prevent it. Use a version of Node that has the correction.
+| Function, outside of a scope | In a server |
+|---|---|
+| `setUser`, `addBreadcrumb`, `setExtra`, `setFingerprint`, `setTransaction` | The SDK ignores the data and writes one line to the console. |
+| `setTag`, `setTags`, `setContext` | They change the global scope. With no automatic scope for HTTP/1.1, the SDK ignores them from the first call that occurs while a client is connected. |
+
+Run this code in `withScope` (see "Queue jobs, timers and WebSockets"). Do not put personal data into a global tag or a global context.
 
 ## Express
 
-The scopes of the requests are automatic. To send the errors of the routes, add `errorHandler()` after the routes:
+To send the errors of the routes, add `errorHandler()` after the routes:
 
 ```js
 import express from "express";
@@ -117,7 +150,8 @@ app.use((error, req, res, next) => {
 app.listen(3000);
 ```
 
-- `requestHandler()` is not necessary now. An app that has it continues to work, and the request gets no second scope.
+- With an automatic scope, `requestHandler()` is not necessary. An app that has it continues to work, and the request gets no second scope.
+- If Node has no automatic scope (see "Requests"), add `app.use(Mothtrap.requestHandler())` before the other middleware.
 - `errorHandler()` sends the error with the request data. Then it gives the error to the next error middleware.
 - By default, `errorHandler()` sends an error with no HTTP status or with a status of 500 or more. It does not send an error with a 4xx status. To change this rule, give `shouldHandle`:
 
@@ -186,15 +220,15 @@ socket.on("message", (data) => {
 | `init(options?)` | Starts the SDK and installs the process handlers. Returns the client, or `undefined` with `enabled: false`. A second call replaces the first client. |
 | `captureException(error, context?)` | Sends an error. Returns the event id, or `undefined` when the SDK dropped it. |
 | `captureMessage(text, level?, context?)` | Sends a message. The default level is `info`. |
-| `addBreadcrumb(breadcrumb)` | Adds a breadcrumb: `{ type, category, message, level, data }`. A server ignores it outside of a scope (see "Requests"). |
-| `setUser(user \| null)` | Sets the user: `{ id, email, username, name, data }`. A server ignores it outside of a scope (see "Requests"). |
+| `addBreadcrumb(breadcrumb)` | Adds a breadcrumb: `{ type, category, message, level, data }`. |
+| `setUser(user \| null)` | Sets the user: `{ id, email, username, name, data }`. |
 | `setTag(key, value)`, `setTags(tags)` | Sets tags. A tag key has at most 64 characters, a value at most 200. |
 | `setContext(name, object \| null)` | Sets a context, for example `setContext("order", { id: 7 })`. |
 | `setExtra(key, value)` | Sets free-form data. |
 | `setFingerprint(parts \| null)` | Sets the grouping override. `{{ default }}` means the default hash. |
 | `setTransaction(name \| null)` | Sets the transaction, for example the route or the job name. |
 | `withScope(callback)` | Runs the callback in a copy of the current scope. Returns the value of the callback. |
-| `requestHandler()` | Express or Connect middleware. It gives a scope to a request that has none. The automatic scopes make it unnecessary. |
+| `requestHandler()` | Express or Connect middleware. It gives a scope to a request that has none. |
 | `errorHandler(options?)` | Express error middleware. Sends the error with the request data. The option is `shouldHandle(error)`. |
 | `wrapRequestHandler(handler)` | Wraps a request listener of `node:http` or `node:http2`. It sends the errors of the listener, and gives a scope to a request that has none. |
 | `flush(timeoutMs?)` | Sends the queue now. Resolves `true` when nothing waits to send. |
@@ -203,7 +237,7 @@ socket.on("message", (data) => {
 | `isInApp(path)` | Tells if a frame path is in-app by the rule of the server. |
 | `parseStack(stack)` | Parses a stack trace into frames, newest first. |
 
-A call before `init`, or after `close`, does nothing.
+A call before `init`, or after `close`, does nothing. A server ignores some of these functions outside of a scope (see "Code with no scope").
 
 `context` of a capture can have `level`, `tags`, `extra`, `contexts`, `fingerprint` and `mechanism`. For `captureMessage`, it can also have `params`, the values of the `{placeholders}`:
 
@@ -400,7 +434,8 @@ The SDK logs one line for each problem, with the prefix `[mothtrap]`. Set `debug
 | "The SDK drops the events and sends nothing for 60 seconds" | Mothtrap is down, a proxy answers in its place, or the URL is wrong. | Read the cause in the line. Make sure that `MOTHTRAP_URL` is the base URL of Mothtrap. |
 | `rate_limited` | The key is over its limit. | The SDK waits and sends again. Raise the limit of the key on the Keys page, or use `sampleRate`. |
 | "The SDK read RUSTYBAR_URL" | The app uses an old variable name. | Rename the variable to `MOTHTRAP_URL`. The old names work until Mothtrap v1.0.0. |
-| "The SDK ignored a user or a breadcrumb" | Code of a server called `setUser` or `addBreadcrumb` outside of a scope. | Run the code in `withScope` (see "Requests"). |
+| "The SDK ignored the data of a request or a job" | Code of a server called `setUser`, `addBreadcrumb` or a similar function outside of a scope. | Run the code in `withScope` (see "Code with no scope"). |
+| "Node ... has a fault (CVE-2025-59466)" | The SDK gives no automatic scope with this version of Node. | Update Node, or use a wrapper (see "Requests"). |
 | An event has few frames | Node keeps 10 frames by default. | Set `Error.stackTraceLimit = 50` at the start of the app. |
 | An event has no source lines | The frame is in `node_modules`, the file is larger than 1 MiB, or the file is not on the disk (for example a bundle with no copy of the source). | Deploy the source files, or use `inAppInclude`. |
 | Events are lost at the end of a script | The script calls `process.exit()`. | Call `await Mothtrap.flush()` before `process.exit()`. |
