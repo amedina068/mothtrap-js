@@ -71,7 +71,7 @@ test("no key that 0.6.0 filtered goes out now, except the usual words", () => {
           count++;
           // In PASSNumber, 0.6.0 found "ssn". It sent passNumber. In a name with no gap,
           // a vowel after "ssn" is a usual word, for example classnames.
-          const chance = /passn|[a-z]ssn(es|id)$/i.test(key);
+          const chance = /passn|[a-z]ssnes$/i.test(key);
           if (rule(key) !== 1 && !USUAL.test(key) && !chance) leaks.push(key);
         }
   expect(count).toBeGreaterThan(5000);

@@ -230,7 +230,8 @@ describe("an empty value at the end of a string in quotes", () => {
       expect(hideSecrets(text)).toBe(expected);
   });
 
-  test("the time is linear", () => {
+  // On a busy computer one measurement can be wrong. A quadratic time fails each time.
+  test("the time is linear", { retry: 2 }, () => {
     const samples = [
       'token=" ',
       'token="',

@@ -135,6 +135,8 @@
     "boardsn",
     "userssnlast4",
     "customerssnnumber",
+    "customerssnid",
+    "DBSSNID",
     "patientssnhash",
     "USERSSNENCRYPTED",
     "mysqldsnurl",

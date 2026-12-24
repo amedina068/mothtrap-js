@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to `@rustybar/browser` are in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The package uses [Semantic Versioning](https://semver.org/).
+All notable changes to `@mothtrap/browser` are in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The package uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
