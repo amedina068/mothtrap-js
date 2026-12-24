@@ -1,6 +1,6 @@
 {
   "name": "@mothtrap/node",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "The Mothtrap SDK for Node.js: errors, messages and breadcrumbs to a self-hosted Mothtrap instance.",
   "keywords": [
     "mothtrap",
@@ -12,7 +12,7 @@
   ],
   "license": "MIT",
   "author": "Alejandro Medina (https://amedina.me)",
-  "homepage": "https://github.com/amedina068/mothtrap-js/tree/main/node#readme",
+  "homepage": "https://mothtrap.amedina.me",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/amedina068/mothtrap-js.git",

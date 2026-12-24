@@ -4,6 +4,8 @@ All notable changes to `@mothtrap/node` are in this file. The format is based on
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-23
+
 A Mothtrap server that is down, slow or behind a broken proxy does not affect the app. Each HTTP request has its own scope, with no code in the app.
 
 ### Added
@@ -29,10 +31,9 @@ A Mothtrap server that is down, slow or behind a broken proxy does not affect th
 - `timeout` is 10 seconds at most. `Retry-After` is one hour at most when the answer has no Mothtrap error code.
 - A small `maxQueueSize` sends the queue when it has this count. Before, the queue waited for the timer and dropped events.
 - `flush` resolves `false` at once when the next retry comes after its time limit.
-- The SDK sends with `node:http` or `node:https`, not with the global `fetch`. Thus `setGlobalDispatcher` of `undici` has no effect on the SDK. On Node 24 and later, `NODE_USE_ENV_PROXY=1` still applies. The option `fetch` still replaces the sender.
 - A request does not keep the process alive. At the end of the process, the SDK sends the queue with no retry. It waits at most `shutdownTimeout` (2 seconds), or 0 seconds during a pause. Before, a server that did not answer held a script for 5 to 30 seconds.
 - `shutdownTimeout` is 2000 at most (PROTOCOL.md, section 2). To wait longer, call `await Mothtrap.flush(timeoutMs)`.
-- The SDK sends with `node:http` or `node:https`, not with the global `fetch`. A mock of the global `fetch` has no effect now: give it to the SDK with the option `fetch`. With this option, a request can keep the process alive until `timeout`.
+- The SDK sends with `node:http` or `node:https`, not with the global `fetch`. Thus a mock of the global `fetch` and `setGlobalDispatcher` of `undici` have no effect on the SDK. On Node 24 and later, `NODE_USE_ENV_PROXY=1` still applies. To replace the sender, use the option `fetch`. With this option, a request can keep the process alive until `timeout`.
 - A header value that is a URL or a path goes out with no query string, no fragment and no user info, for example `Referer` and `X-Original-URI`. Before, a token in the `Referer` went out.
 - With `debug: true`, the line of a dropped event names the true cause: a pause or a rate limit with the seconds that remain, a full queue, a client that is off, or a filter of the app.
 - With `--unhandled-rejections=warn-with-error-code`, the SDK sends a rejection only when the app has its own `unhandledRejection` listener. A listener of the SDK removes the warning and the exit code of Node. This applies to each `exitMode`. If the app has no listener at `init`, the SDK writes one line.

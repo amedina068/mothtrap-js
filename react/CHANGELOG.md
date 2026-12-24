@@ -4,6 +4,8 @@ All notable changes to `@mothtrap/react` are in this file. The format is based o
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-23
+
 ### Changed
 
 - The changes of `@mothtrap/browser`: a Mothtrap server that is down or slow does not affect the page. Read its changelog.

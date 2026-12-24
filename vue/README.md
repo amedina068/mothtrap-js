@@ -1,6 +1,6 @@
 # @mothtrap/vue
 
-Mothtrap (formerly rustybar) is a self-hosted error tracker. This package is the Mothtrap SDK for Vue 3. It sends the errors of Vue components to a self-hosted [Mothtrap](https://github.com/amedina068/mothtrap) instance. It uses [`@mothtrap/browser`](https://github.com/amedina068/mothtrap-js/tree/main/browser) for the transport, the global handlers and the breadcrumbs.
+Mothtrap (formerly rustybar) is a self-hosted error tracker. This package is the Mothtrap SDK for Vue 3. It sends the errors of Vue components to a self-hosted [Mothtrap](https://mothtrap.amedina.me) instance. It is on [npm](https://www.npmjs.com/package/@mothtrap/vue). It uses [`@mothtrap/browser`](https://github.com/amedina068/mothtrap-js/tree/main/browser) for the transport, the global handlers and the breadcrumbs.
 
 ## Support
 
