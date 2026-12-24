@@ -12,6 +12,7 @@ import {
   type ComponentType,
   createElement,
   type ErrorInfo,
+  type ExoticComponent,
   type ReactNode,
   version as reactVersion,
 } from "react";
@@ -91,8 +92,12 @@ export interface FallbackProps {
 
 export interface ErrorBoundaryProps {
   children?: ReactNode;
-  /** Renders after an error: a node, or a function that gets FallbackProps. Default: null. */
-  fallback?: ReactNode | ((props: FallbackProps) => ReactNode);
+  /** Renders after an error: a node, or a function or a component that gets FallbackProps. Default: null. */
+  fallback?:
+    | ReactNode
+    | ((props: FallbackProps) => ReactNode)
+    | ComponentType<FallbackProps>
+    | ExoticComponent<FallbackProps>;
   /** Runs after the SDK sends the error. eventId is undefined when the SDK sent nothing. */
   onError?: (error: unknown, componentStack: string, eventId: string | undefined) => void;
   /** Runs when resetError clears the error, before the children render again. */
@@ -108,6 +113,26 @@ interface ErrorBoundaryState {
   error: unknown;
   componentStack: string;
 }
+
+/**
+ * Runs a fallback function. The function can use hooks, and it can be a new function for each
+ * render. This component is always the same one, so React keeps the state of the hooks.
+ */
+function Fallback({
+  render,
+  props,
+}: {
+  render: (props: FallbackProps) => ReactNode;
+  props: FallbackProps;
+}): ReactNode {
+  return render(props);
+}
+
+// A class, or an object that memo() or forwardRef() made. A lazy() object can also be a
+// node, for example in the output of a server component, so React renders it as a node.
+const isComponent = (value: any): value is ComponentType<FallbackProps> =>
+  value?.prototype?.isReactComponent ||
+  /\.(memo|forward_ref)\)$/.test(String(Object(value).$$typeof));
 
 const CLEAR: ErrorBoundaryState = { caught: false, error: undefined, componentStack: "" };
 
@@ -154,14 +179,16 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   override render(): ReactNode {
     if (!this.state.caught) return this.props.children;
     const { fallback } = this.props;
+    const { error, componentStack } = this.state;
+    const props: FallbackProps = { error, componentStack, resetError: this.resetError };
+    if (isComponent(fallback)) return createElement(fallback, props);
     if (typeof fallback === "function") {
-      return fallback({
-        error: this.state.error,
-        componentStack: this.state.componentStack,
-        resetError: this.resetError,
+      return createElement(Fallback, {
+        render: fallback as (props: FallbackProps) => ReactNode,
+        props,
       });
     }
-    return fallback ?? null;
+    return (fallback as ReactNode) ?? null;
   }
 }
 
@@ -179,7 +206,7 @@ export function withErrorBoundary<P extends object>(
 
 /** The second argument of the error options of a React 19 root. */
 export interface ReactErrorInfo {
-  componentStack?: string | null;
+  componentStack?: string | null | undefined;
   /** Only for onCaughtError: the error boundary that caught the error. */
   errorBoundary?: unknown;
 }

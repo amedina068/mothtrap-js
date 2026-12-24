@@ -4,6 +4,10 @@ All notable changes to `@rustybar/vue` are in this file. The format is based on 
 
 ## [Unreleased]
 
+### Fixed
+
+- The corrections of `@mothtrap/browser`. Read its changelog.
+
 ## [0.7.0] - 2026-12-24
 
 ### Changed

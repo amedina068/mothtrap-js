@@ -1,4 +1,4 @@
-import { act, version as reactVersion, useState } from "react";
+import { act, Component, forwardRef, memo, version as reactVersion, useState } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   captureMessage,
@@ -221,4 +221,92 @@ test("the version constant is the version of package.json", async () => {
   const { readFileSync } = await import("node:fs");
   const pkg = JSON.parse(readFileSync(`${process.cwd()}/package.json`, "utf8"));
   expect(SDK_VERSION).toBe(pkg.version);
+});
+
+let clicks = 0;
+function Hook({ error }: Pick<FallbackProps, "error">) {
+  const [count, setCount] = useState(0);
+  clicks = count;
+  return (
+    <button type="button" onClick={() => setCount(count + 1)}>
+      {`${(error as Error).message} ${count}`}
+    </button>
+  );
+}
+class ClassFallback extends Component<FallbackProps, { count: number }> {
+  override state = { count: 0 };
+  override render() {
+    return (
+      <button type="button" onClick={() => this.setState({ count: this.state.count + 1 })}>
+        {`${(this.props.error as Error).message} ${this.state.count}`}
+      </button>
+    );
+  }
+}
+
+describe("a fallback that is a component", () => {
+  const press = (container: HTMLElement) =>
+    act(async () => container.querySelector("button")!.click());
+
+  test.each([
+    ["a function with a hook", Hook],
+    ["a new function for each render", undefined],
+    ["a class", ClassFallback],
+    ["memo", memo(Hook)],
+    ["forwardRef", forwardRef<unknown, FallbackProps>((props) => <Hook {...props} />)],
+  ])("%s keeps its state between renders", async (_, fallback) => {
+    const sent = start();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const tree = () => (
+      <ErrorBoundary fallback={fallback ?? ((props) => Hook(props))}>
+        <CheckoutForm />
+      </ErrorBoundary>
+    );
+    const { container, root } = await render(tree());
+    expect(container.textContent).toBe("checkout failed 0");
+    await press(container);
+    await press(container);
+    await act(async () => root.render(tree()));
+    expect(container.textContent).toBe("checkout failed 2");
+    expect(await events(sent)).toHaveLength(1);
+  });
+
+  test("a new error after a reset starts with a new state", async () => {
+    start();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let reset = () => {};
+    const { container } = await render(
+      <ErrorBoundary
+        fallback={(props) => {
+          reset = props.resetError;
+          return Hook(props);
+        }}
+      >
+        <CheckoutForm />
+      </ErrorBoundary>,
+    );
+    await press(container);
+    expect(clicks).toBe(1);
+    await act(async () => reset());
+    expect(container.textContent).toBe("checkout failed 0");
+  });
+
+  test("an error of the fallback goes to the next boundary", async () => {
+    const sent = start();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { container } = await render(
+      <ErrorBoundary fallback={<p>outer</p>}>
+        <ErrorBoundary
+          fallback={() => {
+            throw new Error("fallback failed");
+          }}
+        >
+          <CheckoutForm />
+        </ErrorBoundary>
+      </ErrorBoundary>,
+    );
+    expect(container.textContent).toBe("outer");
+    const messages = (await events(sent)).map((event) => event.exceptions?.[0].message);
+    expect(messages).toContain("fallback failed");
+  });
 });
