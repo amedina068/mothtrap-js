@@ -81,6 +81,9 @@ export interface BrowserTransportOptions
 const SIMPLE: RequestInit = { credentials: "omit", mode: "cors" };
 
 export class BrowserTransport extends Transport {
+  /** What the open keepalive requests leave free. The rest is for the envelope of the body. */
+  private space = KEEPALIVE_BYTES - 1024;
+
   constructor(private readonly browser: BrowserTransportOptions) {
     const { url, key, compress, fetch, ...options } = browser;
     const endpoint = `${url.replace(/\/+$/, "")}/api/ingest/v1/batch?key=${encodeURIComponent(key)}&protocol=1.3`;
@@ -102,34 +105,30 @@ export class BrowserTransport extends Transport {
     else super.flushQueue();
   }
 
-  /** Moves the newest events that fit in KEEPALIVE_BYTES from the queue to `away`. */
-  private newest(): Item[] {
-    const items: Item[] = [];
-    // The envelope of the body, and the envelope of each item.
-    let space = KEEPALIVE_BYTES - 1024;
-    for (let n = this.queue.length; n-- && items.length < 100; ) {
-      const item = fit(this.queue[n]!, space - 100);
-      if (!item) continue;
-      space -= item.size + 100;
-      items.unshift(item);
-      this.away.unshift(...this.remove(n, 1));
-    }
-    return items;
-  }
-
   /**
    * Sends the newest events in one keepalive request. The page can stay open,
    * for example after a change of the tab. So the other events stay in the
    * queue. After a failed send, the events go back to the queue, and the usual
-   * sender applies its retries. This send never starts a pause.
+   * sender applies its retries. This send never starts a pause. A browser can
+   * hide a page with more than one event, so more than one request can be open.
    */
   private async sendKeepalive(): Promise<void> {
-    if (this.disabled || this.paused || this.away.length || this.isBlocked("event")) return;
+    if (this.disabled || this.paused || this.isBlocked("event")) return;
     if (this.resumeAt > performance.now()) return;
     let result: Result | undefined;
     let beacon: boolean | undefined;
+    // The events of this request, and the same events in the form that fits.
+    const moved: Item[] = [];
+    const items: Item[] = [];
     try {
-      const items = this.newest();
+      for (let n = this.queue.length; n-- && items.length < 100; ) {
+        const item = fit(this.queue[n]!, this.space - 100);
+        if (!item) continue;
+        items.unshift(item);
+        this.space -= item.size + 100;
+        moved.unshift(...this.remove(n, 1));
+        this.away.push(moved[0]!);
+      }
       if (!items.length) return;
       const send = fetchSend(this.browser.fetch, this.endpoint, { ...SIMPLE, keepalive: true });
       result = await this.request(items, {
@@ -154,15 +153,15 @@ export class BrowserTransport extends Transport {
     // send the events again. The server stores each id one time. In a page that
     // closes, this timer never runs. The wait also gives an empty stack.
     await (beacon && new Promise<void>((resolve) => later(resolve, 1000)));
-    const items = this.away;
-    this.away = [];
+    this.space += sizeOf(items) + 100 * items.length;
+    this.away = this.away.filter((item) => !moved.includes(item));
     if (result?.next === "done") return;
     if (this.disabled || this.paused || this.closed) {
-      this.dropped += items.length;
+      this.dropped += moved.length;
       return;
     }
-    this.queue.unshift(...items);
-    this.bytes += sizeOf(items);
+    this.queue.unshift(...moved);
+    this.bytes += sizeOf(moved);
     if (result?.wait) this.resumeAt = performance.now() + result.wait * 1000;
     this.schedule(Math.random() * 1000);
   }

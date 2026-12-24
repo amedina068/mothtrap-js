@@ -66,6 +66,27 @@ describe("a header that holds a URL", () => {
     }
   });
 
+  test("a header of a proxy with a path has no query string", () => {
+    for (const name of [
+      "X-Original-URL",
+      "X-Original-URI",
+      "X-Rewrite-URL",
+      "X-Forwarded-Uri",
+      "X-Forwarded-Path",
+      "X-Request-Uri",
+      "X-Envoy-Original-Path",
+      "X-Replaced-Path",
+      "X-Url",
+    ]) {
+      const [value] = Object.values(headers({ [name]: "/reset?token=hunter2#hunter2" }) ?? {});
+      expect(value, name).toBe("/reset");
+    }
+    // A header with other text does not change.
+    expect(headers({ "X-Question": "is this ok? yes" })).toEqual({
+      "X-Question": "is this ok? yes",
+    });
+  });
+
   test("the Referer of the default list has no token", () => {
     const { headers } = collect({ headers: { referer: "https://a.example.com/x?token=hunter2" } });
     expect(headers).toEqual({ Referer: "https://a.example.com/x" });

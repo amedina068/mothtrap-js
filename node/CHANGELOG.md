@@ -25,7 +25,7 @@ A Mothtrap server that is down, slow or behind a broken proxy does not affect th
 - A request does not keep the process alive. At the end of the process, the SDK sends the queue with no retry. It waits at most `shutdownTimeout` (2 seconds), or 0 seconds during a pause. Before, a server that did not answer held a script for 5 to 30 seconds.
 - `shutdownTimeout` is 2000 at most (PROTOCOL.md, section 2). To wait longer, call `await Mothtrap.flush(timeoutMs)`.
 - The SDK sends with `node:http` or `node:https`, not with the global `fetch`. A mock of the global `fetch` has no effect now: give it to the SDK with the option `fetch`. With this option, a request can keep the process alive until `timeout`.
-- A header value that is a URL goes out with no query string, no fragment and no user info, for example `Referer`. Before, a token in the `Referer` went out.
+- A header value that is a URL or a path goes out with no query string, no fragment and no user info, for example `Referer` and `X-Original-URI`. Before, a token in the `Referer` went out.
 - With `debug: true`, the line of a dropped event names the true cause: a pause or a rate limit with the seconds that remain, a full queue, a client that is off, or a filter of the app.
 - With `--unhandled-rejections=warn-with-error-code`, the SDK sends a rejection only when the app has its own `unhandledRejection` listener. A listener of the SDK removes the warning and the exit code of Node. This applies to each `exitMode`. If the app has no listener at `init`, the SDK writes one line.
 - A rejection with an object that is not an `Error` has the text of Node, for example `#<Object>`. If the app has its own `unhandledRejection` listener, the SDK sends the object itself, as before. The README shows this listener.

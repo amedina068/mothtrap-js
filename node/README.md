@@ -201,7 +201,7 @@ The SDK sends little personal data by default:
 - `request.headers` has only these headers: `Accept`, `Accept-Language`, `Content-Type`, `Content-Length`, `Host`, `Origin`, `Referer`, `User-Agent` and `X-Request-Id`. `X-Forwarded-For` needs `sendUserIp`, or its name in `requestHeaders`.
 - `Authorization`, `Cookie`, `Set-Cookie` and `Proxy-Authorization` are never sent unless you add them by name. With `scrub`, their values are still `[Filtered]`.
 - No cookies. No request body (`body_omitted` is `policy`). The URL has no query string and no fragment.
-- A header value that is a URL has no query string, no fragment and no user info, for example `Referer`, `Origin` and `Location`.
+- A header value that is a URL or a path has no query string, no fragment and no user info, for example `Referer`, `Location` and `X-Original-URI`.
 - With `scrub`, a body that is only text becomes `[Filtered]` when it contains a sensitive word, for example `password`. This applies to `text/*` and to a JSON body that does not parse.
 - With `scrub`, these values become `[Filtered]`: the value of a sensitive key in the query, the body, extra, contexts, `user.data` and breadcrumb data, and a bearer token, a Mothtrap key, a JSON Web Token or a URL password in the source lines.
 - No environment variables, no local variables and no frame arguments.

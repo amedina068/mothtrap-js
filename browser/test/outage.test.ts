@@ -2,6 +2,7 @@
 // "The outage pause"). The SDK must not hold, slow or break the page.
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { init } from "../src/index";
+import type { MothtrapEvent } from "../src/types";
 import { KEYS, makeClient, thrown } from "./helpers";
 
 const PAUSE = 60_000;
@@ -448,6 +449,77 @@ describe("the page hide", () => {
     hide();
     await vi.advanceTimersByTimeAsync(10);
     expect(fetch).toHaveBeenCalledTimes(1);
+    await client.close(0);
+  });
+
+  test("an event that comes after the first page hide goes out too", async () => {
+    const batches: string[][] = [];
+    const fetch = ((_url: string, init: RequestInit) => {
+      const { items } = JSON.parse(init.body as string);
+      batches.push(items.map((item: { data: MothtrapEvent }) => item.data.message!.formatted));
+      return new Promise(() => {});
+    }) as typeof globalThis.fetch;
+    const { client } = makeClient({ fetch });
+    client.install();
+    client.captureMessage("one");
+    // Chromium sends pagehide first, and visibilitychange second.
+    const late = () => client.captureMessage("two");
+    addEventListener("pagehide", late);
+    hide();
+    removeEventListener("pagehide", late);
+    hide();
+    hide();
+    expect(batches).toEqual([["one"], ["two"]]);
+    // The server does not answer. Both events go back to the queue, one time each.
+    await vi.advanceTimersByTimeAsync(3100);
+    expect(client.transport.waiting).toBe(2);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(batches.slice(2).map((batch) => batch.sort())).toEqual([["one", "two"]]);
+    await client.close(0);
+  });
+
+  test("the open keepalive requests share less than half of the quota", async () => {
+    // A long wait before the usual send keeps it out of the test.
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.9);
+    const sizes: number[] = [];
+    const fetch = ((_url: string, init: RequestInit) => {
+      if (init.keepalive) sizes.push(sizeOf({ init }));
+      return new Promise(() => {});
+    }) as typeof globalThis.fetch;
+    const { client } = makeClient({ fetch });
+    client.install();
+    for (let n = 0; n < 12; n++) {
+      client.captureMessage(`m${n}`, "info", big);
+      hide();
+    }
+    expect(sizes.length).toBeGreaterThan(5);
+    expect(sizes.reduce((sum, size) => sum + size, 0)).toBeLessThanOrEqual(32 * 1024);
+    // After the time limit, the next page hide has the full space again.
+    const before = sizes.length;
+    await vi.advanceTimersByTimeAsync(3100);
+    hide();
+    expect(sizes.length).toBe(before + 1);
+    expect(sizes.at(-1)).toBeGreaterThan(20 * 1024);
+    random.mockRestore();
+    await client.close(0);
+  });
+
+  test("a fault while the SDK collects the events loses no event", async () => {
+    const { client, sent } = makeClient();
+    client.install();
+    for (let n = 0; n < 3; n++) client.captureMessage(`m${n}`);
+    const transport = client.transport as unknown as { remove(start: number, n: number): unknown };
+    const remove = transport.remove.bind(transport);
+    let calls = 0;
+    vi.spyOn(transport, "remove").mockImplementation((start, n) => {
+      if (++calls === 2) throw new RangeError("Maximum call stack size exceeded");
+      return remove(start, n);
+    });
+    hide();
+    expect(sent).toHaveLength(0);
+    expect(client.transport.waiting).toBe(3);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(texts(sent).sort()).toEqual(["m0", "m1", "m2"]);
     await client.close(0);
   });
 

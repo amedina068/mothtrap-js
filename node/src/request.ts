@@ -61,8 +61,9 @@ export interface CollectedRequest {
 }
 
 /** The headers that hold a URL or a path. */
-const URL_HEADERS =
-  /^(referer|origin|(content-)?location|destination|x-(original|rewrite)-url|x-forwarded-uri)$/;
+const URL_HEADERS = /^(referer|origin|(content-)?location|destination|x-([\w-]+-)?ur[il])$/;
+/** A value that starts as a URL or as a path. */
+const URL_VALUE = /^([a-z][\w+.-]*:\/)?\//i;
 
 /** The URL rule of the event: no user info, no query string and no fragment. */
 function cleanUrl(url: string): string {
@@ -101,7 +102,7 @@ export function filterHeaders(
     if (!allowed.has(lower) || (lower === "x-forwarded-for" && !forwarded)) continue;
     const value = headerValue(raw);
     if (value === undefined) continue;
-    const url = URL_HEADERS.test(lower) || /^[a-z][\w+.-]*:\/\//i.test(value);
+    const url = URL_HEADERS.test(lower) || URL_VALUE.test(value);
     out[headerCase(lower)] = cutString(url ? cleanUrl(value) : value, 1024);
   }
   // The key rule comes last, so it wins.
