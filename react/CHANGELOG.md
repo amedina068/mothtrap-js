@@ -4,6 +4,12 @@ All notable changes to `@mothtrap/react` are in this file. The format is based o
 
 ## [Unreleased]
 
+### Fixed
+
+- The `fallback` of `ErrorBoundary` can be a function with hooks, a class, or a component of `memo` or `forwardRef`. Its state stays between renders.
+- The types of `reactErrorHandler()` are correct with `exactOptionalPropertyTypes`.
+- The corrections of `@mothtrap/browser`. Read its changelog.
+
 ## [0.7.0] - 2026-12-24
 
 ### Changed

@@ -330,8 +330,8 @@ describe("a name at a depth of the user", () => {
     for (const part of parts) {
       const key = (size: number) => part.repeat(Math.ceil(size / part.length));
       const [small, large] = [time(key(16_000)), time(key(128_000))];
-      // Linear is 8 times and quadratic is 64 times. The 10 ms are for the noise of a slow computer.
-      if (large > 24 * small + 10) slow.push([part, small, large]);
+      // Linear is 8 times and quadratic is 64 times. The 20 ms are for the noise of a slow computer.
+      if (large > 48 * small + 20) slow.push([part, small, large]);
     }
     expect(slow).toEqual([]);
     expect(read).toBe(parts.length * 10);

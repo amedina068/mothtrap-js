@@ -22,7 +22,7 @@ export {
   sendAll,
   textOf,
 } from "./serialize";
-export { parseStack, toExceptions } from "./stack";
+export { attempt, doubtful, parseStack, toExceptions } from "./stack";
 export {
   type Answer,
   answerHeader,

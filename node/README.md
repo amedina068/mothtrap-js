@@ -128,7 +128,21 @@ class ErrorFilter extends BaseExceptionFilter {
 
 ### Next.js
 
-If `init()` runs in `instrumentation.js`, add `serverExternalPackages: ["@mothtrap/node"]` to `next.config.js`, or 0.7.0 sends nothing from a route handler.
+Put this code in `instrumentation.js`. Next.js then sends the errors of the server. In a route handler, you can also call `captureException`:
+
+```js
+export async function register() {
+  if (process.env.NEXT_RUNTIME !== "nodejs") return;
+  const Mothtrap = await import("@mothtrap/node");
+  Mothtrap.init();
+}
+
+export async function onRequestError(error) {
+  if (process.env.NEXT_RUNTIME !== "nodejs") return;
+  const Mothtrap = await import("@mothtrap/node");
+  Mothtrap.captureException(error);
+}
+```
 
 ### node:http
 
@@ -322,6 +336,7 @@ At the end of the process, the SDK waits 2 seconds at most (`shutdownTimeout`). 
 | Console line or code | Fix |
 |---|---|
 | "The SDK has no URL or no key" | Set `MOTHTRAP_URL` and `MOTHTRAP_KEY`. Start Node with `--env-file=.env` if they are in `.env`. |
+| "the app did not call init() first" | Call `init()` before the other code of the app. |
 | "The URL must start with https://" | Use `https://`, or an [internal host](#https-and-internal-hosts). |
 | "The URL has user info" | Remove the user name and the password from the URL. |
 | "The key has a bad character" | Copy the key again, with no line break. |
@@ -339,7 +354,7 @@ At the end of the process, the SDK waits 2 seconds at most (`shutdownTimeout`). 
 | "The SDK ignored data, or sent an event with no request" | Update Node, or use a [wrapper](https://github.com/amedina068/mothtrap-js/blob/main/docs/node-requests.md#versions-of-node). |
 | An event has few frames | Set `stackTraceLimit` to a larger number. |
 | The frames show the built file | Start Node with `--enable-source-maps`. |
-| A frame has no source lines | Deploy the source files, or use `inAppInclude`. Only the 10 newest in-app frames have source lines. |
+| A frame has no source lines | Deploy the source files, or use `inAppInclude`. Only the 10 newest in-app frames have source lines. [Event data](https://github.com/amedina068/mothtrap-js/blob/main/docs/node.md#event-data) has the other limits. |
 | Events are lost at the end of a script | Call `await Mothtrap.flush()` before `process.exit()`. |
 
 After a refused key, the SDK sends nothing more in this process. Correct the cause and restart the app.

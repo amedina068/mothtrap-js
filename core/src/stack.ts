@@ -1,6 +1,7 @@
 import { BROWSER } from "./runtime";
 import { cleanText } from "./secrets";
 import {
+  cut,
   hasProxy,
   type KeyRule,
   normalizeMap,
@@ -15,10 +16,6 @@ import type { ExceptionValue, Frame, Mechanism } from "./types";
 
 const MAX_FRAMES = 250;
 const MAX_CHAIN = 10;
-
-function cut(value: string, max: number): string {
-  return value.slice(0, max);
-}
 
 /** Parses "url:line:column" at the end of a location. */
 function location(value: string): Frame | undefined {
@@ -63,7 +60,7 @@ function parseLine(raw: string): Frame | undefined {
     if (at < 0) return undefined;
     name = line.slice(0, at);
     where = line.slice(at + 1);
-    if (name === "global code" || name === "") name = undefined;
+    if (name === "global code") name = undefined;
   }
   const frame = location(where);
   if (!frame) return undefined;
@@ -71,12 +68,81 @@ function parseLine(raw: string): Frame | undefined {
   return frame.abs_path || frame.function ? frame : undefined;
 }
 
-/** Parses a V8, SpiderMonkey or JavaScriptCore stack. The result is newest first. */
-export function parseStack(stack: unknown): Frame[] {
-  if (typeof stack !== "string") return [];
-  const frames = stack.split("\n").map(parseLine).filter(Boolean) as Frame[];
+// The frames that a text can have made. The SDK never opens the file of such a
+// frame. Only for Node.
+export const doubtful: WeakSet<Frame> = new WeakSet();
+
+// The form of each frame that V8 writes.
+const V8_FRAME = /^\s*at .*(?:\)|>|:\w+)$/;
+
+function parse(stack: string, sure?: boolean): Frame[] {
+  const lines = stack.split("\n");
+  // Each frame of V8 starts with "at". Then a line with "@" is a text, for example an email.
+  const isV8 = (line: string) => /^\s*at /.test(line);
+  const v8 = lines.some(isV8);
+  const frames: Frame[] = [];
+  for (const line of lines) {
+    // After a line that is not a frame, for example "Caused by: ...", a text can follow.
+    if (!BROWSER && line.trim() && !V8_FRAME.test(line)) sure = false;
+    const frame = v8 && !isV8(line) ? undefined : parseLine(line);
+    if (!frame) continue;
+    if (!BROWSER && !sure) doubtful.add(frame);
+    frames.push(frame);
+  }
   // Keep the 200 newest and the 50 oldest, as the server does.
   return frames.length > MAX_FRAMES ? [...frames.slice(0, 200), ...frames.slice(-50)] : frames;
+}
+
+/** Parses a V8, SpiderMonkey or JavaScriptCore stack. The result is newest first. */
+export function parseStack(stack: unknown): Frame[] {
+  return typeof stack === "string" ? parse(stack) : [];
+}
+
+// The code that Node writes before the name of a SyntaxError: the place, the line and the
+// carets. A message comes after a name and ": ", so it cannot make this form.
+const CODE_FRAME = /^(?!.*: ).*:\d+\n.*\n[ \t]*\^+\n\n?(?=[^\n:]+: )/;
+// The first line of an error that had no message when the app made it.
+const NO_MESSAGE = /^[\w$]*(?:Error|Exception)(?: \[\w+\]: )?$/;
+
+// An object of JSON, and not an error of a library or of another realm. In JSON, each field is
+// enumerable. V8 writes a stack that is not.
+function isData(error: object): boolean {
+  const parent = Object.getPrototypeOf(error);
+  return (
+    (!parent || !Object.getPrototypeOf(parent)) &&
+    Object.prototype.propertyIsEnumerable.call(error, "stack")
+  );
+}
+
+// The frames of an error. V8 writes the name and the message before the frames,
+// and a client of the app can choose a part of the message. So the SDK removes
+// the message first: a line of it is never a frame.
+function framesOf(error: Error, stack: unknown = attempt(() => error.stack)): Frame[] {
+  if (typeof stack !== "string") return [];
+  const message = attempt(() => String(error.message ?? "")) ?? "";
+  // The first text is the name. The app can change the name of the error after the throw.
+  for (const start of [/^.*?: /.exec(stack)?.[0], ""]) {
+    const title = start + message;
+    if (stack.startsWith(title) && (stack[title.length] ?? "\n") === "\n")
+      return parse(stack.slice(title.length), true);
+  }
+  if (BROWSER) return parse(stack);
+  const code = CODE_FRAME.exec(stack);
+  if (code) return framesOf(error, stack.slice(code[0].length));
+  const [first = "", ...lines] = stack.split("\n");
+  if (first === attempt(() => error.name) || NO_MESSAGE.test(first))
+    return parse(lines.join("\n"), true);
+  // The app changed the message, or it wrote the stack. The SDK does not know where the
+  // message ends, so it only removes the lines that the message still has.
+  const known = new Set(message.split("\n").map((line) => line.trim()));
+  const last = message.slice(message.lastIndexOf("\n") + 1).trim();
+  const others = lines.filter((line) => {
+    const part = line.trim();
+    return !part || !(known.has(part) || last.startsWith(part));
+  });
+  if (!/^[^@]*: /.test(first)) others.unshift(first);
+  const frames = parse(others.join("\n"));
+  return frames.length ? frames : parse(stack);
 }
 
 /** The value, or undefined when a getter or a Proxy of the app throws. */
@@ -206,21 +272,25 @@ export function toExceptions(
     // AggregateError is ES2021, and the browser build targets ES2020.
     const group = typeof AggregateError === "function" && err instanceof AggregateError;
     if (group) link.is_exception_group = true;
-    out.push({
-      ...title,
-      mechanism: link,
-      frames: parseStack(attempt(() => err.stack)),
-    });
+    const frames = framesOf(err);
+    // An answer of an API can have the fields of an error. Its stack is only a text.
+    if (!BROWSER && attempt(() => isData(err)) !== false)
+      for (const frame of frames) doubtful.add(frame);
+    out.push({ ...title, mechanism: link, frames });
     const members = group && attempt(() => err.errors);
     if (Array.isArray(members)) {
       members.forEach((member, index) => {
         walk(member, { type: "chained", source: `errors[${index}]`, parent_id: id });
       });
     }
-    walk(
-      attempt(() => err.cause),
-      { type: "chained", source: "cause", parent_id: id },
-    );
+    // SuppressedError is the error of a "using" block: the new error, and the error before it.
+    const suppressed = attempt(() => err.name) === "SuppressedError";
+    for (const source of suppressed ? ["error", "suppressed", "cause"] : ["cause"]) {
+      walk(
+        attempt(() => (err as any)[source]),
+        { type: "chained", source, parent_id: id },
+      );
+    }
   };
   walk(error, { ...mechanism });
   // With one exception, the list is not a tree, so the SDK omits the id.

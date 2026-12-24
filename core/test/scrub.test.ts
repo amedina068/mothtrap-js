@@ -190,3 +190,104 @@ test("the digits of a UUID are not a card number", () => {
   const card = "4242-4242-4242-4242";
   expect(hideSecrets(`${randomUUID()} ${card}`)).toMatch(/^[\da-f-]{36} \[Filtered\]$/);
 });
+
+describe("an empty value at the end of a string in quotes", () => {
+  const F = "[Filtered]";
+  // The form of the quotes: usual, single, backtick, and JSON in JSON at two depths.
+  const quotes = ['"', "'", "`", '\\"', '\\\\\\"'];
+  test.each(quotes)("with the quote %s", (q) => {
+    const texts = [
+      [`GET failed url=${q}https://h.test/reset?token=${q} password=${q}#${q}`],
+      [`call(url=${q}https://h.test/?token=${q}, secret=${q}#${q})`],
+      [`{${q}url${q}:${q}https://h.test/?token=${q},${q}password${q}:${q}#${q}}`],
+      [`[${q}https://h.test/?a=1&token=${q}, ${q}x${q}] password: ${q}#${q}`],
+      [`msg=${q}no token: ${q} password=${q}#${q}`],
+      [`url=${q}https://h.test/?token=${q} status=${q}500${q}`],
+      [`url=${q}https://h.test/?token=${q}`],
+      // The start of the text is cut.
+      [`//h.test/?token=${q} password=${q}#${q}`],
+      // An empty value in quotes, and a value that starts with a space.
+      [`password=${q}${q} secret=${q}#${q} name=${q}ana${q}`],
+      [`name=${q}ana${q} password=${q} #${q}`, `name=${q}ana${q} password=${q}#${q}`],
+    ] as [string, string?][];
+    for (const [text, expected = text] of texts)
+      expect(hideSecrets(text.replace("#", "hunter2"))).toBe(expected.replace("#", F));
+  });
+
+  test("a text that is cut", () => {
+    for (const [text, expected] of [
+      ['Login failed: password=\\"hunter2"', `Login failed: password=\\"${F}"`],
+      [
+        'Order 512 failed, the API got "{\\"user\\":\\"ana\\",\\"password\\":\\"hunt',
+        `Order 512 failed, the API got "{\\"user\\":\\"ana\\",\\"password\\":\\"${F}`,
+      ],
+      ['log=login password=\\"hunter2', `log=login password=\\"${F}`],
+      [
+        'got "{\\"url\\":\\"https://h.test/?token=" password="hunter2"',
+        `got "{\\"url\\":\\"https://h.test/?token=" password="${F}"`,
+      ],
+    ] as const)
+      expect(hideSecrets(text)).toBe(expected);
+  });
+
+  test("a secret that 0.7.0 removed never goes out", () => {
+    // Backslashes, cuts and quotes that no program writes in this order.
+    for (const text of [
+      String.raw`{ q: 'C:\\dir\\', api_key: '&hunter2' }`,
+      String.raw`path="C:\\" password=",hunter2"`,
+      `<a title="it's" href='x'> token=" hunter2"`,
+      String.raw`x-api-key: \"; url=\\\"/?api_key=" 'password' = ["hunter2"]}`,
+      String.raw`secret=\", db.pwd:\'hunter2password=\"x\";`,
+      `url="?token=" hunter2 password="hunter2"`,
+      `a=" password=" hunter2" b="c"`,
+      // The secret has the form of a key, for example the end of a Base64 text.
+      ...["&hunter2=", " hunter2=", ")hunter2:", "; hunter2=", "'hunter2="].flatMap((secret) => [
+        `Invalid config: password="${secret}".`,
+        `<input name="p" password="${secret}">`,
+        `password="${secret}"!`,
+        `password="${secret}"/x name="ana"`,
+        `password="${secret}". Said "ok" and " no"`,
+        `password="${secret}"|user=" bob"`,
+      ]),
+    ])
+      expect(hideSecrets(text), text).not.toContain("hunter2");
+    for (const next of [
+      'status="500"',
+      'userId="5" ok',
+      'q=""',
+      'body="it\'s x=1", n=2',
+      'k="a">',
+      'to="/x"',
+    ])
+      expect(hideSecrets(`url="/?token=" ${next}`)).toBe(`url="/?token=" ${next}`);
+    expect(hideSecrets(`log="url='/?token=' id='5'"`)).toBe(`log="url='/?token=' id='5'"`);
+  });
+
+  // On a busy computer one measurement can be wrong. A quadratic time fails each time.
+  test("the time is linear", { retry: 2, timeout: 60_000 }, () => {
+    const samples = [
+      'token=" ',
+      'token="',
+      "token=\\\" '",
+      '"?token=" x=\'',
+      "\"a 'b `c ",
+      '\\"token=\\\\" ',
+      '" token=',
+    ];
+    for (const sample of samples) {
+      const time = (count: number) => {
+        const text = sample.repeat(count / sample.length);
+        let best = Number.POSITIVE_INFINITY;
+        for (let n = 0; n < 5; n++) {
+          const start = performance.now();
+          hideSecrets(text);
+          best = Math.min(best, performance.now() - start);
+        }
+        return best;
+      };
+      time(4000);
+      // Linear is 16 times and quadratic is 256 times.
+      expect(time(64_000), sample).toBeLessThan(128 * time(4000) + 20);
+    }
+  });
+});

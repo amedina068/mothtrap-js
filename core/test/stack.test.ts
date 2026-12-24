@@ -421,3 +421,29 @@ describe("an event or a response that is not an Error", () => {
     expect(exceptionTreeErrors({ exceptions: list })).toEqual([]);
   });
 });
+
+describe("SuppressedError", () => {
+  const make = (error: unknown, suppressed: unknown): Error =>
+    Object.assign(new Error(""), { name: "SuppressedError", error, suppressed });
+
+  test("the two errors of a using block go out", () => {
+    const first = new Error("the original fault", { cause: new Error("the cause") });
+    const list = toExceptions(make(new Error("dispose failed"), first), { type: "generic" });
+    expect(list.map(({ message, mechanism }) => [message, mechanism?.source])).toEqual([
+      ["", undefined],
+      ["dispose failed", "error"],
+      ["the original fault", "suppressed"],
+      ["the cause", "cause"],
+    ]);
+    expect(list.map(({ mechanism }) => mechanism?.parent_id)).toEqual([undefined, 0, 0, 2]);
+  });
+
+  test("a long chain and a circle stop at the limit", () => {
+    let error = new Error("0");
+    for (let n = 1; n < 50; n++) error = make(new Error(String(n)), error);
+    expect(toExceptions(error, { type: "generic" })).toHaveLength(10);
+    const circle = make(undefined, undefined);
+    Object.assign(circle, { error: circle, suppressed: circle });
+    expect(toExceptions(circle, { type: "generic" })).toHaveLength(1);
+  });
+});

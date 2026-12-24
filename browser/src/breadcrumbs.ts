@@ -2,6 +2,7 @@
 // Each patch keeps the function of the app and calls it.
 
 import {
+  attempt,
   bareUrl,
   consoleCrumb,
   consoleMethods,
@@ -48,14 +49,16 @@ export function selector(element: Element | null): string {
     node && parts.length < 3 && node.nodeType === 1;
     node = node.parentElement
   ) {
-    let part = node.tagName.toLowerCase();
-    if (node.id) part += `#${node.id}`;
+    // In a form, a field with the name "tagName" or "id" is in the place of the property.
+    let part = node.tagName.toLowerCase?.() ?? "form";
+    const id = node.getAttribute("id");
+    if (id) part += `#${id}`;
     const classes = typeof node.className === "string" ? node.className.trim().split(/\s+/) : [];
     for (const name of classes.slice(0, 2)) if (name) part += `.${name}`;
     const name = node.getAttribute("name");
     if (name) part += `[name="${name}"]`;
     parts.unshift(part);
-    if (node.id) break;
+    if (id) break;
   }
   return parts.join(" > ");
 }
@@ -87,11 +90,14 @@ export function instrument(
     const original = target[name];
     if (typeof original !== "function") return;
     const wrapper = make(original).mothtrapWrapper as T[K];
-    target[name] = wrapper;
-    undo.push(() => {
-      // Other code can have its own wrapper on top. Then this wrapper stays.
-      if (target[name] === wrapper) target[name] = original;
-    });
+    // Other code can have its own wrapper on top. Then this wrapper stays. The page can
+    // also have a read-only object, and then the SDK has no breadcrumb of it.
+    const swap = (from: T[K], to: T[K]) =>
+      attempt(() => {
+        if (target[name] === from) target[name] = to;
+      });
+    swap(original, wrapper);
+    undo.push(() => swap(wrapper, original));
   };
 
   // A value or a hook of the app can log again while the SDK reads it.
@@ -193,10 +199,11 @@ export function instrument(
   }
 
   if (options.clicks !== false) {
-    const onClick = (event: Event) => {
-      const target = event.target instanceof Element ? event.target : null;
-      if (target) add({ type: "user", category: "ui.click", message: selector(target) });
-    };
+    const onClick = ({ target }: Event) =>
+      void attempt(() => {
+        if (target instanceof Element)
+          add({ type: "user", category: "ui.click", message: selector(target) });
+      });
     document.addEventListener("click", onClick, true);
     undo.push(() => document.removeEventListener("click", onClick, true));
   }

@@ -9,6 +9,8 @@ export default defineConfig({
   sourcemap: true,
   clean: true,
   minify: false,
+  // The build removes the code of the browser. See core/src/runtime.ts.
+  define: { MOTHTRAP_BROWSER: "undefined" },
   // dist/index.js and dist/index.cjs, as in the other packages.
   fixedExtension: false,
 });

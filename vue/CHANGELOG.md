@@ -1,8 +1,12 @@
 # Changelog
 
-All notable changes to `@rustybar/vue` are in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The package uses [Semantic Versioning](https://semver.org/).
+All notable changes to `@mothtrap/vue` are in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The package uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+
+### Fixed
+
+- The corrections of `@mothtrap/browser`. Read its changelog.
 
 ## [0.7.0] - 2026-12-24
 

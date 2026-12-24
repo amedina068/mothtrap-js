@@ -25,6 +25,10 @@ const LINE = /(?:[^"\r\n]+|"[^"\r\n]*")+/y;
 const EMPTY = /^((none|null|nil|undefined|true|false)?\.?|\[Filtered\]|\{[\w.]+\})$/i;
 // The placeholders of SQL and of a format, only with no quotes.
 const PLACEHOLDER = /^(\?|\$\d+|:\w+|%\w)$/;
+// The last key of a text, with its separator.
+const LAST_KEY = /[\w.$%~[\]-]{1,64}(?: (?:key|code|number|id))?[ \t]*(?::=|=>|[:=])[ \t]*$/i;
+// The text between two strings, for example `. Then b=` or `/{b: 'x', c:`.
+const NO_VALUE = /^[\s.,;:=!?|>)\]}&]|[\s=:>,([{]$|[=:>][ \t]*\\*["'`]/;
 // "password: value" with no quotes is often prose, for example "password: Required". So the key
 // must end with a word that has no other use.
 const STRONG =
@@ -67,12 +71,14 @@ const matchAt = (pattern: RegExp, text: string, at: number): string => {
   return pattern.exec(text)?.[0] ?? "";
 };
 
-/** The text with [Filtered] in the place of the value of each sensitive key. It reads each character a fixed number of times. */
-function hideFields(text: string, rule: KeyRule): string {
-  if (!/[:=]/.test(text)) return text;
+type Range = [from: number, to: number, around: string];
+// Adds the start, the end and the quote of each secret value. It reads each character a fixed
+// number of times. The first search is the search of 0.7.0. It takes the end quote of
+// url="/?token=" as the start of a value, and it is false when no text has this form. With
+// `again`, the search goes on at a key in such a value.
+function findFields(text: string, rule: KeyRule, ranges: Range[], again: boolean): boolean {
   const keys = new RegExp(KEYS);
-  let out = "";
-  let done = 0;
+  let found = false;
   // Before this index, no prose has a secret.
   let clear = 0;
   for (let match = keys.exec(text); match; match = keys.exec(text)) {
@@ -109,6 +115,29 @@ function hideFields(text: string, rule: KeyRule): string {
     else end = at + matchAt(header ? LINE : mark ? JSON_BARE : BARE, text, at).length;
     const value = text.slice(at, end);
     if (EMPTY.test(value)) continue;
+    // In url="/?token=" password="x", the first quote after token is the end of the url.
+    if (quote && quote !== mark && /^[\s,;)\]}&"'`\\]/.test(value)) {
+      const next = LAST_KEY.exec(value.slice(-128));
+      if (next || !/[^\s,;)\]}&]/.test(value)) {
+        found = true;
+        const key = next ? end - next[0].length : end;
+        const start = end + quote.length;
+        const stop = stringEnd(text, start, quote);
+        // The value stays only if it is a key with no other word, and a complete value follows. A
+        // secret can have the form of a key. Then the text up to the next quote is not a value.
+        if (
+          next &&
+          (/\w/.test(text.slice(at, key)) ||
+            NO_VALUE.test(text.slice(start, stop)) ||
+            !/^[\s,;)\]}&>/"'`\\]?$/.test(
+              text[stop + quote.length] ?? (stop < text.length ? "" : "x"),
+            ))
+        )
+          ranges.push([at, end, ""]);
+        keys.lastIndex = again ? key : end;
+        continue;
+      }
+    }
     if (
       !quote &&
       (PLACEHOLDER.test(value) || (/(tokens|counts)$/i.test(key) && /^\d+$/.test(value)))
@@ -126,9 +155,23 @@ function hideFields(text: string, rule: KeyRule): string {
       }
     }
     // The text stays JSON.
-    const around = quote ? "" : (mark ?? "");
-    out += `${text.slice(done, at)}${around}[Filtered]${around}`;
-    keys.lastIndex = done = end;
+    ranges.push([at, end, quote ? "" : (mark ?? "")]);
+    keys.lastIndex = end;
+  }
+  return found;
+}
+
+// The text with [Filtered] in the place of the value of each sensitive key. The second search only
+// removes more, so no secret that 0.7.0 removed goes out.
+function hideFields(text: string, rule: KeyRule): string {
+  const ranges: Range[] = [];
+  if (!/[:=]/.test(text)) return text;
+  if (findFields(text, rule, ranges, false)) findFields(text, rule, ranges, true);
+  let out = "";
+  let done = 0;
+  for (const [from, to, around] of ranges.sort((a, b) => a[0] - b[0])) {
+    if (from >= done) out += `${text.slice(done, from)}${around}[Filtered]${around}`;
+    done = Math.max(done, to);
   }
   return out + text.slice(done);
 }
@@ -138,7 +181,7 @@ function hideFields(text: string, rule: KeyRule): string {
 const CARDS =
   /(\b[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\b)|\b(?!2[ -]?0)[2-9](?:[ -]?\d){12,18}\b/gi;
 
-/** The text with [Filtered] in the place of each secret, each card number and the value of each sensitive key. */
+// The text with [Filtered] in the place of each secret, each card number and the value of each sensitive key.
 export function hideSecrets(text: string, rule: KeyRule = defaultRule): string {
   const plain = hideFields(text.replace(SECRETS, "[Filtered]"), rule);
   return plain.replace(CARDS, (run, uuid?: string) => {
@@ -153,9 +196,9 @@ export function hideSecrets(text: string, rule: KeyRule = defaultRule): string {
   });
 }
 
-/** The characters that cleanText reads. */
+// The characters that cleanText reads.
 export const MAX_CLEAN = 16_384;
 
-/** The text of an error or of a message, before its cut to 8,192 characters. */
+// The text of an error or of a message, before its cut to 8,192 characters.
 export const cleanText = (text: string, rule?: KeyRule): string =>
   rule === sendAll ? text : hideSecrets(text.slice(0, MAX_CLEAN), rule);

@@ -1,8 +1,18 @@
 # Changelog
 
-All notable changes to `@rustybar/browser` are in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The package uses [Semantic Versioning](https://semver.org/).
+All notable changes to `@mothtrap/browser` are in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The package uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+
+### Fixed
+
+- A text in the message of an error can no longer make a frame. If the message of an error has the form of a frame, its issue gets new frames, so Mothtrap can make a new issue.
+- Half of an emoji in a text or in a key becomes U+FFFD. Before, the server refused the whole batch, and the good events in it were lost. A cut of a long text does not divide an emoji.
+- If the page has a read-only `console`, `fetch`, `XMLHttpRequest` or `history`, the other parts of the SDK work. Before, `init` failed.
+- The event of a `SuppressedError`, which a `using` block can throw, has its two errors.
+- A hook that throws writes one line to the console. Before, it wrote one line for each new text.
+- `scrub` sends usual names that have `ssn` or `dsn` in the middle, for example `classname`, `businessname` and `kidsname`. It still filters `ssn`, `user_ssn`, `userssn`, `ssnNumber` and `dsn`.
+- A click in a form with a field that has the name `id` or `tagName` makes a correct breadcrumb and no error.
 
 ## [0.7.0] - 2026-12-24
 

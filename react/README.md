@@ -145,7 +145,7 @@ export default function ErrorPage({ error }) {
 
 Do the same in `app/global-error.js`. That file replaces the root layout, so it must also return `<html>` and `<body>`.
 
-A server component can render `ErrorBoundary`. Give a node to its `fallback` there, not a function. The package does not send the errors of the Next.js server.
+A server component can render `ErrorBoundary`. Give a node to its `fallback` there, not a function or a component. The package does not send the errors of the Next.js server.
 
 ### Source maps of Next.js
 
@@ -170,7 +170,7 @@ The Mothtrap CLI does not work with the maps of Turbopack. [Source maps: Next.js
 
 | Prop | Default | Effect |
 |---|---|---|
-| `fallback` | `null` | A node, or a function that gets `{ error, componentStack, resetError }`. |
+| `fallback` | `null` | A node, or a function or a component that gets `{ error, componentStack, resetError }`. |
 | `onError` | none | `(error, componentStack, eventId) => void`. Runs after the SDK sends the error. |
 | `onReset` | none | `(error, componentStack) => void`. Runs when `resetError` clears the error. |
 | `tags` | none | Tags for the event of this boundary. |
