@@ -1,7 +1,7 @@
 {
   "name": "mothtrap-js",
   "private": true,
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "The npm workspaces of the Mothtrap JavaScript SDKs: @mothtrap/browser, @mothtrap/vue, @mothtrap/react and @mothtrap/node.",
   "license": "MIT",
   "type": "module",

@@ -4,6 +4,8 @@ All notable changes to `@mothtrap/node` are in this file. The format is based on
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-24
+
 ### Added
 
 - The transaction of a request in Express 4 and 5 is the method and the full route template, for example `GET /shops/:shop/orders/:id`. A name from `setTransaction` wins. If the SDK is not certain of the template, the event has no transaction. For example, Express 5 before 5.3 gives no name to a route in a router with a parameter in its path. For Fastify, the README has a hook.
