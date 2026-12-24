@@ -17,13 +17,13 @@ import { build } from "tsdown";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { updateFor } from "../src/fault";
 import * as Mothtrap from "../src/index";
-import { isServer } from "../src/server";
+import { findServer } from "../src/server";
 import type { MothtrapEvent, NodeOptions } from "../src/types";
 import { fakeFetch, here, KEYS, type Sent } from "./helpers";
 
 vi.mock("../src/fault", async (original) => ({
   ...(await original<typeof import("../src/fault")>()),
-  UPDATE: "22.22.0",
+  NO_SCOPE: "Node has the CVE. Update Node to 22.22.0 or later",
 }));
 
 describe("updateFor", () => {
@@ -62,7 +62,7 @@ describe("a version of Node with the fault", () => {
   afterEach(async () => {
     await Mothtrap.close(0);
     for (const close of closers.splice(0)) await close();
-    await vi.waitFor(() => expect(isServer()).toBe(false));
+    await vi.waitFor(() => expect(findServer().serves).toBe(false));
     vi.restoreAllMocks();
   });
 
@@ -136,7 +136,7 @@ describe("a version of Node with the fault", () => {
     for (const name of ["alice", "bob", "later"]) expectClean(all[name]);
     expect(log).toHaveBeenCalledTimes(1);
     const line = String(log.mock.calls[0]![0]);
-    for (const text of [process.versions.node, "22.22.0", "CVE-2025-59466", "withScope()"]) {
+    for (const text of ["22.22.0", "CVE", "requestHandler()", "For a job", "withScope()"]) {
       expect(line).toContain(text);
     }
     // A second client of the same process does not write the line again.
@@ -146,11 +146,10 @@ describe("a version of Node with the fault", () => {
     expect(log).toHaveBeenCalledTimes(1);
   });
 
-  test("the SDK makes no AsyncLocalStorage and has no listener on a channel", async () => {
+  test("the SDK makes no AsyncLocalStorage", async () => {
     const { sent } = start();
     const url = await listen(createServer(app));
     await fetch(`${url}/alice`);
-    expect(channel("http.server.request.start").hasSubscribers).toBe(false);
     expect(channel("http2.server.stream.start").hasSubscribers).toBe(false);
     expect(storage()).toBeUndefined();
     expect((await events(sent)).alice).toBeDefined();
@@ -185,9 +184,8 @@ describe("a version of Node with the fault", () => {
     expect(log).not.toHaveBeenCalled();
   });
 
-  test("an error with no scope writes the line, but not in an app with a wrapper", async () => {
+  test("an event with no scope writes the line, but not in an app with a wrapper", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
-    await listen(createServer(app));
     for (const [wrapper, lines] of [
       [true, 0],
       [false, 1],
@@ -195,13 +193,42 @@ describe("a version of Node with the fault", () => {
       // A new copy of the modules is a new process for the SDK.
       vi.resetModules();
       const fresh = await import("../src/index");
-      const { fetch } = fakeFetch();
-      fresh.init({ url: "https://errors.example.com", key: KEYS.server, fetch });
-      if (wrapper) fresh.withScope(() => {});
+      const { fetch: sender } = fakeFetch();
+      fresh.init({ url: "https://errors.example.com", key: KEYS.server, fetch: sender });
+      const url = await listen(createServer(wrapper ? fresh.wrapRequestHandler(app) : app));
+      // The start of an app with a wrapper: no request came before.
+      fresh.captureMessage("start");
+      expect(log).toHaveBeenCalledTimes(0);
+      await fetch(url);
       fresh.captureMessage("job");
       expect(log).toHaveBeenCalledTimes(lines);
       await fresh.close(0);
     }
+  });
+
+  test("tags and contexts after the end of the connection do not go into the global scope", async () => {
+    const { sent } = start();
+    let done = () => {};
+    const late = new Promise<void>((resolve) => {
+      done = resolve;
+    });
+    const url = await listen(
+      createServer((_req, res) => {
+        res.setHeader("Connection", "close").end();
+        // The connection is not in the list of handles then.
+        setTimeout(() => {
+          Mothtrap.setContext("cart", { email: "alice@example.com" });
+          Mothtrap.setTag("customer", "alice");
+          done();
+        }, 50);
+      }),
+    );
+    await fetch(url);
+    await late;
+    Mothtrap.captureMessage("next");
+    const { next } = await events(sent);
+    expect(next!.tags).toBeUndefined();
+    expect(next!.contexts).not.toHaveProperty("cart");
   });
 
   test("tags and contexts go into the global scope until the first connection", async () => {
@@ -266,6 +293,38 @@ describe("a version of Node with the fault", () => {
     expect(global!.transaction).toBe("import");
     expect(log).not.toHaveBeenCalled();
   });
+});
+
+test("Bun before 1.5 shows nothing, so the SDK keeps no user outside of a scope", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const versions = Object.getOwnPropertyDescriptor(process, "versions")!;
+  const load = async (bun: string) => {
+    Object.defineProperty(process, "versions", { ...versions, value: { ...versions.value, bun } });
+    vi.resetModules();
+    return vi.importActual<typeof import("../src/fault")>("../src/fault");
+  };
+  try {
+    expect(await load("1.5.0")).toMatchObject({ BLIND: false, NO_SCOPE: undefined });
+    const old = await load("1.3.14");
+    expect(old.BLIND).toBe(true);
+    expect(old.NO_SCOPE).toContain("Bun 1.3.14");
+    expect(old.NO_SCOPE).toContain("1.5.0");
+    vi.doMock("../src/fault", () => old);
+    const fresh = await import("../src/index");
+    const { fetch, sent } = fakeFetch();
+    fresh.init({ url: "https://errors.example.com", key: KEYS.server, fetch });
+    fresh.setUser({ id: "alice" });
+    fresh.setTag("service", "api");
+    fresh.captureMessage("bun");
+    await fresh.close(1000);
+    const event = sent[0]!.batch.items[0]!.data;
+    expect(event.user).toBeUndefined();
+    expect(event.tags).toEqual({ service: "api" });
+    expect(log).toHaveBeenCalledTimes(1);
+  } finally {
+    Object.defineProperty(process, "versions", versions);
+    log.mockRestore();
+  }
 });
 
 // These scripts run on the Node of the test, with no mock. The CI has a version with the fault.

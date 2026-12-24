@@ -21,21 +21,24 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { connect as connectTls } from "node:tls";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import * as Mothtrap from "../src/index";
+import type { RequestLike } from "../src/request";
+import { findServer } from "../src/server";
 import type { MothtrapEvent, NodeOptions } from "../src/types";
 import { fakeFetch, KEYS, type Sent } from "./helpers";
 
 // The automatic scope of each version of Node. fault.test.ts has the versions with the fault.
-vi.mock("../src/fault", () => ({ UPDATE: undefined }));
+vi.mock("../src/fault", () => ({ NO_SCOPE: undefined, BLIND: false }));
 
 const closers: (() => unknown)[] = [];
 afterEach(async () => {
   await Mothtrap.close(0);
   for (const close of closers.splice(0)) await close();
-  // The SDK reads this list to know if the process is a server.
-  await vi.waitFor(() => expect(process.getActiveResourcesInfo()).not.toContain("TCPServerWrap"));
   vi.restoreAllMocks();
+  await vi.waitFor(() => expect(findServer().serves).toBe(false));
 });
 
 function start(options: NodeOptions = {}): Sent[] {
@@ -274,6 +277,308 @@ describe("node:http with no wrapper", () => {
   });
 });
 
+/** Reads a JSON body into req.body, as a framework does. */
+const parsed = (run: RequestListener) =>
+  Mothtrap.wrapRequestHandler((req: Parameters<RequestListener>[0], res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => {
+      Object.assign(req, { body: JSON.parse(String(Buffer.concat(chunks))) });
+      run(req, res as never);
+    });
+  });
+
+const post = (path: string, body: string) =>
+  `POST /${path}?page=2 HTTP/1.1\r\nHost: a\r\nX-Shop: 7\r\nX-Other: 8\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\n\r\n${body}`;
+
+describe("the request after the response", () => {
+  setFlagsFromString("--expose-gc");
+  const collect = runInNewContext("gc") as () => void;
+
+  test("an idle connection does not hold the request and its body", async () => {
+    start();
+    const refs: WeakRef<object>[] = [];
+    const server = await port(
+      createServer(
+        parsed((req, res) => {
+          refs.push(new WeakRef(req), new WeakRef((req as RequestLike).body as object));
+          // A timer that starts in a request keeps the scope of the request, and each copy of it.
+          const timer = Mothtrap.withScope(() => setInterval(() => {}, 1000));
+          closers.push(() => clearInterval(timer));
+          res.end();
+        }),
+      ),
+    );
+    const socket = connect(server, "127.0.0.1");
+    closers.push(() => socket.destroy());
+    await talk(socket, [post("a", '{"cart":7}')], 1);
+    await vi.waitFor(() => {
+      collect();
+      expect(refs.map((ref) => ref.deref())).toEqual([undefined, undefined]);
+    });
+    expect(socket.destroyed).toBe(false);
+  });
+
+  test.each([
+    ["the response ends", true],
+    ["the client stops the request", false],
+  ])("after %s, an event has the request with no body", async (_name, answers) => {
+    const sent = start({ requestBody: "always", requestHeaders: ["X-Shop"], sendUserIp: true });
+    const closed = new EventEmitter();
+    const server = await port(
+      createServer(
+        parsed((_req, res) => {
+          Mothtrap.captureMessage("before");
+          res.on("close", () => {
+            Mothtrap.captureMessage("after");
+            closed.emit("done");
+          });
+          if (answers) res.end();
+          else socket.destroy();
+        }),
+      ),
+    );
+    const socket = connect(server, "127.0.0.1");
+    closers.push(() => socket.destroy());
+    const done = once(closed, "done");
+    socket.on("error", () => {});
+    socket.write(post("a", '{"cart":7}'));
+    await done;
+    const { before, after } = await events(sent);
+    expect(before!.request!.body).toEqual({ cart: 7 });
+    const { body: _body, ...rest } = before!.request!;
+    expect(rest.headers).toMatchObject({ "X-Shop": "7" });
+    expect(after!.request).toEqual({ ...rest, body_omitted: "not_read" });
+    expect(after!.user).toEqual({ ip_address: "127.0.0.1" });
+  });
+
+  test("a call of a wrapper after the response does not hold the request again", async () => {
+    start();
+    let late: RequestLike | undefined;
+    const closed = new EventEmitter();
+    const server = await port(
+      createServer((req, res) => {
+        res.on("close", () => {
+          Mothtrap.requestHandler()(req, res, () => {
+            late = Mothtrap.getClient()!.currentRequest();
+          });
+          closed.emit("done");
+        });
+        res.end();
+      }),
+    );
+    const done = once(closed, "done");
+    await fetch(`http://127.0.0.1:${server}/a`);
+    await done;
+    expect(late).toMatchObject({ url: "/a" });
+    expect(late).not.toHaveProperty("socket");
+  });
+
+  test("an error of the handler after the client stops has the body", async () => {
+    const sent = start({ requestBody: "always" });
+    const failed = new EventEmitter();
+    const handler = Mothtrap.wrapRequestHandler(
+      async (req: Parameters<RequestListener>[0], res: Parameters<RequestListener>[1]) => {
+        Object.assign(req, { body: { cart: 7 } });
+        socket.destroy();
+        await once(res, "close");
+        throw new Error("late");
+      },
+    );
+    const server = await port(
+      createServer((req, res) => {
+        handler(req, res).catch(() => failed.emit("done"));
+      }),
+    );
+    const socket = connect(server, "127.0.0.1");
+    const done = once(failed, "done");
+    socket.write(post("a", ""));
+    await done;
+    await Mothtrap.flush(2000);
+    expect(sent[0]!.batch.items[0]!.data.request!.body).toEqual({ cart: 7 });
+  });
+});
+
+describe("a connection pool with callbacks", () => {
+  /** A pool with one socket. Each callback runs in the context of the request that opened it. */
+  function pool(database: number) {
+    let socket: Socket | undefined;
+    const waiting: (() => void)[] = [];
+    closers.push(() => socket?.destroy());
+    return (callback: () => void) => {
+      if (!socket) {
+        socket = connect(database, "127.0.0.1");
+        socket.on("data", (data) => {
+          for (const _ of String(data)) waiting.shift()?.();
+        });
+      }
+      waiting.push(callback);
+      socket.write("q");
+    };
+  }
+
+  async function serve(before: (req: RequestLike, res: unknown, next: () => void) => void) {
+    const query = pool(await port(createTcp((socket) => void socket.pipe(socket))));
+    const report = Mothtrap.errorHandler();
+    const url = `http://127.0.0.1:${await port(
+      createServer((req, res) => {
+        const name = req.url!.slice(1);
+        if (name !== "carol") Mothtrap.setUser({ id: name });
+        query(() =>
+          before(req, res, () => {
+            Mothtrap.captureMessage(`${name} query`);
+            report(new Error(name), req, res, () => res.end());
+          }),
+        );
+      }),
+    )}`;
+    for (const name of ["alice", "bob", "carol"]) await fetch(`${url}/${name}`);
+  }
+
+  async function users(sent: Sent[]) {
+    await Mothtrap.flush(2000);
+    return Object.fromEntries(
+      sent
+        .flatMap((one) => one.batch.items.map((item) => item.data))
+        .map((event) => [
+          event.message?.formatted ?? event.exceptions![0]!.message,
+          [event.user?.id, event.request!.url!.split("/").pop()],
+        ]),
+    );
+  }
+
+  test("errorHandler sends the user of its own request", async () => {
+    const sent = start();
+    await serve((_req, _res, next) => next());
+    expect(await users(sent)).toMatchObject({
+      alice: ["alice", "alice"],
+      bob: ["bob", "bob"],
+      carol: [undefined, "carol"],
+    });
+  });
+
+  test("requestHandler gives the scope of its own request back", async () => {
+    const sent = start();
+    await serve(Mothtrap.requestHandler());
+    expect(await users(sent)).toMatchObject({
+      "alice query": ["alice", "alice"],
+      "bob query": ["bob", "bob"],
+      "carol query": [undefined, "carol"],
+    });
+  });
+
+  test("a request with no scope of its own gets nothing of the current request", async () => {
+    const sent = start();
+    Mothtrap.setTag("service", "api");
+    const other = { url: "/other", headers: {} };
+    const url = `http://127.0.0.1:${await port(
+      createServer((_req, res) => {
+        Mothtrap.setUser({ id: "alice" });
+        Mothtrap.errorHandler()(new Error("one"), other, res, () => {});
+        Mothtrap.requestHandler()({ ...other }, undefined, () => Mothtrap.captureMessage("two"));
+        res.end();
+      }),
+    )}`;
+    await fetch(url);
+    expect(await users(sent)).toEqual({ one: [undefined, "other"], two: [undefined, "other"] });
+    expect(sent[0]!.batch.items[0]!.data.tags).toEqual({ service: "api" });
+  });
+});
+
+test("the end of each response has the scope of its request, with pipelining", async () => {
+  const sent = start();
+  const server = await port(
+    createServer((req, res) => {
+      const name = req.url!.slice(1);
+      Mothtrap.setUser({ id: name });
+      for (const event of ["finish", "close"]) {
+        res.on(event, () => Mothtrap.captureMessage(`${name} ${event}`));
+      }
+      setTimeout(() => res.end(name), name === "a" ? 30 : 0);
+    }),
+  );
+  const socket = connect(server, "127.0.0.1");
+  closers.push(() => socket.destroy());
+  await talk(socket, [get("a") + get("b") + get("c")], 3);
+  await sleep(20);
+  const all = await events(sent);
+  expect(Object.keys(all)).toHaveLength(6);
+  for (const [name, event] of Object.entries(all)) {
+    expect(event.user!.id, name).toBe(name[0]);
+    expect(event.request!.url, name).toBe(`http://a/${name[0]}`);
+  }
+});
+
+test("a field with the name stream on an HTTP/1 request does not mix two requests", async () => {
+  const sent = start();
+  const shared = {};
+  const middleware = Mothtrap.requestHandler();
+  const url = `http://127.0.0.1:${await port(
+    createServer((req, res) => {
+      Object.assign(req, { stream: req.url === "/text" ? "text" : shared });
+      middleware(req, res, () => app(req, res));
+    }),
+  )}`;
+  for (const path of ["alice", "bob", "text"]) await fetch(`${url}/${path}`);
+  const all = await events(sent);
+  expectSeparate(all);
+  expectSeparate(all, "alice", "text");
+});
+
+describe("close", () => {
+  test("it stops the AsyncLocalStorage, also with a request that is active", async () => {
+    start();
+    const client = Mothtrap.getClient() as unknown as { storage?: AsyncLocalStorage<unknown> };
+    const started = new EventEmitter();
+    const server = await port(
+      createServer((req, res) => {
+        started.emit("request", client.storage);
+        req.resume().on("end", () => res.end());
+      }),
+    );
+    const socket = connect(server, "127.0.0.1");
+    closers.push(() => socket.destroy());
+    const request = once(started, "request");
+    socket.write("POST /a HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\n\r\na");
+    const [storage] = (await request) as [AsyncLocalStorage<unknown>];
+    const disable = vi.spyOn(storage, "disable");
+    const enter = vi.spyOn(storage, "enterWith");
+    await Mothtrap.close(0);
+    await talk(socket, ["b"], 1);
+    expect(disable).toHaveBeenCalledTimes(1);
+    expect(enter).not.toHaveBeenCalled();
+    expect(client.storage).toBeUndefined();
+  });
+});
+
+describe("the search for a server", () => {
+  test("a script does not read the handles for each breadcrumb", async () => {
+    const sent = start();
+    const list = vi.spyOn(process as unknown as { _getActiveHandles(): [] }, "_getActiveHandles");
+    for (let i = 0; i < 1000; i++) Mothtrap.addBreadcrumb({ message: `${i}` });
+    expect(list.mock.calls.length).toBeLessThan(3);
+    Mothtrap.captureMessage("script");
+    expect((await events(sent)).script!.breadcrumbs).toHaveLength(50);
+  });
+
+  test("the first connection makes the process a server at once", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const sent = start();
+    // The SDK looks now, and finds nothing.
+    Mothtrap.setUser(null);
+    Mothtrap.addBreadcrumb({ message: "startup" });
+    const server = createTcp();
+    const socket = connect(await port(server), "127.0.0.1");
+    closers.push(() => socket.destroy());
+    await once(server, "connection");
+    Mothtrap.setUser({ id: "alice" });
+    Mothtrap.captureMessage("global");
+    const { global } = await events(sent);
+    expect(global!.user).toBeUndefined();
+    expect(crumbs(global)).toEqual(["startup"]);
+  });
+});
+
 describe("node:https and node:http2", () => {
   test("https requests on one socket have separate scopes", async () => {
     const sent = start();
@@ -429,6 +734,7 @@ describe("code with no scope in a server process", () => {
     const server = createServer(app);
     const done = new EventEmitter();
     server.on("upgrade", (_req, socket) => {
+      closers.push(() => socket.destroy());
       Mothtrap.captureMessage("upgrade");
       Mothtrap.setUser({ id: "carol" });
       socket.write("HTTP/1.1 101 X\r\nUpgrade: x\r\nConnection: upgrade\r\n\r\n");

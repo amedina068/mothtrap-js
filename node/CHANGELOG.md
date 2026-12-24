@@ -9,7 +9,9 @@ A Mothtrap server that is down, slow or behind a broken proxy does not affect th
 ### Added
 
 - Each HTTP request has its own scope and its request data, in each framework on `node:http`, `node:https` and `node:http2`. It is automatic on Node 20.20, 22.22, 24 and later. The README has a table with the versions for HTTP/2. `requestHandler()` continues to work.
-- On Node 18, 19, 21, 23, 20 before 20.20.0 and 22 before 22.22.0, the scope is not automatic. On these versions, an active `AsyncLocalStorage` can stop the app (CVE-2025-59466). Use `requestHandler()`, `wrapRequestHandler()` or `withScope()`. If the app does not, the SDK ignores the data of a request and writes one line. It sends all the errors.
+- On Node 18, 19, 21, 23, 20 before 20.20.0 and 22 before 22.22.0, the scope is not automatic. On these versions, an active `AsyncLocalStorage` can stop the app (CVE-2025-59466). Update Node, or use `requestHandler()` or `wrapRequestHandler()`. If the app does not, the SDK sends the errors with no data of the request, and writes one line. It also ignores `setTag`, `setTags` and `setContext` after the first connection of a client. Set the data of the process, for example a tag with the region, before the server listens.
+- Bun before 1.5 needs the same wrappers, because it does not show the requests to the SDK.
+- The README shows the hooks that send the errors of the routes of Fastify, Koa, Nest and Hono. These frameworks catch the errors, so the SDK does not see them without a hook. This is not new.
 - The outage pause (PROTOCOL.md, section 7). When a send fails and no retry remains, the SDK drops the events and opens no connection for 60 seconds. Then one request is the probe. The option `outagePause` sets the length. One log line gives the host, the cause and the length.
 - The option `maxQueueBytes` (default 10 MiB) limits the bytes of the events that wait to send.
 - One log line tells about a rate limit, and one about a full queue. One log line at the end of the process, or at `close`, gives the count of all the lost events and the cause.
@@ -18,7 +20,8 @@ A Mothtrap server that is down, slow or behind a broken proxy does not affect th
 ### Changed
 
 - In a process that listens for connections, the SDK ignores `setUser`, `addBreadcrumb`, `setExtra`, `setFingerprint` and `setTransaction` outside of a scope, and writes one line. Run the code of a timer, a queue job or a WebSocket message in `withScope`.
-- `errorHandler()` sends the data of the request with no `AsyncLocalStorage`.
+- `errorHandler()` sends the scope of the request that it gets. It does not use the scope of another request, for example in a callback of a connection pool.
+- After the response, an event has the request with no body, and `body_omitted` is `not_read`. Thus an idle connection or a timer does not hold the body in memory.
 - The first event after 5 seconds with no send goes out after 100 ms, not after 5 seconds. The events that follow wait for the batch as before.
 - The SDK sends one request at a time. Before, each full batch opened one more connection to a slow server.
 - An answer that is not from Mothtrap starts a pause with no retry: a `2xx` or `3xx` with no valid body, or a `401`, `403`, `404` or `405` with no Mothtrap error code. A `5xx` that is not in the retry list does the same. Before, a `404` page of a proxy turned the SDK off for the process.
@@ -38,7 +41,7 @@ A Mothtrap server that is down, slow or behind a broken proxy does not affect th
 ### Fixed
 
 - The user, the tags and the breadcrumbs of one request do not go into the events of another request. Before, this occurred in an app with no `requestHandler` or `wrapRequestHandler`, for example with Fastify.
-- A stop of the process, for example by `SIGTERM`, does not lose an error that came one second before. Before, the first event waited for 5 seconds.
+- A stop of the process by `SIGTERM` loses fewer errors. The first error after 5 seconds with no send goes out after 100 ms. The errors that follow in the next 5 seconds wait for the batch, and a signal can still lose them with no line. Call `close()` in the `SIGTERM` listener of the app, as the README shows.
 - The URL of an HTTP/2 request has the host of `:authority`, not `localhost`.
 - The time limit of a request covers the body of the answer, and the SDK reads 64 KiB at most. Before, a body with no end used the memory and the connection of the app with no limit.
 - The limit of the queue counts the events that wait for a retry.

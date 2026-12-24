@@ -38,13 +38,13 @@ function serverError(error: unknown): boolean {
  * go into the events of another request.
  */
 export function requestHandler(): (req: RequestLike, res: unknown, next: Next) => void {
-  return function mothtrapRequestHandler(req, _res, next) {
+  return function mothtrapRequestHandler(req, res, next) {
     const client = getClient();
     if (!client) {
       next();
       return;
     }
-    client.withRequest(req, () => next());
+    client.withRequest(req, () => next(), res);
   };
 }
 
@@ -87,10 +87,13 @@ export function wrapRequestHandler<Req extends RequestLike, Res, R>(
     const client = getClient();
     if (!client) return handler.call(this, req, res);
     const report = (error: unknown) =>
-      client.captureException(error, {
-        mechanism: { type: "http.request_handler", handled: false },
+      // The client can stop the request first. This event still has the body.
+      client.captureRequest(req, () => {
+        client.captureException(error, {
+          mechanism: { type: "http.request_handler", handled: false },
+        });
       });
-    return client.withRequest(req, () => {
+    const run = () => {
       try {
         const result = handler.call(this, req, res);
         if (result instanceof Promise) {
@@ -104,6 +107,7 @@ export function wrapRequestHandler<Req extends RequestLike, Res, R>(
         report(error);
         throw error;
       }
-    });
+    };
+    return client.withRequest(req, run, res);
   };
 }

@@ -8,6 +8,7 @@ For a Vue 3 app, use [`@mothtrap/vue`](https://github.com/amedina068/mothtrap-js
 
 | SDK | Protocol | Oldest server |
 |---|---|---|
+| 0.5.x | 1.3 | v0.4.0. The allowed origins of a browser key need v0.6.0. The fields of linked errors need a server with protocol 1.3. |
 | 0.4.x | 1.3 | v0.4.0. The allowed origins of a browser key need v0.6.0. The fields of linked errors need a server with protocol 1.3. |
 | 0.3.0 | 1.1 | v0.4.0. The allowed origins of a browser key need v0.6.0. |
 | 0.2.0 | 1.1 | v0.4.0 |

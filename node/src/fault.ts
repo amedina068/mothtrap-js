@@ -9,7 +9,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 // The lines 18, 19, 21 and 23 got no correction.
 const FIXED: Record<number, number> = { 20: 20, 22: 22, 24: 13, 25: 3 };
 
-/** The lowest corrected version for a version with the fault, else undefined. */
+// The lowest corrected version for a version with the fault, else undefined.
 export function updateFor(version: string): string | undefined {
   const [major = 0, minor = 0] = version.split(".").map(Number);
   const fixed = FIXED[major] ?? Number.POSITIVE_INFINITY;
@@ -20,7 +20,19 @@ export function updateFor(version: string): string | undefined {
   return `${line}.${FIXED[line as number]}.0`;
 }
 
+const { bun, node } = process.versions;
+const [major = 0, minor = 0] = (bun ?? "").split(".").map(Number);
+
+// True in Bun before 1.5, which shows no server, no connection and no request to the SDK.
+export const BLIND: boolean = bun !== undefined && major === 1 && minor < 5;
+
 // Only the AsyncLocalStorage that uses the async hooks has the fault. It is the
-// default before Node 24, and a flag changes it in both directions.
-export const UPDATE: string | undefined =
-  "_enable" in AsyncLocalStorage.prototype ? updateFor(process.versions.node) : undefined;
+// default before Node 24, and a flag changes it in both directions. Bun does
+// not have the fault.
+const update = !bun && "_enable" in AsyncLocalStorage.prototype ? updateFor(node) : undefined;
+
+// Why the requests get no automatic scope, and the update that gives it.
+export const NO_SCOPE: string | undefined = BLIND
+  ? `Bun ${bun} does not show the requests to the SDK. So a request has no scope of its own. For a request, update Bun to 1.5.0 or later`
+  : update &&
+    `Node ${node} has a fault (CVE-2025-59466) that can stop the app when each request has a scope of its own. So the SDK makes no automatic scope. For a request, update Node to ${update} or later`;

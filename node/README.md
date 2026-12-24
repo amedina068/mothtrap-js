@@ -6,6 +6,7 @@ Mothtrap (formerly rustybar) is a self-hosted error tracker. This package is the
 
 | SDK | Protocol | Oldest server |
 |---|---|---|
+| 0.5.x | 1.3 | v0.4.0. The fields of linked errors need a server with protocol 1.3. |
 | 0.4.x | 1.3 | v0.4.0. The fields of linked errors need a server with protocol 1.3. |
 
 - Node 18 and later. The SDK uses `node:http` and `node:https` and has no dependencies.
@@ -52,7 +53,7 @@ CAUTION: The server key is a secret. Keep it in the environment of the server. D
 
 ## Requests
 
-Each HTTP request has its own scope. With the versions of Node that the table shows, you do not add code for this. The user, the tags and the breadcrumbs that one request sets do not go into the events of another request. The events of a request also have the request data.
+From 0.5.0, each HTTP request has its own scope. The table shows the versions of Node that need no code for this. The user, the tags and the breadcrumbs that one request sets do not go into the events of another request. The events of a request also have the request data.
 
 ```js
 import Fastify from "fastify";
@@ -70,22 +71,26 @@ await app.listen({ port: 3000 });
 
 - The scope starts as a copy of the global scope. Set the data for all events, for example a tag with the region, before the server starts.
 - `init` can run before or after the server starts.
-- The scope stays with the async work that the request starts. A timer or a connection pool that starts in a request keeps the scope of this request. Start them outside of the requests.
+- The scope stays with the async work that the request starts, for example a promise or a timer. Some code can lose the scope (see "Callbacks that run in the scope of another request").
+- After the response, the scope keeps a small copy of the request with no body. An event that comes later has the URL and the headers, and `body_omitted` is `not_read`.
 - The SDK uses an `AsyncLocalStorage` of its own. It does not change a server, a function of Node or the `AsyncLocalStorage` of the app.
 
 | Node | HTTP/1.1 and HTTPS | HTTP/2 |
 |---|---|---|
 | 18, 19, 20.0 to 20.19, 21, 22.0 to 22.21, 23 | Use a wrapper | Use a wrapper |
-| 20.20 and later | Automatic | Use a wrapper |
-| 22.22 and later | Automatic | Automatic |
+| 20, from 20.20 | Automatic | Use a wrapper |
+| 22, from 22.22 | Automatic | Automatic |
 | 24.0, 24.1 | Automatic | Use a wrapper |
-| 24.2 and later, 25, 26 | Automatic | Automatic |
+| 24, from 24.2 | Automatic | Automatic |
+| 25, 26 | Automatic | Automatic |
+| Bun before 1.5 | Use a wrapper | Use a wrapper |
+| Bun 1.5 | Automatic | Automatic |
 
 ### Versions of Node with no automatic scope
 
 The versions in the first row have a fault (CVE-2025-59466). When an `AsyncLocalStorage` is active, a promise on a full stack stops the process, for example in an endless recursion. No `catch` can prevent it. So the SDK activates no `AsyncLocalStorage` on these versions. The same applies to Node 24 before 24.13 with the flag `--no-async-context-frame`.
 
-On these versions, the SDK sends all the errors. But it ignores the user, the breadcrumbs and the other data that a request sets, because it cannot know the request. It writes one line to the console. There are two solutions:
+On these versions, the SDK sends the same errors as on the other versions. But it ignores the user, the breadcrumbs and the other data that a request sets, because it cannot know the request. It writes one line to the console. There are two solutions:
 
 - Update Node to 20.20.0, 22.22.0, 24.13.0 or later.
 - Use a wrapper: `requestHandler()` for Express and Nest, or `wrapRequestHandler()` for each other framework.
@@ -102,7 +107,59 @@ const app = Fastify({
 createServer(Mothtrap.wrapRequestHandler(koa.callback())).listen(3000);
 ```
 
-CAUTION: On these versions, a wrapper or `withScope` activates an `AsyncLocalStorage`. Then an endless recursion can stop the process. Update Node when you can.
+Bun before 1.5 does not have this fault, but it does not show the requests to the SDK. There, use a wrapper, or update Bun to 1.5.0. With no wrapper, the SDK ignores the user and the breadcrumbs also in a script, and `setTag` and `setContext` always change the global scope.
+
+CAUTION: On these versions of Node, a wrapper or `withScope` activates an `AsyncLocalStorage`. Then an endless recursion can stop the process. Update Node when you can.
+
+### Errors of the routes
+
+Express gives the errors of the routes to `errorHandler()`. Fastify, Koa, Nest and Hono catch these errors, so the SDK does not see them. Add one of these hooks:
+
+```js
+// Fastify. Your own setErrorHandler() continues to work.
+app.addHook("onError", async (request, reply, error) => {
+  if (!(error.statusCode < 500)) Mothtrap.captureException(error);
+});
+
+// Koa. This listener replaces the console line of Koa.
+app.on("error", (error) => {
+  if (!error.expose) Mothtrap.captureException(error);
+});
+
+// Hono
+app.onError((error, c) => {
+  if (error instanceof HTTPException) return error.getResponse();
+  Mothtrap.captureException(error);
+  return c.text("Internal Server Error", 500);
+});
+
+// Nest: app.useGlobalFilters(new ErrorFilter(app.get(HttpAdapterHost).httpAdapter))
+@Catch()
+class ErrorFilter extends BaseExceptionFilter {
+  catch(error, host) {
+    if (!(error instanceof HttpException) || error.getStatus() >= 500) {
+      Mothtrap.captureException(error);
+    }
+    super.catch(error, host);
+  }
+}
+```
+
+### Callbacks that run in the scope of another request
+
+This is a limit of `AsyncLocalStorage`. Some objects start in one request and then serve other requests. Their callbacks run in the scope of the first request:
+
+- The callback API of a connection pool, for example `pool.query(sql, callback)` of `pg` or `mysql2`.
+- The listeners of an `EventEmitter` that more than one request uses.
+- A promise that more than one request uses, when a listener of the first request answers the others. An example is a cache or a loader that joins queries.
+
+In such a callback, `setUser` changes the scope of the other request, and `captureException` sends the data of the other request. These are the solutions:
+
+- Use the promise API: `await pool.query(sql)`. The code after `await` has the scope of its own request.
+- Bind the callback: `pool.query(sql, AsyncResource.bind(callback))`, with `AsyncResource` of `node:async_hooks`.
+- In Express, add `app.use(Mothtrap.requestHandler())` after the middleware that uses the callback. It gives the scope of the request back.
+
+`errorHandler()` always uses the scope of the request that it gets.
 
 ### Code with no scope
 
@@ -118,9 +175,9 @@ In a process that listens for connections, the global scope goes into the events
 | Function, outside of a scope | In a server |
 |---|---|
 | `setUser`, `addBreadcrumb`, `setExtra`, `setFingerprint`, `setTransaction` | The SDK ignores the data and writes one line to the console. |
-| `setTag`, `setTags`, `setContext` | They change the global scope. With no automatic scope for HTTP/1.1, the SDK ignores them from the first call that occurs while a client is connected. |
+| `setTag`, `setTags`, `setContext` | They change the global scope. On the versions of Node with the CVE, the SDK ignores them after the first connection of a client. |
 
-Run this code in `withScope` (see "Queue jobs, timers and WebSockets"). Do not put personal data into a global tag or a global context.
+Run this code in `withScope` (see "Queue jobs, timers and WebSockets"). Set the tags and the contexts of the process, for example the region, before the server listens. Do not put personal data into a global tag or a global context.
 
 ## Express
 
@@ -133,6 +190,8 @@ import * as Mothtrap from "@mothtrap/node";
 Mothtrap.init();
 
 const app = express();
+// Only if the table in "Requests" tells you to use a wrapper:
+// app.use(Mothtrap.requestHandler());
 app.use(express.json());
 
 app.get("/orders/:id", async (req, res) => {
@@ -151,7 +210,6 @@ app.listen(3000);
 ```
 
 - With an automatic scope, `requestHandler()` is not necessary. An app that has it continues to work, and the request gets no second scope.
-- If Node has no automatic scope (see "Requests"), add `app.use(Mothtrap.requestHandler())` before the other middleware.
 - `errorHandler()` sends the error with the request data. Then it gives the error to the next error middleware.
 - By default, `errorHandler()` sends an error with no HTTP status or with a status of 500 or more. It does not send an error with a 4xx status. To change this rule, give `shouldHandle`:
 
@@ -435,7 +493,7 @@ The SDK logs one line for each problem, with the prefix `[mothtrap]`. Set `debug
 | `rate_limited` | The key is over its limit. | The SDK waits and sends again. Raise the limit of the key on the Keys page, or use `sampleRate`. |
 | "The SDK read RUSTYBAR_URL" | The app uses an old variable name. | Rename the variable to `MOTHTRAP_URL`. The old names work until Mothtrap v1.0.0. |
 | "The SDK ignored the data of a request or a job" | Code of a server called `setUser`, `addBreadcrumb` or a similar function outside of a scope. | Run the code in `withScope` (see "Code with no scope"). |
-| "Node ... has a fault (CVE-2025-59466)" | The SDK gives no automatic scope with this version of Node. | Update Node, or use a wrapper (see "Requests"). |
+| "The SDK ignored data, or sent an event with no request" | The SDK gives no automatic scope with this version of Node or Bun. | For a request, update Node or Bun, or use a wrapper (see "Requests"). For a job, a timer or a WebSocket message, use `withScope`. |
 | An event has few frames | Node keeps 10 frames by default. | Set `Error.stackTraceLimit = 50` at the start of the app. |
 | An event has no source lines | The frame is in `node_modules`, the file is larger than 1 MiB, or the file is not on the disk (for example a bundle with no copy of the source). | Deploy the source files, or use `inAppInclude`. |
 | Events are lost at the end of a script | The script calls `process.exit()`. | Call `await Mothtrap.flush()` before `process.exit()`. |

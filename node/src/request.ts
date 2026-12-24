@@ -13,7 +13,7 @@ import {
 } from "@mothtrap/core";
 import type { RequestBodyPolicy } from "./types";
 
-/** The headers that the SDK sends by default. */
+// The headers that the SDK sends by default.
 export const DEFAULT_HEADERS: string[] = [
   "accept",
   "accept-language",
@@ -85,12 +85,10 @@ function headerCase(name: string): string {
   );
 }
 
-/**
- * Keeps the headers of the allow list. Authorization, Cookie, Set-Cookie and
- * Proxy-Authorization go only when the app adds them by name.
- * X-Forwarded-For has the client address, so it needs sendUserIp or its name
- * in requestHeaders.
- */
+// Keeps the headers of the allow list. Authorization, Cookie, Set-Cookie and
+// Proxy-Authorization go only when the app adds them by name.
+// X-Forwarded-For has the client address, so it needs sendUserIp or its name
+// in requestHeaders.
 export function filterHeaders(
   headers: IncomingHttpHeaders,
   options: RequestOptions,
@@ -111,7 +109,7 @@ export function filterHeaders(
   return (normalizeMap(out, options.scrub) as Record<string, string> | undefined) ?? {};
 }
 
-/** The query as an object. A repeated key gives a list. */
+// The query as an object. A repeated key gives a list.
 export function queryData(search: string, scrub: boolean): Record<string, string | string[]> {
   const out: Record<string, string | string[]> = {};
   let count = 0;
@@ -139,7 +137,7 @@ function byteSize(value: unknown): number {
   }
 }
 
-/** The body by the body policy, or the reason why the event has no body. */
+// The body by the body policy, or the reason why the event has no body.
 export function bodyData(
   req: RequestLike,
   options: RequestOptions,
@@ -178,7 +176,7 @@ export function bodyData(
   return { body: normalize(body, options.scrub) };
 }
 
-/** Reads the W3C traceparent header into the trace object of the event. */
+// Reads the W3C traceparent header into the trace object of the event.
 export function traceData(header: string | undefined): Trace | undefined {
   const match = /^[0-9a-f]{2}-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$/.exec(
     header?.trim().toLowerCase() ?? "",
@@ -186,7 +184,26 @@ export function traceData(header: string | undefined): Trace | undefined {
   return match ? { trace_id: match[1]!, parent_span_id: match[2]! } : undefined;
 }
 
-/** The request data of an event, the client address and the trace ids. */
+// The fields that an event after the response needs, with no body. The scope
+// keeps this copy, because the request itself can use much memory.
+export function slimRequest(req: RequestLike, options: RequestOptions): RequestLike {
+  const headers: IncomingHttpHeaders = {};
+  const names = [...DEFAULT_HEADERS, "traceparent", ":authority", ...options.requestHeaders];
+  for (const name of names) {
+    const value = req.headers[name.toLowerCase()];
+    if (value !== undefined) headers[name.toLowerCase()] = value;
+  }
+  return {
+    method: req.method,
+    url: req.url,
+    originalUrl: req.originalUrl,
+    headers,
+    protocol: req.protocol ?? (req.socket?.encrypted ? "https" : "http"),
+    ip: options.sendUserIp ? (req.ip ?? req.socket?.remoteAddress) : undefined,
+  };
+}
+
+// The request data of an event, the client address and the trace ids.
 export function collectRequest(req: RequestLike, options: RequestOptions): CollectedRequest {
   const raw = (req.originalUrl ?? req.url ?? "/").split("#")[0]!;
   const mark = raw.indexOf("?");

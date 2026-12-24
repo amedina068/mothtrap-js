@@ -74,7 +74,7 @@ function toAnswer(response: http.IncomingMessage): Answer {
   };
 }
 
-/** A sender for the transport. It follows no redirect. */
+// A sender for the transport. It follows no redirect.
 export function httpSend(endpoint: string): Send {
   const { Agent, request, globalAgent } = endpoint.startsWith("https:") ? https : http;
   // The proxy of NODE_USE_ENV_PROXY, from Node 24.

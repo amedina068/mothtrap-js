@@ -6,21 +6,27 @@
 import cluster from "node:cluster";
 import { type Channel, channel } from "node:diagnostics_channel";
 import type { EventEmitter } from "node:events";
-import type { IncomingHttpHeaders, IncomingMessage } from "node:http";
+import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from "node:http";
 import type { ServerHttp2Stream } from "node:http2";
 import { Server } from "node:net";
-import { UPDATE } from "./fault";
+import { BLIND } from "./fault";
 import type { RequestLike } from "./request";
 
-type Enter = (request: RequestLike, body: EventEmitter) => void;
+/** The part of a request, a response or a stream that gives the events. */
+export type Events = Partial<Pick<EventEmitter, "prependListener">>;
 
-/** Calls enter() for each request, before the app gets it. */
+type Enter = (request: RequestLike, body: Events, response: Events) => void;
+
+// Calls enter() for each request, before the app gets it.
 export function watchRequests(enter: Enter): () => void {
-  const cleanups = [
+  return all([
     // Each supported version of Node, for http and https.
     listen("http.server.request.start", (message) => {
-      const { request } = message as { request: IncomingMessage };
-      enter(request, request);
+      const { request, response } = message as {
+        request: IncomingMessage;
+        response: ServerResponse;
+      };
+      enter(request, request, response);
     }),
     // Node 22.17, 24.2 and later.
     listen("http2.server.stream.start", (message) => {
@@ -34,18 +40,33 @@ export function watchRequests(enter: Enter): () => void {
           url: headers[":path"] as string | undefined,
           headers,
           stream,
+          protocol: stream.session?.encrypted ? "https" : "http",
           get socket() {
             return stream.session?.socket;
           },
         },
         stream,
+        stream,
       );
     }),
-  ];
-  return () => {
-    for (const cleanup of cleanups) cleanup();
-  };
+  ]);
 }
+
+// Calls mark(false) when the process listens for connections, and mark(true) when it
+// gets one. It uses no AsyncLocalStorage, so it is safe on each version of Node.
+export function watchServers(mark: (connected: boolean) => void): () => void {
+  return all([
+    // Node 20.19, 22.12 and later.
+    listen("tracing:net.server.listen:asyncStart", () => mark(false)),
+    listen("net.server.socket", () => mark(true)),
+    // The first versions of Node 18 have only this one.
+    listen("http.server.request.start", () => mark(true)),
+  ]);
+}
+
+const all = (cleanups: (() => void)[]) => () => {
+  for (const cleanup of cleanups) cleanup();
+};
 
 function listen(name: string, run: (message: unknown) => void): () => void {
   // An error in a listener of a channel stops the process.
@@ -62,19 +83,17 @@ function listen(name: string, run: (message: unknown) => void): () => void {
   return () => void source.unsubscribe(listener);
 }
 
-// The open handles. An accepted connection has the field server.
-const handles = () =>
-  (process as { _getActiveHandles?(): { server?: unknown }[] })._getActiveHandles?.() ?? [];
-
-// True when the process has an accepted connection. It works with no listener on
-// a channel, for the versions of Node in fault.ts.
-export const hasConnection = (): boolean => handles().some((handle) => handle.server);
-
-// True when the process listens for connections. A worker of a cluster does not
-// show its server in the list. The list has no Unix socket, so the versions of
-// Node in fault.ts, which do not see the requests, also read the handles.
-export const isServer = (): boolean =>
-  cluster.isWorker ||
-  process.getActiveResourcesInfo?.().includes("TCPServerWrap") === true ||
-  (UPDATE !== undefined &&
-    (handles().some((handle) => handle instanceof Server) || hasConnection()));
+// Looks for a server that started before the SDK, or that no channel shows. It
+// reads all the open handles, so do not call it for each breadcrumb.
+export function findServer(): { serves: boolean; connected: boolean } {
+  const handles =
+    (process as { _getActiveHandles?(): { server?: unknown }[] })._getActiveHandles?.() ?? [];
+  // An accepted connection has the field server.
+  const connected = handles.some((handle) => handle.server);
+  return {
+    connected,
+    // A worker of a cluster does not show its server.
+    serves:
+      BLIND || cluster.isWorker || connected || handles.some((handle) => handle instanceof Server),
+  };
+}

@@ -236,7 +236,7 @@ describe("the end of a process", () => {
     });
   }
 
-  test("SIGTERM one second after an error loses nothing, and stops the process as before", async () => {
+  test("SIGTERM one second after the first error does not lose it, and stops the process as before", async () => {
     const server = await listen((socket) => socket.write(ACCEPTED));
     const body = [
       'Mothtrap.captureException(new Error("x"));',

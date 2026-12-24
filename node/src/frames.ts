@@ -3,7 +3,7 @@ import { isAbsolute, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { cutString, type ExceptionValue, type Frame } from "@mothtrap/core";
 
-/** A source file larger than this has no context lines. */
+// A source file larger than this has no context lines.
 export const MAX_SOURCE_BYTES: number = 1024 * 1024;
 const MAX_CACHED_FILES = 50;
 const MAX_CONTEXT_FRAMES = 50;
@@ -11,7 +11,7 @@ const MAX_CONTEXT_FRAMES = 50;
 const MAX_LINE_READ = 8192;
 const MAX_LINE = 1024;
 
-/** A path of a stack frame as a file path: file:///app/a.mjs becomes /app/a.mjs. */
+// A path of a stack frame as a file path: file:///app/a.mjs becomes /app/a.mjs.
 export function framePath(raw: string): string {
   if (!raw.startsWith("file://")) return raw;
   try {
@@ -32,7 +32,7 @@ export function isInApp(path: string): boolean {
   return !(unix.startsWith("<") || unix.startsWith("node:"));
 }
 
-/** Reads the source lines around a line from disk. It keeps the newest 50 files. */
+// Reads the source lines around a line from disk. It keeps the newest 50 files.
 export class SourceReader {
   private readonly cache = new Map<string, string[] | null>();
 
@@ -77,11 +77,9 @@ export class SourceReader {
   }
 }
 
-/**
- * Replaces each JSON Web Token in a run of [A-Za-z0-9_.-]: two parts that start
- * with eyJ, then a part that can be empty. One regular expression for the token
- * is slow on a long line of "eyJ-eyJ-".
- */
+// Replaces each JSON Web Token in a run of [A-Za-z0-9_.-]: two parts that start
+// with eyJ, then a part that can be empty. One regular expression for the token
+// is slow on a long line of "eyJ-eyJ-".
 function scrubJwt(run: string): string {
   if (!run.includes(".eyJ")) return run;
   const parts = run.split(".");
@@ -99,11 +97,9 @@ function scrubJwt(run: string): string {
   return out.join(".");
 }
 
-/**
- * The value patterns of the PHP SDK for free text. A source line can hold a
- * secret, for example a token in a test file. With scrub, each match becomes
- * [Filtered].
- */
+// The value patterns of the PHP SDK for free text. A source line can hold a
+// secret, for example a token in a test file. With scrub, each match becomes
+// [Filtered].
 const SECRET_PATTERNS: [RegExp, string | ((run: string) => string)][] = [
   // The password in the user info of a URL: scheme://user:password@host. The
   // pattern does not read the scheme: that is slow on a long line of "a.a.a.".
@@ -116,7 +112,7 @@ const SECRET_PATTERNS: [RegExp, string | ((run: string) => string)][] = [
   [/\b(bearer)\s+(?=[A-Za-z0-9._~+/=|-]*[0-9._~+/=|-])[A-Za-z0-9._~+/=|-]{8,}/gi, "$1 [Filtered]"],
 ];
 
-/** Replaces the secrets of the value patterns in a line with [Filtered]. */
+// Replaces the secrets of the value patterns in a line with [Filtered].
 export function scrubText(text: string): string {
   let out = text;
   for (const [pattern, by] of SECRET_PATTERNS) out = out.replace(pattern, by as string);
@@ -136,10 +132,8 @@ function matchesPrefix(path: string, prefix: string, root: string): boolean {
   return !isAbsolute(prefix) && path.startsWith(`${root}${sep}${prefix}`);
 }
 
-/**
- * The explicit in-app rule of the app, or undefined when no rule matches.
- * With no rule, the frame has no in_app and the server applies its rule.
- */
+// The explicit in-app rule of the app, or undefined when no rule matches.
+// With no rule, the frame has no in_app and the server applies its rule.
 function explicitInApp(path: string, options: FrameOptions): boolean | undefined {
   if (options.inAppExclude.some((prefix) => matchesPrefix(path, prefix, options.projectRoot)))
     return false;
@@ -161,10 +155,8 @@ function cleanContext(
   return out;
 }
 
-/**
- * Changes the frames of Node: a file URL becomes a path, file is relative to
- * the project root, and an in-app frame gets its source lines.
- */
+// Changes the frames of Node: a file URL becomes a path, file is relative to
+// the project root, and an in-app frame gets its source lines.
 export function prepareFrames(
   exceptions: ExceptionValue[],
   options: FrameOptions,
