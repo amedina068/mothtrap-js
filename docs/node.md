@@ -40,8 +40,9 @@ CAUTION: After an uncaught exception, the state of the process is not known. Use
 
 - The SDK sends the causes of an error (`error.cause`), the members of an `AggregateError` and the two errors of a `SuppressedError`, 10 errors at most.
 - The 10 newest in-app frames have source lines. Files in `node_modules` and files of more than 1 MiB have none.
-- The SDK opens only JavaScript, TypeScript, Vue and Svelte files. It opens no network path, and no file in a folder with a name that starts with a point, for example `.next`.
-- If the app changes the message of an error after the throw, this error has no source lines. To add a text, use `new Error(text, { cause: error })`.
+- The SDK opens only JavaScript, TypeScript, Vue and Svelte files. It opens no network path, and no file in a folder with a name that starts with a point, for example `.git`. The usual folders of a build stay open, for example `.next` and `.output`.
+- If the app changes the message of an error after the throw, this error can lose its source lines. To add a text, use `new Error(text, { cause: error })`.
+- If the app makes a message shorter, or copies a stack from another place, a text can still make a frame. The SDK then opens only a source file.
 - An event has the host name, the version of Node, the operating system, and the start time and the memory of the process.
 - The trace ids come from the header `traceparent` of the request.
 - Automatic breadcrumbs exist only inside a request or `withScope`. A breadcrumb of an outgoing request has the method, the URL with no query string, the status and the time.

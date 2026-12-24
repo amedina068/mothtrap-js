@@ -25,10 +25,8 @@ const LINE = /(?:[^"\r\n]+|"[^"\r\n]*")+/y;
 const EMPTY = /^((none|null|nil|undefined|true|false)?\.?|\[Filtered\]|\{[\w.]+\})$/i;
 // The placeholders of SQL and of a format, only with no quotes.
 const PLACEHOLDER = /^(\?|\$\d+|:\w+|%\w)$/;
-// No value starts with these, so the quote before them can be the end of a string.
-const NO_VALUE = /^[\s,;)\]}&"'`\\]?$/;
-// The next string starts after a key. So the quote before this text is the end of a string.
-const NEXT_KEY = /[\s,;)\]}&][^"'`\\]{0,128}[=:][ \t]*\\*["'`]/y;
+// The last key of a text, with its separator.
+const LAST_KEY = /[\w.$%~[\]-]{1,64}(?: (?:key|code|number|id))?[ \t]*(?::=|=>|[:=])[ \t]*$/i;
 // "password: value" with no quotes is often prose, for example "password: Required". So the key
 // must end with a word that has no other use.
 const STRONG =
@@ -48,29 +46,6 @@ function stringEnd(text: string, from: number, quote: string): number {
       return end - Math.min(quote.length, count + 1);
   }
   return text.length;
-}
-
-// Tells if a string with this quote is open at an index. The index never goes back, so the
-// search reads each character one time. An apostrophe after a letter opens no string.
-function openStrings(text: string): (quote: string, at: number) => boolean {
-  const marks = /\\+["'`]?|["'`]/g;
-  const open: string[] = [];
-  let mark = marks.exec(text);
-  return (quote, at) => {
-    for (; mark && mark.index < at; mark = marks.exec(text)) {
-      const before = text[mark.index - 1] ?? "";
-      const index = open.indexOf(mark[0]);
-      // The end of a string is also the end of the strings in it.
-      if (index >= 0) open.length = index;
-      else if (
-        open.length < 16 &&
-        (/[=:([{,]/.test(before) ||
-          !(/\w/.test(before) || NO_VALUE.test(text[marks.lastIndex] ?? "")))
-      )
-        open.push(mark[0]);
-    }
-    return open.includes(quote);
-  };
 }
 
 // The end of an object or of a list that starts at this index.
@@ -94,13 +69,14 @@ const matchAt = (pattern: RegExp, text: string, at: number): string => {
   return pattern.exec(text)?.[0] ?? "";
 };
 
-// The text with [Filtered] in the place of the value of each sensitive key. It reads each character a fixed number of times.
-function hideFields(text: string, rule: KeyRule): string {
-  if (!/[:=]/.test(text)) return text;
+type Range = [from: number, to: number, around: string];
+// Adds the start, the end and the quote of each secret value. It reads each character a fixed
+// number of times. The first search is the search of 0.7.0. It takes the end quote of
+// url="/?token=" as the start of a value, and it is false when no text has this form. With
+// `again`, the search goes on at a key in such a value.
+function findFields(text: string, rule: KeyRule, ranges: Range[], again: boolean): boolean {
   const keys = new RegExp(KEYS);
-  let out = "";
-  let done = 0;
-  const isOpen = openStrings(text);
+  let found = false;
   // Before this index, no prose has a secret.
   let clear = 0;
   for (let match = keys.exec(text); match; match = keys.exec(text)) {
@@ -115,16 +91,6 @@ function hideFields(text: string, rule: KeyRule): string {
     // In "password= user=bob", the password is empty.
     else if (sign === "=" && !before && space) continue;
     else at += matchAt(/[ \t]*/y, text, at).length;
-    // In url="/?token=" the quote is the end of the url, and the token is empty.
-    if (
-      quote &&
-      quote !== mark &&
-      NO_VALUE.test(text[at + quote.length] ?? "") &&
-      (isOpen(quote, at) || (param && matchAt(NEXT_KEY, text, at + quote.length)))
-    ) {
-      keys.lastIndex = at + quote.length;
-      continue;
-    }
     at += quote.length;
     const header = !mark && !quote && HEADER.test(key);
     const block = !quote && /[[{]/.test(text[at] ?? "");
@@ -147,6 +113,22 @@ function hideFields(text: string, rule: KeyRule): string {
     else end = at + matchAt(header ? LINE : mark ? JSON_BARE : BARE, text, at).length;
     const value = text.slice(at, end);
     if (EMPTY.test(value)) continue;
+    // In url="/?token=" password="x", the first quote after token is the end of the url.
+    if (quote && quote !== mark && /^[\s,;)\]}&"'`\\]/.test(value)) {
+      const next = LAST_KEY.exec(value.slice(-128));
+      if (next || !/[^\s,;)\]}&]/.test(value)) {
+        found = true;
+        const key = next ? end - next[0].length : end;
+        // The value stays only if it is a key with no other word, and a value follows.
+        if (
+          /\w/.test(text.slice(at, key)) ||
+          (next && !/[^\s,;)\]}&\\]/.test(text[end + quote.length] ?? ""))
+        )
+          ranges.push([at, end, ""]);
+        keys.lastIndex = again ? key : end;
+        continue;
+      }
+    }
     if (
       !quote &&
       (PLACEHOLDER.test(value) || (/(tokens|counts)$/i.test(key) && /^\d+$/.test(value)))
@@ -164,9 +146,23 @@ function hideFields(text: string, rule: KeyRule): string {
       }
     }
     // The text stays JSON.
-    const around = quote ? "" : (mark ?? "");
-    out += `${text.slice(done, at)}${around}[Filtered]${around}`;
-    keys.lastIndex = done = end;
+    ranges.push([at, end, quote ? "" : (mark ?? "")]);
+    keys.lastIndex = end;
+  }
+  return found;
+}
+
+// The text with [Filtered] in the place of the value of each sensitive key. The second search only
+// removes more, so no secret that 0.7.0 removed goes out.
+function hideFields(text: string, rule: KeyRule): string {
+  const ranges: Range[] = [];
+  if (!/[:=]/.test(text)) return text;
+  if (findFields(text, rule, ranges, false)) findFields(text, rule, ranges, true);
+  let out = "";
+  let done = 0;
+  for (const [from, to, around] of ranges.sort((a, b) => a[0] - b[0])) {
+    if (from >= done) out += `${text.slice(done, from)}${around}[Filtered]${around}`;
+    done = Math.max(done, to);
   }
   return out + text.slice(done);
 }

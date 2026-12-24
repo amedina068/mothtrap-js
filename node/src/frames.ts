@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { cutString, doubtful, type ExceptionValue, type Frame } from "@mothtrap/core";
@@ -38,12 +38,24 @@ const SOURCE = /\.(?:[cm]?[jt]s|[jt]sx|vue|svelte)$/i;
 // A network path of Windows (\\host\share), and the folders whose files are not on the disk.
 const NOT_DISK = /^(?:[\\/]{2}|\/(?:proc|sys|dev|net)\/)/i;
 
+// A name that starts with a point, but not the usual folders of a build and of pnpm.
+const HIDDEN =
+  /(?:^|[\\/])\.(?!\.?[\\/]|(?:next|nuxt|output|build|dist|svelte-kit|vercel|netlify|aws-sam|pnpm)[\\/])/;
+
 // True when the SDK can open the file of a frame. A frame comes from a text, so
 // the SDK opens only a source file. A file or a folder with a name that starts
 // with a point can hold a secret. The folder of the app itself can have such a name.
-export function isSource(path: string, root: string): boolean {
-  const inside = path.startsWith(root + sep) ? path.slice(root.length) : path;
-  return SOURCE.test(path) && !NOT_DISK.test(path) && !/[\\/]\./.test(inside);
+export function isSource(path: string, root: string, from: typeof relative = relative): boolean {
+  return SOURCE.test(path) && !NOT_DISK.test(path) && !HIDDEN.test(from(root, path));
+}
+
+// Node writes the real path of a file, and the root of the app can be a link.
+function realPath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
 }
 
 // Reads the source lines around a line from disk. It keeps the newest 50 files.
@@ -179,6 +191,7 @@ export function prepareFrames(
   reader: SourceReader,
 ): void {
   let read = 0;
+  const { projectRoot } = options;
   for (const exception of exceptions) {
     let left = options.contextFrames;
     for (const frame of exception.frames ?? []) {
@@ -187,7 +200,7 @@ export function prepareFrames(
       frame.abs_path = path;
       frame.file = path;
       if (isAbsolute(path)) {
-        const local = relative(options.projectRoot, path);
+        const local = relative(projectRoot, path);
         if (local && !local.startsWith("..") && !isAbsolute(local)) frame.file = local;
       }
       const inApp = explicitInApp(path, options);
@@ -197,7 +210,7 @@ export function prepareFrames(
         isAbsolute(path) &&
         frame.line &&
         !doubtful.has(frame) &&
-        isSource(path, options.projectRoot) &&
+        (isSource(path, projectRoot) || isSource(path, realPath(projectRoot))) &&
         read < MAX_CONTEXT_FRAMES &&
         left-- > 0
       ) {

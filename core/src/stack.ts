@@ -104,6 +104,16 @@ const CODE_FRAME = /^(?!.*: ).*:\d+\n.*\n[ \t]*\^+\n\n?(?=[^\n:]+: )/;
 // The first line of an error that had no message when the app made it.
 const NO_MESSAGE = /^[\w$]*(?:Error|Exception)(?: \[\w+\]: )?$/;
 
+// An object of JSON, and not an error of a library or of another realm. In JSON, each field is
+// enumerable. V8 writes a stack that is not.
+function isData(error: object): boolean {
+  const parent = Object.getPrototypeOf(error);
+  return (
+    (!parent || !Object.getPrototypeOf(parent)) &&
+    Object.prototype.propertyIsEnumerable.call(error, "stack")
+  );
+}
+
 // The frames of an error. V8 writes the name and the message before the frames,
 // and a client of the app can choose a part of the message. So the SDK removes
 // the message first: a line of it is never a frame.
@@ -262,11 +272,11 @@ export function toExceptions(
     // AggregateError is ES2021, and the browser build targets ES2020.
     const group = typeof AggregateError === "function" && err instanceof AggregateError;
     if (group) link.is_exception_group = true;
-    out.push({
-      ...title,
-      mechanism: link,
-      frames: framesOf(err),
-    });
+    const frames = framesOf(err);
+    // An answer of an API can have the fields of an error. Its stack is only a text.
+    if (!BROWSER && attempt(() => isData(err)) !== false)
+      for (const frame of frames) doubtful.add(frame);
+    out.push({ ...title, mechanism: link, frames });
     const members = group && attempt(() => err.errors);
     if (Array.isArray(members)) {
       members.forEach((member, index) => {

@@ -75,10 +75,23 @@ describe("two copies of the package", () => {
     expect(second.events().map((event) => event.exceptions![0]!.message)).toEqual(["b"]);
   });
 
+  test("a copy with no init does not close the client of the app", async () => {
+    const [a, b] = [await copy(), await copy()];
+    const { options, events } = app();
+    a.init(options);
+    b.captureException(new Error("b"));
+    expect(await b.flush(1000)).toBe(true);
+    expect(await b.close(1000)).toBe(true);
+    a.captureException(new Error("a"));
+    b.captureException(new Error("b"));
+    await a.flush(1000);
+    expect(events()).toHaveLength(3);
+  });
+
   test("after close, no copy sends", async () => {
     const [a, b] = [await copy(), await copy()];
     a.init(app().options);
-    await b.close(1000);
+    await a.close(1000);
     expect(b.getClient()).toBeUndefined();
     expect(a.captureException(new Error("a"))).toBeUndefined();
     expect(b.captureException(new Error("b"))).toBeUndefined();

@@ -65,10 +65,11 @@ export function setClient(client: NodeClient): void {
   own = shared.client = client;
 }
 
-// Forgets the client, and returns it.
+// Forgets the client of this copy, and returns it. A copy with no init() cannot
+// stop the client of the app.
 export function takeClient(): NodeClient | undefined {
-  const client = getClient();
-  if (shared.client === client) shared.client = undefined;
+  const client = own;
+  if (client && shared.client === client) shared.client = undefined;
   own = undefined;
   return client;
 }

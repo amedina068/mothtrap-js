@@ -230,6 +230,20 @@ describe("an empty value at the end of a string in quotes", () => {
       expect(hideSecrets(text)).toBe(expected);
   });
 
+  test("a secret that 0.7.0 removed never goes out", () => {
+    // Backslashes, cuts and quotes that no program writes in this order.
+    for (const text of [
+      String.raw`{ q: 'C:\\dir\\', api_key: '&hunter2' }`,
+      String.raw`path="C:\\" password=",hunter2"`,
+      `<a title="it's" href='x'> token=" hunter2"`,
+      String.raw`x-api-key: \"; url=\\\"/?api_key=" 'password' = ["hunter2"]}`,
+      String.raw`secret=\", db.pwd:\'hunter2password=\"x\";`,
+      `url="?token=" hunter2 password="hunter2"`,
+      `a=" password=" hunter2" b="c"`,
+    ])
+      expect(hideSecrets(text), text).not.toContain("hunter2");
+  });
+
   // On a busy computer one measurement can be wrong. A quadratic time fails each time.
   test("the time is linear", { retry: 2 }, () => {
     const samples = [

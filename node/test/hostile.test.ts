@@ -1,9 +1,9 @@
 // A client of the app can choose a part of the message of an error. No text of a message
 // becomes a frame, and the SDK opens no file because of a text.
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative, win32 } from "node:path";
 import vm from "node:vm";
 import { describe, expect, test } from "vitest";
 import { isSource } from "../src/frames";
@@ -112,6 +112,44 @@ describe("a message with the form of a frame", () => {
     }
   });
 
+  test("an object of JSON has no source lines, and an error of a library has them", async () => {
+    const json = { name: "Error", message: "q", stack: `Error: q${at()}` };
+    const parsed = JSON.parse(JSON.stringify(json));
+    for (const error of [parsed, new Error("x", { cause: parsed })])
+      for (const { frames = [] } of await sent(error))
+        expect(JSON.stringify(frames)).not.toContain(SECRET);
+
+    const broken = new Proxy(parsed, {
+      getPrototypeOf: () => {
+        throw new Error("trap");
+      },
+    });
+    expect(JSON.stringify(await sent(new Error("x", { cause: broken })))).not.toContain(SECRET);
+
+    class Plain {
+      message = "x";
+      stack = new Error("x").stack;
+    }
+    const literal = { message: "x" } as Error;
+    Error.captureStackTrace(literal);
+    const makers = [
+      () => new Plain(),
+      () => literal,
+      () => new DOMException("x", "AbortError"),
+      () =>
+        vm.runInNewContext("(make) => make(Error)")((Other: ErrorConstructor) => new Other("x")),
+    ];
+    for (const make of makers) {
+      const [exception] = await sent(make(), { projectRoot: here });
+      expect(JSON.stringify(exception!.frames), String(make)).toContain("context");
+    }
+  });
+
+  test("an app that removes the message leaves no frame that opens a file", async () => {
+    const [exception] = await sent(later(`bad${at()}`, () => ""));
+    expect(JSON.stringify(exception!.frames)).not.toContain(SECRET);
+  });
+
   test("a stack of the app opens only a source file", async () => {
     for (const path of [env, "/etc/hostname", "/proc/self/environ", `file://${env}`]) {
       const [exception] = await sent(change(new Error("x"), { stack: `Error: x${at(path)}` }));
@@ -164,17 +202,27 @@ test("the SDK opens only a source file on the disk", () => {
     "/app/A.TSX",
     "/app/x.vue",
     "/lib/b.svelte",
-    "C:\\a\\b.ts",
+    ...["output/server/a.mjs", "next/server/a.js", "svelte-kit/a.js", "build/a.js"].map(
+      (path) => `/app/.${path}`,
+    ),
   ];
   const no = [
     ...["/app/.env", "/app/key.pem", "/app/a.json", "/app/a.js.bak", "/app/js", "/app/.env.js"],
-    ...["/app/.git/a.js", "/home/me/.ssh/a.js", "/app/../etc/a.js", "/proc/self/cwd/a.js"],
+    ...["/app/.git/a.js", "/home/me/.ssh/a.js", "/proc/self/cwd/a.js"],
     ...["/dev/shm/a.js", "/net/host/a.js", "\\\\host\\share\\a.js", "//host/share/a.js"],
-    ...["C:\\a\\.b\\c.ts", "\\\\?\\UNC\\host\\a.js"],
+    ...["\\\\?\\UNC\\host\\a.js", "/app/.output/.env.js", "/app/.outputs/a.js", "/app/.build.js"],
+    ...[".aws", ".git", ".config", ".ssh", "..."].map((name) => `/app/${name}/a.js`),
   ];
   expect(yes.filter((path) => !isSource(path, "/app"))).toEqual([]);
   expect(no.filter((path) => isSource(path, "/app"))).toEqual([]);
-  // The folder of the app can have a parent with a point.
+  for (const path of ["C:\\a\\b.ts", "C:\\a\\.output\\b.js", "D:\\b.js"])
+    expect(isSource(path, "C:\\a", win32.relative), path).toBe(true);
+  for (const path of ["C:\\a\\.b\\c.ts", "C:\\.b\\c.ts", "D:\\.b\\c.ts", "C:\\a\\.env.js"])
+    expect(isSource(path, "C:\\a", win32.relative), path).toBe(false);
+  expect(isSource("C:\\.app\\src\\a.js", "C:\\.app\\", win32.relative)).toBe(true);
+  // The folder of the app can have a parent with a point, and a package can be next to it.
+  for (const root of ["/home/me/.app/", "/home/me/.app/x/..", "/home/me/.app/api"])
+    expect(isSource("/home/me/.app/src/a.js", root), root).toBe(true);
   expect(isSource("/home/me/.app/src/a.js", "/home/me/.app")).toBe(true);
   expect(isSource("/home/me/.app/.env.js", "/home/me/.app")).toBe(false);
 });
@@ -199,4 +247,16 @@ test("the work grows with the length of the text, and not with its square", asyn
   const text0 = (count: number) => " ".repeat(count);
   time(1000);
   expect(time(16_000)).toBeLessThan(Math.max(150, 12 * time(4000)));
+});
+
+test("an app below a hidden folder has source lines with each form of projectRoot", async () => {
+  const real = file(".releases/12/app.js", "exports.make = () => new Error('x');\n");
+  const folder = join(real, "..");
+  symlinkSync(folder, join(root, "current"));
+  const { make } = createRequire(join(root, "x.js"))(real);
+  const roots = [folder, `${folder}/`, `${folder}/a/..`, join(root, "current")];
+  for (const projectRoot of [...roots, relative(process.cwd(), folder)]) {
+    const [exception] = await sent(make(), { projectRoot });
+    expect(exception!.frames![0]!.context?.line, projectRoot).toContain("exports.make");
+  }
 });
