@@ -11,6 +11,7 @@ All notable changes to `@rustybar/browser` are in this file. The format is based
 - If the page has a read-only `console`, `fetch`, `XMLHttpRequest` or `history`, the other parts of the SDK work. Before, `init` failed.
 - The event of a `SuppressedError`, which a `using` block can throw, has its two errors.
 - A hook that throws writes one line to the console. Before, it wrote one line for each new text.
+- `scrub` sends usual names that have `ssn` or `dsn` in the middle, for example `classname`, `businessname` and `kidsname`. It still filters `ssn`, `user_ssn`, `userssn`, `ssnNumber` and `dsn`.
 - A click in a form with a field that has the name `id` or `tagName` makes a correct breadcrumb and no error.
 
 ## [0.7.0] - 2026-12-24

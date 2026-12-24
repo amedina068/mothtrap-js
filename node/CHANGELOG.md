@@ -9,6 +9,7 @@ All notable changes to `@mothtrap/node` are in this file. The format is based on
 - A text in the message of an error can no longer make a frame, and the SDK opens no file because of such a text. Before, if a client of the app put `at x (/app/.env:1:1)` on a new line of a message, the event had the lines of this file. If the message of an error has the form of a frame, its issue gets new frames, so Mothtrap can make a new issue.
 - The SDK opens only files with the ending `js`, `mjs`, `cjs`, `jsx`, `ts`, `mts`, `cts`, `tsx`, `vue` or `svelte`. It opens no file in `/proc`, no network path, and no file in a folder with a name that starts with a point. Thus the bundles in `.next` have no source lines.
 - If the app changes the message of an error after the throw, or writes its own stack, the SDK cannot find the end of the message. Then this error has no source lines.
+- A secret after an empty parameter does not go out. Before, the SDK sent `hunter2` of `url="https://h.test/reset?token=" password="hunter2"`. A usual text after an empty parameter stays as it is.
 
 ### Fixed
 
@@ -16,6 +17,8 @@ All notable changes to `@mothtrap/node` are in this file. The format is based on
 - Two copies of the package in one process use the same client and the same scope, if only one copy calls `init`. Examples are the bundles of Next.js, and ESM with CommonJS. Two apps that each call `init` keep their own client.
 - If the app captures an error and no code called `init`, the console has one line. With `enabled: false`, it has none.
 - The event of a `SuppressedError`, which a `using` block can throw, has its two errors.
+- `scrub` sends usual names that have `ssn` or `dsn` in the middle, for example `classname`, `businessname` and `kidsname`. It still filters `ssn`, `user_ssn`, `userssn`, `ssnNumber` and `dsn`.
+- `scrub` sends more usual names: `authentic`, `authenticity`, `possession`, `assessid`, `secretary`, `secretaria`, `secretario` and `secretariat`. It still filters `authentication`, `authenticity_token` and `secretary_token`.
 - A hook that throws writes one line to the console. Before, it wrote one line for each new text.
 
 ## [0.7.0] - 2026-12-24

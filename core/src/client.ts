@@ -734,9 +734,11 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
     ];
     for (;;) {
       // Half of an emoji is "\ud83d" in the JSON. A server refuses a batch with one.
-      const json = JSON.stringify(event).replace(/\\(?:\\|ud[89a-f]..)/g, (part) =>
-        part[2] ? "\ufffd" : part,
-      );
+      const text = JSON.stringify(event);
+      const json =
+        BROWSER || text.includes("\\ud")
+          ? text.replace(/\\(?:\\|ud[89a-f]..)/g, (part) => (part[2] ? "\ufffd" : part))
+          : text;
       const size = byteLength(json);
       const cut = size > MAX_EVENT_BYTES && cuts.shift();
       if (!cut) return { json, size };

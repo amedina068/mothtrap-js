@@ -15,34 +15,34 @@ const MAX_QUIET_CHARS = 16 * 1024;
 
 const FILTERED = "[Filtered]";
 
-/**
- * The words of the server PII rule 3, and more. A key that contains one is
- * sensitive. A short word is also in normal words, for example "compass", so the
- * key must end with it.
- */
+// The words of the server PII rule 3, and more. A key that contains one is
+// sensitive. A short word is also in normal words, for example "compass", so the
+// key must end with it. "ssn" and "dsn" are in "classname" and "kidsname". There a
+// vowel follows, so they are sensitive at the start of a part, or with no vowel.
 const SENSITIVE =
-  /pass_?(w(or)?d|phrase|code)|pwd|secret|token|(api|access|private|encryption|license)_?key|auth|bearer|jwt|dsn|contrase|credential|cookie|sess(ion|id)|[cx]srf|credit_?card|c(ard|c)_?number|cvv|cvc|ssn|signature|(access|otp|security|verification|recovery)_?code|(^|[^a-z])((o_?tp|p_?in|s_?id|sig)([^a-z]|$)|(db)?pass$)|^clave$/m;
+  /pass_?(w(or)?d|phrase|code)|pwd|secret|token|(api|access|private|encryption|license)_?key|auth|bearer|jwt|contrase|credential|cookie|sess(ion|id)|[cx]srf|credit_?card|c(ard|c)_?number|cv[cv]|[ds]sn(url|enc|[^aeiou]|$)|signature|(access|otp|security|verification|recovery)_?code|(^|[^a-z])([ds]sn|(o_?tp|p_?in|s_?id|sig)([^a-z]|$)|(db)?pass$)|^clave$/m;
 
-/**
- * Usual words that contain a sensitive word. The other part of the key can still
- * be sensitive, for example in authorsecret. A short secret word is sensitive only
- * at a gap, so author with one after it is not a usual word, for example authorspin.
- */
+// Usual words that contain a sensitive word. The other part of the key can still
+// be sensitive, for example in authorsecret. A short secret word is sensitive only
+// at a gap, so author with one after it is not a usual word, for example authorspin.
 const USUAL =
   /author(?!i[sz]|.{0,6}(otp|pin|sid|sig|pass|clave))|(token|session)s?_?(count|limit|lifetime|minutes|seconds)(?=]|$)|boarding_pass$/gm;
 
-/** The last part of a parameter of a URL, for example "code" of "coupon[code]". */
+// More usual words. The browser has no space for them. An "s" that starts a secret
+// word is not a plural, for example in possessionsecret.
+const MORE_USUAL =
+  /(authentic(ity)?(?!a)|possession(s(?!e|i[dg]|sn))?|secretar(y|ies|iats?|ias?|ios?)(?![a-z])|(?<![a-z])assess(?=id(?![a-z])))(?!.{0,4}clave)/gm;
+
+// The last part of a parameter of a URL, for example "code" of "coupon[code]".
 const COMMON = BROWSER ? /^(code|key)$/m : /(^|[.[\]])(code|key)]?$/m;
-/** The same words with a usual parent, for example "country[code]". */
+// The same words with a usual parent, for example "country[code]".
 const USUAL_PARENT =
   /((countr|currenc)(y|ies)|postal|zip|errors?|status|exception)[.[]code]?$|(sort|cache)[.[]key]?$/m;
 
-/**
- * The words of a key, in two lines. The two lines have userPin and user-pin as
- * user_pin. Only the first line splits an acronym from the next word, so DBPass
- * is db_pass there. The second line keeps the plural of an acronym, for example
- * SSNs. A key is sensitive when one of its lines is sensitive.
- */
+// The words of a key, in two lines. The two lines have userPin and user-pin as
+// user_pin. Only the first line splits an acronym from the next word, so DBPass
+// is db_pass there. The second line keeps the plural of an acronym, for example
+// SSNs. A key is sensitive when one of its lines is sensitive.
 export const words = (key: string): string =>
   [/[a-z\d](?=[A-Z])|[A-Z](?=[A-Z][a-z])/g, /[a-z](?=[A-Z])/g]
     .map((end) => key.replace(end, "$&_").replace(/[- ]/g, "_").toLowerCase())
@@ -73,7 +73,7 @@ export const listOf = <T>(option: T | T[] | null | undefined): T[] =>
 /** The rule for scrub: false. */
 export const sendAll: KeyRule = () => 0;
 
-/** The rule for the keys. The option scrubAllow gives the names that it does not filter. */
+// The rule for the keys. The option scrubAllow gives the names that it does not filter.
 export function keyRule(allow?: string[]): KeyRule {
   const allowed = listOf(allow).map(squash);
   return (key, param, sensitive) => {
@@ -81,7 +81,8 @@ export function keyRule(allow?: string[]): KeyRule {
     const sure = sensitive || (param && COMMON.test(name) && (BROWSER || !USUAL_PARENT.test(name)));
     if (!sure && !SENSITIVE.test(name)) return 0;
     if (allowed.includes(squash(key))) return 2;
-    return sure || SENSITIVE.test(name.replace(USUAL, "*")) ? 1 : 2;
+    const rest = (BROWSER ? name : name.replace(MORE_USUAL, "*")).replace(USUAL, "*");
+    return sure || SENSITIVE.test(rest) ? 1 : 2;
   };
 }
 

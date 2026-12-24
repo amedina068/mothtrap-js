@@ -25,6 +25,10 @@ const LINE = /(?:[^"\r\n]+|"[^"\r\n]*")+/y;
 const EMPTY = /^((none|null|nil|undefined|true|false)?\.?|\[Filtered\]|\{[\w.]+\})$/i;
 // The placeholders of SQL and of a format, only with no quotes.
 const PLACEHOLDER = /^(\?|\$\d+|:\w+|%\w)$/;
+// No value starts with these, so the quote before them can be the end of a string.
+const NO_VALUE = /^[\s,;)\]}&"'`\\]?$/;
+// The next string starts after a key. So the quote before this text is the end of a string.
+const NEXT_KEY = /[\s,;)\]}&][^"'`\\]{0,128}[=:][ \t]*\\*["'`]/y;
 // "password: value" with no quotes is often prose, for example "password: Required". So the key
 // must end with a word that has no other use.
 const STRONG =
@@ -44,6 +48,29 @@ function stringEnd(text: string, from: number, quote: string): number {
       return end - Math.min(quote.length, count + 1);
   }
   return text.length;
+}
+
+// Tells if a string with this quote is open at an index. The index never goes back, so the
+// search reads each character one time. An apostrophe after a letter opens no string.
+function openStrings(text: string): (quote: string, at: number) => boolean {
+  const marks = /\\+["'`]?|["'`]/g;
+  const open: string[] = [];
+  let mark = marks.exec(text);
+  return (quote, at) => {
+    for (; mark && mark.index < at; mark = marks.exec(text)) {
+      const before = text[mark.index - 1] ?? "";
+      const index = open.indexOf(mark[0]);
+      // The end of a string is also the end of the strings in it.
+      if (index >= 0) open.length = index;
+      else if (
+        open.length < 16 &&
+        (/[=:([{,]/.test(before) ||
+          !(/\w/.test(before) || NO_VALUE.test(text[marks.lastIndex] ?? "")))
+      )
+        open.push(mark[0]);
+    }
+    return open.includes(quote);
+  };
 }
 
 // The end of an object or of a list that starts at this index.
@@ -67,12 +94,13 @@ const matchAt = (pattern: RegExp, text: string, at: number): string => {
   return pattern.exec(text)?.[0] ?? "";
 };
 
-/** The text with [Filtered] in the place of the value of each sensitive key. It reads each character a fixed number of times. */
+// The text with [Filtered] in the place of the value of each sensitive key. It reads each character a fixed number of times.
 function hideFields(text: string, rule: KeyRule): string {
   if (!/[:=]/.test(text)) return text;
   const keys = new RegExp(KEYS);
   let out = "";
   let done = 0;
+  const isOpen = openStrings(text);
   // Before this index, no prose has a secret.
   let clear = 0;
   for (let match = keys.exec(text); match; match = keys.exec(text)) {
@@ -87,6 +115,16 @@ function hideFields(text: string, rule: KeyRule): string {
     // In "password= user=bob", the password is empty.
     else if (sign === "=" && !before && space) continue;
     else at += matchAt(/[ \t]*/y, text, at).length;
+    // In url="/?token=" the quote is the end of the url, and the token is empty.
+    if (
+      quote &&
+      quote !== mark &&
+      NO_VALUE.test(text[at + quote.length] ?? "") &&
+      (isOpen(quote, at) || (param && matchAt(NEXT_KEY, text, at + quote.length)))
+    ) {
+      keys.lastIndex = at + quote.length;
+      continue;
+    }
     at += quote.length;
     const header = !mark && !quote && HEADER.test(key);
     const block = !quote && /[[{]/.test(text[at] ?? "");
@@ -138,7 +176,7 @@ function hideFields(text: string, rule: KeyRule): string {
 const CARDS =
   /(\b[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\b)|\b(?!2[ -]?0)[2-9](?:[ -]?\d){12,18}\b/gi;
 
-/** The text with [Filtered] in the place of each secret, each card number and the value of each sensitive key. */
+// The text with [Filtered] in the place of each secret, each card number and the value of each sensitive key.
 export function hideSecrets(text: string, rule: KeyRule = defaultRule): string {
   const plain = hideFields(text.replace(SECRETS, "[Filtered]"), rule);
   return plain.replace(CARDS, (run, uuid?: string) => {
@@ -153,9 +191,9 @@ export function hideSecrets(text: string, rule: KeyRule = defaultRule): string {
   });
 }
 
-/** The characters that cleanText reads. */
+// The characters that cleanText reads.
 export const MAX_CLEAN = 16_384;
 
-/** The text of an error or of a message, before its cut to 8,192 characters. */
+// The text of an error or of a message, before its cut to 8,192 characters.
 export const cleanText = (text: string, rule?: KeyRule): string =>
   rule === sendAll ? text : hideSecrets(text.slice(0, MAX_CLEAN), rule);

@@ -60,7 +60,7 @@ function parseLine(raw: string): Frame | undefined {
     if (at < 0) return undefined;
     name = line.slice(0, at);
     where = line.slice(at + 1);
-    if (name === "global code" || name === "") name = undefined;
+    if (name === "global code") name = undefined;
   }
   const frame = location(where);
   if (!frame) return undefined;
@@ -107,8 +107,9 @@ const NO_MESSAGE = /^[\w$]*(?:Error|Exception)(?: \[\w+\]: )?$/;
 // The frames of an error. V8 writes the name and the message before the frames,
 // and a client of the app can choose a part of the message. So the SDK removes
 // the message first: a line of it is never a frame.
-function framesOf(stack: unknown, name: string, message: string): Frame[] {
+function framesOf(error: Error, stack: unknown = attempt(() => error.stack)): Frame[] {
   if (typeof stack !== "string") return [];
+  const message = attempt(() => String(error.message ?? "")) ?? "";
   // The first text is the name. The app can change the name of the error after the throw.
   for (const start of [/^.*?: /.exec(stack)?.[0], ""]) {
     const title = start + message;
@@ -117,9 +118,10 @@ function framesOf(stack: unknown, name: string, message: string): Frame[] {
   }
   if (BROWSER) return parse(stack);
   const code = CODE_FRAME.exec(stack);
-  if (code) return framesOf(stack.slice(code[0].length), name, message);
+  if (code) return framesOf(error, stack.slice(code[0].length));
   const [first = "", ...lines] = stack.split("\n");
-  if (first === name || NO_MESSAGE.test(first)) return parse(lines.join("\n"), true);
+  if (first === attempt(() => error.name) || NO_MESSAGE.test(first))
+    return parse(lines.join("\n"), true);
   // The app changed the message, or it wrote the stack. The SDK does not know where the
   // message ends, so it only removes the lines that the message still has.
   const known = new Set(message.split("\n").map((line) => line.trim()));
@@ -263,11 +265,7 @@ export function toExceptions(
     out.push({
       ...title,
       mechanism: link,
-      frames: framesOf(
-        attempt(() => err.stack),
-        BROWSER ? "" : (attempt(() => String(err.name)) ?? ""),
-        attempt(() => String(err.message ?? "")) ?? "",
-      ),
+      frames: framesOf(err),
     });
     const members = group && attempt(() => err.errors);
     if (Array.isArray(members)) {
@@ -276,9 +274,8 @@ export function toExceptions(
       });
     }
     // SuppressedError is the error of a "using" block: the new error, and the error before it.
-    const fields = ["cause"];
-    if (attempt(() => err.name) === "SuppressedError") fields.unshift("error", "suppressed");
-    for (const source of fields) {
+    const suppressed = attempt(() => err.name) === "SuppressedError";
+    for (const source of suppressed ? ["error", "suppressed", "cause"] : ["cause"]) {
       walk(
         attempt(() => (err as any)[source]),
         { type: "chained", source, parent_id: id },

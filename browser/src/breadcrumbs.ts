@@ -50,7 +50,7 @@ export function selector(element: Element | null): string {
     node = node.parentElement
   ) {
     // In a form, a field with the name "tagName" or "id" is in the place of the property.
-    let part = typeof node.tagName === "string" ? node.tagName.toLowerCase() : "form";
+    let part = node.tagName.toLowerCase?.() ?? "form";
     const id = node.getAttribute("id");
     if (id) part += `#${id}`;
     const classes = typeof node.className === "string" ? node.className.trim().split(/\s+/) : [];
