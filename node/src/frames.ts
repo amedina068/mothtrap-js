@@ -1,7 +1,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { cutString, type ExceptionValue, type Frame } from "@mothtrap/core";
+import { cutString, doubtful, type ExceptionValue, type Frame } from "@mothtrap/core";
 
 // A source file larger than this has no context lines.
 export const MAX_SOURCE_BYTES: number = 1024 * 1024;
@@ -31,6 +31,19 @@ export function isInApp(path: string): boolean {
   if (/\/(node_modules|vendor|site-packages|dist-packages)\//.test(unix)) return false;
   if (unix.startsWith("/usr/lib/") || unix.startsWith("/usr/local/lib/")) return false;
   return !(unix.startsWith("<") || unix.startsWith("node:"));
+}
+
+// The files that can hold the source of a frame.
+const SOURCE = /\.(?:[cm]?[jt]s|[jt]sx|vue|svelte)$/i;
+// A network path of Windows (\\host\share), and the folders whose files are not on the disk.
+const NOT_DISK = /^(?:[\\/]{2}|\/(?:proc|sys|dev|net)\/)/i;
+
+// True when the SDK can open the file of a frame. A frame comes from a text, so
+// the SDK opens only a source file. A file or a folder with a name that starts
+// with a point can hold a secret. The folder of the app itself can have such a name.
+export function isSource(path: string, root: string): boolean {
+  const inside = path.startsWith(root + sep) ? path.slice(root.length) : path;
+  return SOURCE.test(path) && !NOT_DISK.test(path) && !/[\\/]\./.test(inside);
 }
 
 // Reads the source lines around a line from disk. It keeps the newest 50 files.
@@ -183,6 +196,8 @@ export function prepareFrames(
         (inApp ?? isInApp(path)) &&
         isAbsolute(path) &&
         frame.line &&
+        !doubtful.has(frame) &&
+        isSource(path, options.projectRoot) &&
         read < MAX_CONTEXT_FRAMES &&
         left-- > 0
       ) {

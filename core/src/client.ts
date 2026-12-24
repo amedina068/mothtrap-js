@@ -273,10 +273,10 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
   /** With sendUserIp and no ip_address, ask the server to use the client address. */
   protected inferIp?(): boolean;
 
-  /** Logs one SDK error one time to the console. */
-  warn(message: string): void {
-    if (this.logged.has(message)) return;
-    this.logged.add(message);
+  /** Logs one SDK error to the console, one time for each cause. */
+  warn(message: string, cause: string = message): void {
+    if (this.logged.has(cause)) return;
+    this.logged.add(cause);
     this.print("error", message);
   }
 
@@ -443,6 +443,8 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
     const text = safeText(failure);
     this.warn(
       culprit ? `${culprit} threw ${text}, so the ${what} is lost.` : `${name} failed: ${text}`,
+      // The text of the failure can be a new one each time.
+      culprit ?? name,
     );
     return culprit ?? "a fault";
   }
@@ -731,7 +733,10 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
       },
     ];
     for (;;) {
-      const json = JSON.stringify(event);
+      // Half of an emoji is "\ud83d" in the JSON. A server refuses a batch with one.
+      const json = JSON.stringify(event).replace(/\\(?:\\|ud[89a-f]..)/g, (part) =>
+        part[2] ? "\ufffd" : part,
+      );
       const size = byteLength(json);
       const cut = size > MAX_EVENT_BYTES && cuts.shift();
       if (!cut) return { json, size };

@@ -496,3 +496,66 @@ describe("the frames of the SDK", () => {
     for (const call of calls) expect(call).not.toHaveBeenCalled();
   });
 });
+
+describe("a page with read-only globals", () => {
+  const targets: [string, () => [object, string]][] = [
+    ["console.warn", () => [console, "warn"]],
+    ["fetch", () => [globalThis, "fetch"]],
+    ["XMLHttpRequest", () => [XMLHttpRequest.prototype, "open"]],
+    ["history", () => [history, "pushState"]],
+  ];
+  test.each(targets)("%s does not stop the other parts", async (_, find) => {
+    const [target, name] = find();
+    const before = Object.getOwnPropertyDescriptor(target, name);
+    const original = (target as Record<string, unknown>)[name];
+    Object.defineProperty(target, name, {
+      configurable: true,
+      get: () => original,
+    });
+    try {
+      const { client, sent } = installed({});
+      const button = document.body.appendChild(document.createElement("button"));
+      button.click();
+      button.remove();
+      client.captureMessage("x");
+      const [event] = await sentEvents(client, sent);
+      expect(event.breadcrumbs).toMatchObject([
+        { category: "ui.click", message: "html > body > button" },
+      ]);
+      expect((target as Record<string, unknown>)[name]).toBe(original);
+      await client.close(0);
+    } finally {
+      delete (target as Record<string, unknown>)[name];
+      if (before) Object.defineProperty(target, name, before);
+    }
+  });
+
+  test("a global that becomes read-only later does not stop close", async () => {
+    const { client } = installed({});
+    const patched = console.warn;
+    Object.defineProperty(console, "warn", { configurable: true, get: () => patched });
+    await expect(client.close(0)).resolves.toBe(true);
+    Object.defineProperty(console, "warn", { configurable: true, writable: true, value: patched });
+  });
+});
+
+test("a form with a field that has the name of a DOM property", async () => {
+  const { client, sent } = installed({ console: false });
+  const faults = vi.fn((event: ErrorEvent) => event.preventDefault());
+  addEventListener("error", faults);
+  for (const name of ["id", "tagName", "className", "parentElement", "nodeType", "getAttribute"]) {
+    document.body.innerHTML = `<form id="pay"><input name="${name}"></form>`;
+    // jsdom does not put a field over a property of the element, as a browser does.
+    const form = document.querySelector("form")!;
+    Object.defineProperty(form, name, { value: form.querySelector("input") });
+    form.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  }
+  document.body.innerHTML = "";
+  removeEventListener("error", faults);
+  expect(faults).not.toHaveBeenCalled();
+  client.captureMessage("x");
+  const [event] = await sentEvents(client, sent);
+  const messages = event.breadcrumbs!.map((crumb) => crumb.message);
+  expect(messages.slice(0, 4)).toEqual(["form#pay", "form#pay", "form#pay", "form#pay"]);
+  expect(JSON.stringify(messages)).not.toContain("object");
+});

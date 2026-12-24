@@ -30,7 +30,7 @@ A retry keeps the event ids, so the server stores each event one time. After a p
 
 ## Errors
 
-- The SDK sends the causes of an error (`error.cause`) and the members of an `AggregateError`, 10 errors at most.
+- The SDK sends the causes of an error (`error.cause`), the members of an `AggregateError` and the two errors of a `SuppressedError`, 10 errors at most.
 - A thrown value that is not an `Error` goes out as text. A `Response` gives its status and its URL.
 - Without `sendErrorProperties`, only short values of `code`, `errno`, `syscall`, `status` and `statusCode` go out.
 - With `sendErrorProperties`, these fields and the names with these words never go out: `request`, `response`, `header`, `body`, `config`, `content`, `doc`, `history` and `args`.

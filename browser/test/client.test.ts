@@ -641,3 +641,24 @@ test("a sensitive key in a parameter of a message is filtered in the text also",
   const [plain] = await sentEvents(raw.client, raw.sent);
   expect(plain!.message!.formatted).toBe("visible");
 });
+
+test("a hook that throws a new text each time gives one line", () => {
+  const lines = vi.spyOn(console, "error").mockImplementation(() => {});
+  let count = 0;
+  const { client } = makeClient({
+    beforeSend: () => {
+      throw new Error(`fault ${count++}`);
+    },
+    beforeBreadcrumb: () => {
+      throw new Error(`fault ${count++}`);
+    },
+  });
+  for (let n = 0; n < 50; n++) {
+    client.addBreadcrumb({ message: "x" });
+    client.captureException(new Error("x"));
+  }
+  expect(lines.mock.calls).toEqual([
+    ["[mothtrap] beforeBreadcrumb threw Error: fault 0, so the breadcrumb is lost."],
+    ["[mothtrap] beforeSend threw Error: fault 1, so the event is lost."],
+  ]);
+});

@@ -89,8 +89,12 @@ export const defaultRule: KeyRule = keyRule();
 
 export const isSensitiveKey = (key: string): boolean => defaultRule(key) === 1;
 
+/** The start of the text. The cut does not divide a character of two parts, for example an emoji. */
+export const cut = (value: string, max: number): string =>
+  value.slice(0, /[\udc00-\udfff]/.test(value[max]!) ? max - 1 : max);
+
 export function cutString(value: string, max: number = MAX_STRING): string {
-  return value.length > max ? `${value.slice(0, max - 3)}...` : value;
+  return value.length > max ? `${cut(value, max - 3)}...` : value;
 }
 
 /** String(value), but it never throws, for example for Object.create(null). */

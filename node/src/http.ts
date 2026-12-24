@@ -6,7 +6,7 @@
 //   request data, then gives the error to the next error middleware.
 // - wrapRequestHandler(): wraps a request listener of node:http.
 
-import { getClient } from "./current";
+import { captureClient, getClient } from "./current";
 import type { RequestLike } from "./request";
 
 type Next = (error?: unknown) => void;
@@ -58,8 +58,8 @@ export function errorHandler(
   const shouldHandle = options.shouldHandle ?? serverError;
   return function mothtrapErrorHandler(error, req, _res, next) {
     try {
-      const client = getClient();
-      if (client && shouldHandle(error)) {
+      const client = shouldHandle(error) && captureClient();
+      if (client) {
         client.captureRequest(req, () => {
           client.captureException(error, {
             mechanism: { type: "express.error_handler", handled: false },

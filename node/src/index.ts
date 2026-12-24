@@ -7,7 +7,7 @@ import {
   type User,
 } from "@mothtrap/core";
 import { NodeClient, switches } from "./client";
-import { getClient, setClient } from "./current";
+import { captureClient, getClient, setClient, start, takeClient } from "./current";
 import type { NodeOptions } from "./types";
 
 export { parseStack } from "@mothtrap/core";
@@ -27,9 +27,11 @@ export { SDK_VERSION } from "./version";
 /**
  * Starts the SDK and installs the process handlers. With enabled: false or
  * MOTHTRAP_ENABLED=false, it does nothing and returns undefined. A second call
- * replaces the first client.
+ * replaces the first client. If the process loads the package two times, the copy
+ * with no init uses the client of the other copy.
  */
 export function init(options: NodeOptions = {}): NodeClient | undefined {
+  start();
   try {
     const { enabled, debug } = switches(options ?? {});
     if (enabled === false) {
@@ -39,20 +41,20 @@ export function init(options: NodeOptions = {}): NodeClient | undefined {
         );
       return undefined;
     }
-    void getClient()?.close(0);
+    void takeClient()?.close(0);
     const client = new NodeClient(options);
     client.install();
     setClient(client);
     return client;
   } catch (error) {
     console.error(`[mothtrap] init failed: ${hideKey(safeText(error), options?.key)}`);
-    setClient(undefined);
+    takeClient();
     return undefined;
   }
 }
 
 export function captureException(error: unknown, context?: CaptureContext): string | undefined {
-  return getClient()?.captureException(error, context);
+  return captureClient()?.captureException(error, context);
 }
 
 export function captureMessage(
@@ -60,7 +62,7 @@ export function captureMessage(
   level?: Level,
   context?: CaptureContext,
 ): string | undefined {
-  return getClient()?.captureMessage(message, level, context);
+  return captureClient()?.captureMessage(message, level, context);
 }
 
 export function addBreadcrumb(breadcrumb: Breadcrumb): void {
@@ -112,7 +114,6 @@ export function flush(timeoutMs?: number): Promise<boolean> {
 
 /** Sends the queue, then removes the process handlers. */
 export async function close(timeoutMs?: number): Promise<boolean> {
-  const client = getClient();
-  setClient(undefined);
+  const client = takeClient();
   return client ? client.close(timeoutMs) : true;
 }
