@@ -73,6 +73,7 @@ await app.listen({ port: 3000 });
 - `init` can run before or after the server starts.
 - The scope stays with the async work that the request starts, for example a promise or a timer. Some code can lose the scope (see "Callbacks that run in the scope of another request").
 - After the response, the scope keeps a small copy of the request with no body. An event that comes later has the URL and the headers, and `body_omitted` is `not_read`.
+- The scope keeps the breadcrumbs, the extra and the contexts until the connection closes or gets a new request. So do not put large objects there.
 - The SDK uses an `AsyncLocalStorage` of its own. It does not change a server, a function of Node or the `AsyncLocalStorage` of the app.
 
 | Node | HTTP/1.1 and HTTPS | HTTP/2 |
@@ -152,6 +153,7 @@ This is a limit of `AsyncLocalStorage`. Some objects start in one request and th
 - The callback API of a connection pool, for example `pool.query(sql, callback)` of `pg` or `mysql2`.
 - The listeners of an `EventEmitter` that more than one request uses.
 - A promise that more than one request uses, when a listener of the first request answers the others. An example is a cache or a loader that joins queries.
+- The `clientError` listener of a server, on Node 20 from 20.20 and Node 22 from 22.22. It has the scope of the last request of the connection. Bind it when you make the server: `server.on("clientError", AsyncResource.bind(listener))`. Do not use `withScope` there, because it copies the scope of that request.
 
 In such a callback, `setUser` changes the scope of the other request, and `captureException` sends the data of the other request. These are the solutions:
 
@@ -175,7 +177,7 @@ In a process that listens for connections, the global scope goes into the events
 | Function, outside of a scope | In a server |
 |---|---|
 | `setUser`, `addBreadcrumb`, `setExtra`, `setFingerprint`, `setTransaction` | The SDK ignores the data and writes one line to the console. |
-| `setTag`, `setTags`, `setContext` | They change the global scope. On the versions of Node with the CVE, the SDK ignores them after the first connection of a client. |
+| `setTag`, `setTags`, `setContext` | They change the global scope. On the versions of Node with the CVE, the SDK ignores them after the first connection of a client. CAUTION: With HTTP/2 on Node 20 from 20.20, 24.0 and 24.1, the tag of one request goes into the events of the next requests, and the console has no line. Use `wrapRequestHandler` there. |
 
 Run this code in `withScope` (see "Queue jobs, timers and WebSockets"). Set the tags and the contexts of the process, for example the region, before the server listens. Do not put personal data into a global tag or a global context.
 

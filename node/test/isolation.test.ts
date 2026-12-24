@@ -14,6 +14,7 @@ import {
   type Http2ServerRequest,
   type Http2ServerResponse,
   type OutgoingHttpHeaders,
+  type ServerHttp2Stream,
 } from "node:http2";
 import { createServer as createTls } from "node:https";
 import { type AddressInfo, connect, createServer as createTcp, type Socket } from "node:net";
@@ -523,6 +524,92 @@ test("a field with the name stream on an HTTP/1 request does not mix two request
   const all = await events(sent);
   expectSeparate(all);
   expectSeparate(all, "alice", "text");
+});
+
+describe("the listeners of the SDK", () => {
+  type Marked = { _events: Record<string, { warned?: boolean }> };
+
+  /** The count of listeners of the app that gives the MaxListenersExceededWarning. */
+  function room(target: EventEmitter, name: string): number {
+    const listener = () => {};
+    let count = 0;
+    while (count < 50 && !(target as unknown as Marked)._events[name]?.warned) {
+      target.on(name, listener);
+      count++;
+    }
+    for (let i = 0; i < count; i++) target.off(name, listener);
+    return count;
+  }
+
+  async function rooms() {
+    const found: Record<string, number> = {};
+    const wrapped = Mothtrap.wrapRequestHandler(() => {});
+    const measure = (kind: string, targets: Record<string, EventEmitter>) => {
+      for (const [key, target] of Object.entries(targets)) {
+        for (const name of ["end", "finish", "close"]) {
+          found[`${kind} ${key} ${name}`] = room(target, name);
+        }
+      }
+    };
+    const url = `http://127.0.0.1:${await port(
+      createServer((request, response) => {
+        // The wrapper finds the scope, and adds nothing.
+        wrapped(request, response);
+        measure("http", { request, response });
+        response.end();
+      }),
+    )}`;
+    await fetch(url, { method: "POST", body: "a" });
+    const http2 = createHttp2();
+    http2.on("stream", (stream: ServerHttp2Stream) => {
+      measure("http2", { stream });
+      stream.respond();
+      stream.end();
+    });
+    const session = connectHttp2(`http://127.0.0.1:${await port(http2)}`);
+    closers.unshift(() => session.destroy());
+    const stream = session.request({ ":method": "POST" });
+    stream.end("a");
+    await once(stream.resume(), "end");
+    return found;
+  }
+
+  test("the app gets the warning of Node at the same count of listeners", async () => {
+    const warned = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+    const alone = await rooms();
+    // Node has listeners of its own on some of the events.
+    expect(Object.values(alone).every((count) => count > 5 && count <= 11)).toBe(true);
+    // The limit is for all the events of an object. So the events that the SDK
+    // does not use have room for one more listener.
+    const unused = ["http request finish", "http request close", "http response end"];
+    const expected = (copies: number) =>
+      Object.fromEntries(
+        Object.entries(alone).map(([name, count]) => [
+          name,
+          count + (unused.includes(name) ? copies : 0),
+        ]),
+      );
+    start();
+    expect(await rooms()).toEqual(expected(1));
+    // Another copy of the SDK in the same process.
+    vi.resetModules();
+    const other = await import("../src/index");
+    const { fetch: sender } = fakeFetch();
+    other.init({ url: "https://errors.example.com", key: KEYS.server, fetch: sender });
+    closers.push(() => other.close(0));
+    expect(await rooms()).toEqual(expected(2));
+    expect(warned).toHaveBeenCalled();
+  });
+
+  test("a limit of 0 stays, so it is not a limit of 1", async () => {
+    const before = EventEmitter.defaultMaxListeners;
+    closers.push(() => {
+      EventEmitter.defaultMaxListeners = before;
+    });
+    EventEmitter.defaultMaxListeners = 0;
+    start();
+    expect(Object.values(await rooms()).every((count) => count === 50)).toBe(true);
+  });
 });
 
 describe("close", () => {

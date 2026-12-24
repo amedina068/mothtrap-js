@@ -23,7 +23,7 @@ import { prepareFrames, SourceReader } from "./frames";
 import { installHandlers } from "./process";
 import { collectRequest, type RequestLike, type RequestOptions, slimRequest } from "./request";
 import { httpSend } from "./send";
-import { type Events, findServer, watchRequests, watchServers } from "./server";
+import { type Events, findServer, makeRoom, watchRequests, watchServers } from "./server";
 import { NodeTransport } from "./transport";
 import type { NodeOptions } from "./types";
 import { urlProblem } from "./url";
@@ -259,7 +259,10 @@ export class NodeClient extends BaseClient<NodeOptions> {
       if (this.store?.held !== held) this.storage?.enterWith(scope);
     };
     const { headers = {}, stream } = request;
+    makeRoom(response);
     if (stream || headers["transfer-encoding"] || Number(headers["content-length"])) {
+      // An HTTP/2 stream is the body and the response.
+      if (body !== response) makeRoom(body);
       body.prependListener?.("end", giveBack);
     }
     response?.prependListener?.("finish", giveBack);

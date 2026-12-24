@@ -13,7 +13,16 @@ import { BLIND } from "./fault";
 import type { RequestLike } from "./request";
 
 /** The part of a request, a response or a stream that gives the events. */
-export type Events = Partial<Pick<EventEmitter, "prependListener">>;
+export type Events = Partial<
+  Pick<EventEmitter, "prependListener" | "getMaxListeners" | "setMaxListeners">
+>;
+
+// Makes room for one more listener for each event. Without it, the listeners of
+// the SDK can cause the MaxListenersExceededWarning of Node. 0 is no limit.
+export function makeRoom(target: Events | undefined): void {
+  const max = target?.getMaxListeners?.();
+  if (max) target?.setMaxListeners?.(max + 1);
+}
 
 type Enter = (request: RequestLike, body: Events, response: Events) => void;
 
