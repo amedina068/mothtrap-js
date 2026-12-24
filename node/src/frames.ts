@@ -192,6 +192,11 @@ export function prepareFrames(
 ): void {
   let read = 0;
   const { projectRoot } = options;
+  let realRoot: string | undefined;
+  const inRealRoot = (path: string) => {
+    realRoot ??= realPath(projectRoot);
+    return isSource(path, realRoot);
+  };
   for (const exception of exceptions) {
     let left = options.contextFrames;
     for (const frame of exception.frames ?? []) {
@@ -210,7 +215,7 @@ export function prepareFrames(
         isAbsolute(path) &&
         frame.line &&
         !doubtful.has(frame) &&
-        (isSource(path, projectRoot) || isSource(path, realPath(projectRoot))) &&
+        (isSource(path, projectRoot) || inRealRoot(path)) &&
         read < MAX_CONTEXT_FRAMES &&
         left-- > 0
       ) {

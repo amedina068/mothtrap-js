@@ -27,6 +27,8 @@ const EMPTY = /^((none|null|nil|undefined|true|false)?\.?|\[Filtered\]|\{[\w.]+\
 const PLACEHOLDER = /^(\?|\$\d+|:\w+|%\w)$/;
 // The last key of a text, with its separator.
 const LAST_KEY = /[\w.$%~[\]-]{1,64}(?: (?:key|code|number|id))?[ \t]*(?::=|=>|[:=])[ \t]*$/i;
+// The text between two strings, for example `. Then b=` or `/{b: 'x', c:`.
+const NO_VALUE = /^[\s.,;:=!?|>)\]}&]|[\s=:>,([{]$|[=:>][ \t]*\\*["'`]/;
 // "password: value" with no quotes is often prose, for example "password: Required". So the key
 // must end with a word that has no other use.
 const STRONG =
@@ -119,10 +121,17 @@ function findFields(text: string, rule: KeyRule, ranges: Range[], again: boolean
       if (next || !/[^\s,;)\]}&]/.test(value)) {
         found = true;
         const key = next ? end - next[0].length : end;
-        // The value stays only if it is a key with no other word, and a value follows.
+        const start = end + quote.length;
+        const stop = stringEnd(text, start, quote);
+        // The value stays only if it is a key with no other word, and a complete value follows. A
+        // secret can have the form of a key. Then the text up to the next quote is not a value.
         if (
-          /\w/.test(text.slice(at, key)) ||
-          (next && !/[^\s,;)\]}&\\]/.test(text[end + quote.length] ?? ""))
+          next &&
+          (/\w/.test(text.slice(at, key)) ||
+            NO_VALUE.test(text.slice(start, stop)) ||
+            !/^[\s,;)\]}&>/"'`\\]?$/.test(
+              text[stop + quote.length] ?? (stop < text.length ? "" : "x"),
+            ))
         )
           ranges.push([at, end, ""]);
         keys.lastIndex = again ? key : end;

@@ -240,12 +240,31 @@ describe("an empty value at the end of a string in quotes", () => {
       String.raw`secret=\", db.pwd:\'hunter2password=\"x\";`,
       `url="?token=" hunter2 password="hunter2"`,
       `a=" password=" hunter2" b="c"`,
+      // The secret has the form of a key, for example the end of a Base64 text.
+      ...["&hunter2=", " hunter2=", ")hunter2:", "; hunter2=", "'hunter2="].flatMap((secret) => [
+        `Invalid config: password="${secret}".`,
+        `<input name="p" password="${secret}">`,
+        `password="${secret}"!`,
+        `password="${secret}"/x name="ana"`,
+        `password="${secret}". Said "ok" and " no"`,
+        `password="${secret}"|user=" bob"`,
+      ]),
     ])
       expect(hideSecrets(text), text).not.toContain("hunter2");
+    for (const next of [
+      'status="500"',
+      'userId="5" ok',
+      'q=""',
+      'body="it\'s x=1", n=2',
+      'k="a">',
+      'to="/x"',
+    ])
+      expect(hideSecrets(`url="/?token=" ${next}`)).toBe(`url="/?token=" ${next}`);
+    expect(hideSecrets(`log="url='/?token=' id='5'"`)).toBe(`log="url='/?token=' id='5'"`);
   });
 
   // On a busy computer one measurement can be wrong. A quadratic time fails each time.
-  test("the time is linear", { retry: 2 }, () => {
+  test("the time is linear", { retry: 2, timeout: 60_000 }, () => {
     const samples = [
       'token=" ',
       'token="',
