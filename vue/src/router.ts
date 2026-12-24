@@ -11,7 +11,8 @@ interface Route {
 }
 
 /** The path template of a route, for example /orders/:id. It has no value of the user. */
-const template = (route: Route | undefined): string | undefined => route?.matched?.at(-1)?.path;
+const template = (route: Route | undefined): string | undefined =>
+  route?.matched?.slice(-1)[0]?.path;
 
 /**
  * Sends the errors of the navigation, and sets the transaction to the path
@@ -38,11 +39,19 @@ export function watchRouter(client: Client, router: VueRouter, logErrors: boolea
       } catch {
         // The SDK never breaks the navigation.
       }
-      // vue-router logs the error only when it has no onError handler.
-      if (logErrors) console.error(error);
+      try {
+        // vue-router logs the error only when it has no onError handler.
+        if (logErrors) console.error(error);
+      } catch {
+        // The console is not available.
+      }
     }),
     router.afterEach((to, _from, failure) => {
-      if (!failure) setTransaction(template(to) ?? null);
+      try {
+        if (!failure) setTransaction(template(to) ?? null);
+      } catch {
+        // An error here stops the guards of the app that come later.
+      }
     }),
   ];
   // After close(), vue-router must log the errors again.

@@ -15,6 +15,7 @@ All notable changes to `@mothtrap/react` are in this file. The format is based o
 ### Fixed
 
 - A Next.js server component can import `ErrorBoundary`. The built files start with `"use client"`. Before, the build stopped with "Class extends value undefined is not a constructor or null".
+- In Safari 15.2 and 15.3, the SDK sent no extra, no contexts and no breadcrumb data. This fault is also in 0.5.0. Read the changelog of `@mothtrap/browser`.
 
 ## [0.5.0] - 2026-12-23
 

@@ -308,6 +308,10 @@ describe("the privacy and the budget of native objects", () => {
     ["URL", () => new URL(`https://a.example/${"x".repeat(2000)}`)],
     ["Response", () => ({ [Symbol.toStringTag]: "Response", url: `/${"x".repeat(2000)}` })],
     ["Event", () => ({ [Symbol.toStringTag]: "Event", type: "x".repeat(2000) })],
+    ["Error", () => new Error("x".repeat(2000))],
+    ["Error name", () => Object.assign(new Error("a"), { name: "x".repeat(2000) })],
+    ["Symbol", () => Symbol("x".repeat(2000)) as unknown as object],
+    ["function name", () => Object.defineProperty(() => {}, "name", { value: "x".repeat(2000) })],
   ])("the text of a %s counts in the budget of the characters", (_, make) => {
     const size = (value: unknown) => JSON.stringify(normalize(value)).length;
     const list = Array.from({ length: 50 }, () => Array.from({ length: 100 }, () => make()));

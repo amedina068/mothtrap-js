@@ -422,6 +422,21 @@ describe("scope and user", () => {
     expect(event.breadcrumbs?.[0].timestamp).toMatch(/Z$/);
   });
 
+  test("a beforeBreadcrumb that throws loses the breadcrumb, with one line", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { client, sent } = makeClient({
+      beforeBreadcrumb: () => {
+        throw new Error("bug in the hook");
+      },
+    });
+    for (let i = 0; i < 3; i++) client.addBreadcrumb({ message: "private" });
+    client.captureMessage("x");
+    expect((await sentEvents(client, sent))[0]!.breadcrumbs).toBeUndefined();
+    expect(error.mock.calls).toEqual([
+      ["[mothtrap] addBreadcrumb failed, so the breadcrumb is lost: Error: bug in the hook"],
+    ]);
+  });
+
   test("beforeBreadcrumb can drop a breadcrumb", async () => {
     const { client, sent } = makeClient({
       beforeBreadcrumb: (b) => (b.message === "secret" ? null : b),

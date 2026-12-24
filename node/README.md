@@ -165,8 +165,10 @@ app.addHook("onRequest", async (request) => {
 
 For Express, the name includes the path of each router above the route, for example `GET /shops/:shop/orders/:id`. If the SDK is not certain of the full template, the event has no transaction. Thus a name never has the value of a parameter. These are the usual cases:
 
-- The path of the route or of a router is a regular expression or a list of paths.
-- The path of a router has text and a parameter in one part, for example `/shop-:id`, in a version before Express 5.3.
+- The path of the route is a regular expression or a list of paths, or the path of a router is a regular expression.
+- The path of a router has a parameter, and the app uses Express 5 before 5.3. These versions do not keep the template of the router.
+- In Express 4, the path of a router is a list, or it has text and a parameter in one part, for example `/shop-:id`.
+- One app has two mount paths, and the request uses the first one.
 - The app of the route is in a router (`router.use(otherApp)`), or an error leaves the app of the route.
 
 To give a name in these cases, call `setTransaction`.

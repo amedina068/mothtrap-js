@@ -6,7 +6,7 @@ All notable changes to `@mothtrap/node` are in this file. The format is based on
 
 ### Added
 
-- The transaction of a request in Express 4 and 5 is the method and the full route template, for example `GET /shops/:shop/orders/:id`. A name from `setTransaction` wins. If the SDK is not certain of the template, the event has no transaction. For Fastify, the README has a hook.
+- The transaction of a request in Express 4 and 5 is the method and the full route template, for example `GET /shops/:shop/orders/:id`. A name from `setTransaction` wins. If the SDK is not certain of the template, the event has no transaction. For example, Express 5 before 5.3 gives no name to a route in a router with a parameter in its path. For Fastify, the README has a hook.
 - One log line when the server refuses an event, with the status and the code. The README has the fix for each code. Before, the event was lost with no line.
 - The README tells to start Node with `--enable-source-maps`. An uploaded source map has no effect on a Node app.
 
@@ -15,12 +15,14 @@ All notable changes to `@mothtrap/node` are in this file. The format is based on
 - A thrown value that is not an `Error` has a more useful text. For example, a `Response` gives its status and its URL with no query string. The titles of these issues change, so Mothtrap makes new issues for them.
 - A `Map`, a `Set`, a `Headers`, a `FormData` or a `URLSearchParams` in extra, contexts or breadcrumb data keeps its entries, and the scrub filters its keys. A URL in a `Headers` has no query string. Before, it became `{}`.
 - If `beforeSend` or `beforeBreadcrumb` returns a promise or something that is not an event or a breadcrumb, the SDK writes one line, and the value is lost. The SDK does not send the value of before the hook, because the hook can be the code that removes personal data. Before, the SDK sent an event with no data.
-- `scrub` filters more keys: `pass`, `passphrase`, `cc_number`, `cvc`, `otp`, `pin`, `signature` and `encryption_key`, and more forms of `card_number`. It also filters the parameter `code` of a query.
+- `scrub` filters more keys: `pass`, `pin`, `otp` and the names that end with them as a word (`user_pass`, `cardPin`), and each name that contains `passphrase`, `signature`, `cvc`, `cc_number`, `cardnumber` or `encryption_key`. If the value of a normal key is now `[Filtered]`, for example `signature` or `pin`, give the key another name. It also filters the parameter `code` of a query.
 
 ### Fixed
 
 - A frame `at async <url>` with no function name has the correct file and its source lines. Before, the file was `async file:///...`. The frames of these events change, so Mothtrap can make new issues for them.
 - A pattern with the flag `g` in `ignoreErrors` matches each error. Before, it missed every second error.
+- If `beforeBreadcrumb` throws, the SDK writes one line. Before, the breadcrumb was lost with no line.
+- The text of an error, a symbol or a function name in extra counts in the limit of 256 KiB.
 - If one field of an error or one value of extra throws when the SDK reads it, the SDK sends the other fields. Before, the event was lost or had less data.
 
 ## [0.5.0] - 2026-12-23

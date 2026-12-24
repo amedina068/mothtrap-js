@@ -112,9 +112,9 @@ function read(value: unknown, depth: number, state: State): unknown {
       return value;
     case "bigint":
     case "symbol":
-      return cutString(String(value));
+      return take(String(value), state);
     case "function":
-      return `[Function ${(value as { name?: string }).name || "anonymous"}]`;
+      return `[Function ${take((value as { name?: string }).name || "anonymous", state)}]`;
     case "undefined":
       return undefined;
   }
@@ -131,8 +131,11 @@ function read(value: unknown, depth: number, state: State): unknown {
   if (object instanceof Date)
     return Number.isNaN(object.getTime()) ? "Invalid Date" : object.toISOString();
   if (object instanceof Error)
-    return { name: object.name, message: cutString(String(object.message)) };
-  // for...in makes a list of all the indexes first: 2 seconds for 10 MB.
+    return {
+      name: take(String(object.name), state),
+      message: take(String(object.message), state),
+    };
+  // Object.keys makes a list of all the indexes first: 2 seconds for 10 MB.
   if (object instanceof ArrayBuffer || ArrayBuffer.isView(object))
     return `[${object.constructor.name} ${object.byteLength}]`;
   // The DOM types come from globalThis, so this file compiles with no DOM lib.
@@ -166,8 +169,7 @@ function read(value: unknown, depth: number, state: State): unknown {
     }
     const out: Record<string, unknown> = {};
     let count = 0;
-    for (const key in source) {
-      if (!Object.hasOwn(source, key)) continue;
+    for (const key of Object.keys(source)) {
       if (count++ >= MAX_KEYS || state.nodes < 0 || state.chars < 0) break;
       const name = cutString(key, 256);
       state.chars -= name.length;

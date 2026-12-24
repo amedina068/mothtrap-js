@@ -124,6 +124,35 @@ describe("the option router", () => {
     ]);
   });
 
+  test("a fault of the SDK does not change the navigation of the app", async () => {
+    const handlers: { [name: string]: (...args: any[]) => unknown } = {};
+    const router = {
+      onError: (run: (...args: any[]) => unknown) => {
+        handlers.error = run;
+        return () => {};
+      },
+      afterEach: (run: (...args: any[]) => unknown) => {
+        handlers.after = run;
+        return () => {};
+      },
+    };
+    const options = { url: "https://errors.example.com", key: `mtp_${"ab".repeat(16)}` };
+    createApp(page).use(createMothtrap({ ...options, fetch: fakeFetch().fetch, router }));
+    const bad = new Proxy(
+      {},
+      {
+        get: () => {
+          throw new Error("fault");
+        },
+      },
+    );
+    error.mockImplementation(() => {
+      throw new Error("fault of the console");
+    });
+    expect(() => handlers.after!(bad, bad)).not.toThrow();
+    expect(() => handlers.error!(new Error("guard"), bad, bad)).not.toThrow();
+  });
+
   test("after close, vue-router logs its errors again", async () => {
     // With logErrors: false, only vue-router can write the line.
     const { router } = await start({ logErrors: false });

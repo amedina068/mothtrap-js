@@ -18,7 +18,7 @@ All notable changes to `@rustybar/browser` are in this file. The format is based
 - A thrown value that is not an `Error` has a more useful text. An `Event` gives its type and the URL of its target, and the error that it holds is a linked error. A `Response` or an `XMLHttpRequest` gives its status and its URL. These URLs have no query string. The titles of these issues change, so Mothtrap makes new issues for them.
 - A `Map`, a `Set`, a `Headers`, a `FormData` or a `URLSearchParams` in extra, contexts or breadcrumb data keeps its entries, and the scrub filters its keys. A URL in a `Headers` has no query string. Before, it became `{}`.
 - If `beforeSend` or `beforeBreadcrumb` returns a promise or something that is not an event or a breadcrumb, the SDK writes one line, and the value is lost. The SDK does not send the value of before the hook, because the hook can be the code that removes personal data. Before, the SDK sent an event with no data.
-- `scrub` filters more keys: `pass`, `passphrase`, `cc_number`, `cvc`, `otp`, `pin`, `signature` and `encryption_key`, and more forms of `card_number`. With `breadcrumbs: { urlQuery: true }`, it also filters the parameter `code` of a URL.
+- `scrub` filters more keys: `pass`, `pin`, `otp` and the names that end with them as a word (`user_pass`, `cardPin`), and each name that contains `passphrase`, `signature`, `cvc`, `cc_number`, `cardnumber` or `encryption_key`. If the value of a normal key is now `[Filtered]`, for example `signature` or `pin`, give the key another name. With `breadcrumbs: { urlQuery: true }`, it also filters the parameter `code` of a URL.
 - The build is 1.05 KiB larger (gzip). Its budget is now 11 KiB.
 
 ### Fixed
@@ -28,6 +28,9 @@ All notable changes to `@rustybar/browser` are in this file. The format is based
 - The breadcrumb of an `XMLHttpRequest` is in the event when the app captures the error in a listener of the request, for example with axios.
 - A frame `at async <url>` with no function name has the correct file. Before, the file was `async https://...`.
 - A pattern with the flag `g` in `ignoreErrors`, `allowUrls` or `denyUrls` matches each error. Before, it missed every second error.
+- In Safari 15.2 and 15.3, the SDK sent no extra, no contexts and no breadcrumb data. This fault is also in 0.5.0. The SDK now uses only methods of ES2021.
+- If `beforeBreadcrumb` throws, the SDK writes one line. Before, the breadcrumb was lost with no line.
+- The text of an error, a symbol or a function name in extra counts in the limit of 256 KiB.
 - If one field of an error or one value of extra throws when the SDK reads it, the SDK sends the other fields. Before, the event was lost or had less data.
 
 ## [0.5.0] - 2026-12-23

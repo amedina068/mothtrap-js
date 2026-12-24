@@ -1,6 +1,8 @@
 {
   "extends": "../tsconfig.base.json",
   "compilerOptions": {
+    // Safari 15.2 has ES2021 only. So a newer method, for example Array.at, is an error.
+    "lib": ["ES2021", "DOM", "DOM.Iterable"],
     "isolatedDeclarations": true
   },
   "include": ["src"]

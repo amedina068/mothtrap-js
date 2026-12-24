@@ -289,8 +289,8 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
       const crumbs = this.current().breadcrumbs;
       crumbs.push(compact(crumb));
       if (crumbs.length > max) crumbs.splice(0, crumbs.length - max);
-    } catch {
-      // A breadcrumb never breaks the app.
+    } catch (failure) {
+      this.warn(`addBreadcrumb failed, so the breadcrumb is lost: ${safeText(failure)}`);
     }
   }
 

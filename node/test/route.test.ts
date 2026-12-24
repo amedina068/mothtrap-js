@@ -182,6 +182,67 @@ describe.each(["express", "express4"])("the transaction with %s", (name) => {
     expect(await run(build, "/files/a", "/b")).toEqual([undefined, undefined]);
   });
 
+  test("an app with two mount paths has a name only at the last one", async () => {
+    const build = (express: any) => {
+      const sub = express().get("/items/:id", send);
+      return express().use("/v1", sub).use("/v2", sub);
+    };
+    expect(await run(build, "/v1/items/5", "/v2/items/5")).toEqual([
+      undefined,
+      "GET /v2/items/:id",
+    ]);
+  });
+
+  test("the SDK runs no regular expression of the app", async () => {
+    const calls: string[] = [];
+    let done = false;
+    const pattern = /^\/x\d+\/?(?=\/|$)/g;
+    pattern.exec = (text) => {
+      // Express runs the pattern before the handler, and the SDK runs in the handler.
+      if (done) calls.push(text);
+      return RegExp.prototype.exec.call(/^\/x\d+/, text);
+    };
+    const handler = (_req: unknown, res: any) => {
+      done = true;
+      Mothtrap.captureMessage("sent");
+      done = false;
+      res.end();
+    };
+    const build = (express: any) =>
+      express()
+        // The route is not in this router, so the name stays certain.
+        .use(pattern, express.Router().get("/other", fail))
+        .use("/:part", express.Router().get("/end/:id", handler))
+        // The route is in this router.
+        .use("/deep", express.Router().use(pattern, express.Router().get("/end/:id", handler)));
+    expect(await run(build, "/x1/end/1", "/deep/x1/end/1")).toEqual([
+      "GET /:part/end/:id",
+      undefined,
+    ]);
+    expect(calls).toEqual([]);
+  });
+
+  test("a pattern of the app with the form of a template gives no name", async () => {
+    expect(await run(mounted(/^\/abc?(?=\/|$)/, "/:id"), "/ab/1")).toEqual([undefined]);
+  });
+
+  test("a router in itself", async () => {
+    const build = (express: any) => {
+      const tree = express.Router().get("/leaf", send);
+      tree.use("/sub/:n", tree);
+      return express().use("/tree", tree);
+    };
+    expect(await run(build, "/tree/sub/1/sub/2/leaf")).toEqual(["GET /tree/sub/:n/sub/:n/leaf"]);
+  });
+
+  test("a list of mount paths", async () => {
+    const [first, second] = await run(mounted(["/l1", "/l2/:q"], "/z"), "/l1/z", "/l2/7/z");
+    // Express 4 makes one pattern from the list.
+    expect([first, second]).toEqual(
+      name === "express" ? ["GET /l1/z", "GET /l2/:q/z"] : [undefined, undefined],
+    );
+  });
+
   test("an event after the response has the template", async () => {
     const build = (express: any) => {
       const router = express.Router().get("/items/:id", (_req: unknown, res: any) => {
@@ -222,14 +283,11 @@ describe("the mount path in older versions of Express", () => {
   };
 
   test.each([
-    ["/shops/:shop", "/shops/9/items/3", "GET /shops/:shop/items/:id"],
-    ["/shops/:shop", "/shops/shops/items/3", "GET /shops/:shop/items/:id"],
-    ["/shops/:shop", "/shops/a%20b/items/3", "GET /shops/:shop/items/:id"],
-    ["/:a/:b", "/x/x/items/3", "GET /:a/:b/items/:id"],
-    // The name can be in the wrong place here, so there is no name.
-    ["/:a/shop", "/shop/shop/items/3", undefined],
-    ["/shop-:s", "/shop-9/items/3", undefined],
-    ["/shop-:s/9", "/shop-9/9/items/3", undefined],
+    ["/shops", "/shops/items/3", "GET /shops/items/:id"],
+    ["/shops/:shop", "/shops/9/items/3", undefined],
+    ["/:a/9/:b", "/9/9/9/items/3", undefined],
+    ["/:shop{-:part}", "/a-b/items/3", undefined],
+    ["/f/*rest", "/f/a/b/items/3", undefined],
   ])("Express 5.0: %s with %s", (mount, path, expected) => {
     expect(named("express", mount, path, before53)).toBe(expected);
   });
