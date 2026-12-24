@@ -137,50 +137,67 @@ Mothtrap.captureMessage("Order {order} failed", "error", { params: { order: 42 }
 | `maxQueueBytes` | `2097152` | The most bytes of the events that wait to send, retries included. |
 | `globalHandlers` | `true` | Installs the `error` and `unhandledrejection` handlers. |
 | `breadcrumbs` | all on | `false` turns off all the automatic breadcrumbs. As an alternative, give `{ console, fetch, xhr, navigation, clicks, urlQuery }`. `console` is `true`, `false` or a list of methods. The default list is `["warn", "error"]`. `urlQuery` is `false` by default. See "What the SDK sends". |
-| `scrub` | `true` | Replaces the values of sensitive keys (`password`, `token`, `secret`, `cookie`, `session` and more) with `[Filtered]` in extra, contexts, breadcrumb data, the object arguments of console breadcrumbs and a thrown value that is not an `Error`. The SDK does not scrub strings. |
+| `scrub` | `true` | Replaces the values of sensitive keys (`password`, `token`, `secret`, `cookie`, `session`, `card_number`, `cvc`, `otp`, `pin` and more) with `[Filtered]` in extra, contexts, breadcrumb data, the object arguments of console breadcrumbs and a thrown value that is not an `Error`. The SDK does not scrub strings. |
 
 ### The hooks
 
 `beforeSend` and `beforeBreadcrumb` must return the value at once. They cannot be `async`.
 
-CAUTION: Do not remove personal data in an `async` hook. The SDK cannot wait for a promise. It writes one line and sends the event as it was before the hook.
+A hook can be the code that removes personal data. So the SDK never sends the value of before the hook. In these cases, the SDK writes one line, and the event or the breadcrumb is lost:
 
-If `beforeSend` throws, the SDK writes one line and the event is lost. The SDK does not send it, because the hook can be the code that removes personal data.
+- The hook returns a promise. The SDK cannot wait for it.
+- The hook throws.
+- The hook returns something that is not an event or a breadcrumb, for example `true`.
+
+To drop an event or a breadcrumb with no line, return `null`.
 
 ## Source maps
 
-Without a source map, the frames of a minified bundle have short names and one long line. With the map, Mothtrap shows the file, the line and the code of your source. The server applies a map to the events that come after its upload.
+Without a source map, the frames of a minified bundle have short names and one long line. With the map, Mothtrap shows the file, the line and the code of your source. The upload needs Mothtrap v0.6.0 or later. The server applies a map to the events that come after its upload.
 
-1. Set `release` in `init`. Use the same text for the upload, for example the git SHA.
-2. Build with source maps. With Vite, `hidden` writes the maps and puts no link to them in the bundle:
+For Next.js, use the steps of [`@mothtrap/react`](https://github.com/amedina068/mothtrap-js/tree/main/react#source-maps-of-nextjs).
+
+1. In Mothtrap, open **Account**, then **API tokens**. Make a token with the ability `releases:write`. Mothtrap v0.6 does not have this page. There, run `mothtrap token:create --name=ci --abilities=releases:write --user=<your email>` on the server. Keep it in a secret of your CI, with the name `MOTHTRAP_TOKEN`.
+2. Set the name of the release. The upload and `init` must use the same text:
+
+   ```sh
+   export RELEASE="$(git rev-parse HEAD)"
+   ```
+
+3. Give the release to the bundle, and build with source maps. With Vite, `hidden` writes the maps and puts no link to them in the bundle:
 
    ```js
    // vite.config.js
-   export default { build: { sourcemap: "hidden" } };
+   export default {
+     build: { sourcemap: "hidden" },
+     define: { __RELEASE__: JSON.stringify(process.env.RELEASE) },
+   };
    ```
 
-3. Make an API token with the ability `releases:write` in Mothtrap.
-4. After the build and before the deploy, upload the maps. Replace `1` with the id of the project:
+   ```js
+   Mothtrap.init({ url: "https://errors.example.com", key: "mtp_...", release: __RELEASE__ });
+   ```
+
+4. After the build and before the deploy, upload the maps. Use the [CLI of Mothtrap](https://github.com/amedina068/mothtrap-cli#install). Replace `1` with the id of the project. `--delete-after` deletes the maps after the upload, so that the deploy does not make your source public:
 
    ```sh
-   cd dist/assets
-   for map in *.js.map; do
-     curl --fail -X POST https://errors.example.com/api/v1/projects/1/source-maps \
-       -H "Authorization: Bearer $MOTHTRAP_TOKEN" \
-       -F "release=$RELEASE" \
-       -F 'url_prefix=~/assets/' \
-       -F "files[]=@$map"
-   done
+   export MOTHTRAP_URL=https://errors.example.com
+   mothtrap sourcemaps upload dist/assets --release "$RELEASE" --url-prefix '~/assets/' --project 1 --delete-after
    ```
 
-5. Delete the `.map` files, so that the deploy does not make your source public.
+The URL prefix is the path of the scripts on your site. `~` matches each host. For a Laravel app with Vite, the folder is `public/build/assets` and the prefix is `~/build/assets/`.
 
-`url_prefix` is the path of the scripts on your site. `~` matches each host. For a Laravel app with Vite, the folder is `public/build/assets` and the prefix is `~/build/assets/`.
-
-The client CLI of Mothtrap does steps 4 and 5 in one command:
+If you cannot install the CLI, use `curl` for step 4. The prefix of each map includes its subfolder:
 
 ```sh
-mothtrap sourcemaps upload dist/assets --release "$RELEASE" --url-prefix '~/assets/' --project 1 --delete-after
+cd dist/assets
+find . -name '*.js.map' | sed 's|^\./||' | while read -r map; do
+  curl -sS --fail-with-body -X POST "$MOTHTRAP_URL/api/v1/projects/1/source-maps" \
+    -H "Authorization: Bearer $MOTHTRAP_TOKEN" \
+    -F "release=$RELEASE" \
+    -F "url_prefix=~/assets/${map%"${map##*/}"}" \
+    -F "files[]=@\"$map\"" || exit 1
+done && find . -name '*.map' -delete
 ```
 
 ## What the SDK sends
@@ -194,7 +211,7 @@ mothtrap sourcemaps upload dist/assets --release "$RELEASE" --url-prefix '~/asse
 - A console breadcrumb has the arguments as text. The SDK cuts each object argument to the budget (depth 5, 100 keys, 1,024 characters for each string, 16 KiB in all) and scrubs its sensitive keys. It does not run the getters of an object. The SDK does not scrub strings. Thus `console.error("Bearer abc")` sends `Bearer abc`. To remove such text, use `beforeBreadcrumb`, or set `breadcrumbs: { console: false }`.
 - The SDK wraps `console.warn` and `console.error`. Thus the developer tools can show the file of the SDK as the source of a line. To see the source of your app, add the SDK file to the ignore list of the developer tools. As an alternative, set `breadcrumbs: { console: false }`.
 - The page URL and the `Referer` with no query string and no fragment, and the `User-Agent`.
-- The URL of a `fetch` or `XMLHttpRequest` breadcrumb is the origin and the path. The SDK removes the query string, the fragment and the user info, because they can hold tokens and signed URLs. With `breadcrumbs: { urlQuery: true }`, the SDK keeps the query string. Then `scrub` replaces the values of sensitive parameters, for example `token`, with `[Filtered]`.
+- The URL of a `fetch` or `XMLHttpRequest` breadcrumb is the origin and the path. The SDK removes the query string, the fragment and the user info, because they can hold tokens and signed URLs. With `breadcrumbs: { urlQuery: true }`, the SDK keeps the query string. Then `scrub` replaces the values of sensitive parameters, for example `token` and `code`, with `[Filtered]`.
 - The user id. The email, the names and the IP address only with the options above.
 
 ## How the SDK sends
@@ -268,13 +285,19 @@ The import does not touch `window` or `document`. On the server, `init` does not
 
 ## Workers
 
-The SDK does not run in a web worker or a service worker. There, `init` writes one line, sends nothing and returns `undefined`. An error that a web worker does not catch goes to the `error` event of the `Worker` object. Send it from the page:
+The SDK does not run in a web worker or a service worker. There, `init` writes one line, sends nothing and returns `undefined`. An error that a web worker does not catch goes to the `error` event of the `Worker` object. Chrome then also gives the error to the page, so the SDK sends it with no code of yours. To send it one time in each browser, use this code. The event has no error object, so the code makes an error with the place of the event:
 
 ```js
 worker.addEventListener("error", (event) => {
-  Mothtrap.captureException(event.error ?? new Error(event.message));
+  const error = new Error(event.message);
+  error.stack = `${event.message}\n    at ${event.filename}:${event.lineno}:${event.colno}`;
+  Mothtrap.captureException(error);
+  // Without this line, the browser also gives the error to the page, and the SDK sends it again.
+  event.preventDefault();
 });
 ```
+
+Without the place, the errors of all your workers go into one issue. `preventDefault` also stops the line of the browser in the console.
 
 ## Troubleshooting
 
@@ -290,9 +313,11 @@ The SDK logs the error code of a refusal to the console. Each code has its fix:
 | `server_key_in_browser` | The page uses the server key (`mts_` or `rbs_`). | Use the browser key. Rotate the server key, because it is now public. |
 | `origin_not_allowed` | Mothtrap v0.6 and later only. The origin of the page is not in the list of allowed origins of the key. | Add the origin to the key on the Keys page. The console error gives the origin. |
 | `unknown_version` | The server is older than v0.4.0. | Upgrade the server. |
+| `item_too_large` | The event has more than 1 MiB of JSON. | Put less data in `extra` and in the contexts. |
+| `invalid_item` | The event breaks a rule of the protocol. | Look at the changes that `beforeSend` makes in the event. |
 | `rate_limited` | The project, the key or the client address is over its rate limit. | The SDK waits and sends again. Raise the limit of the key on the Keys page, or use `sampleRate`. |
 
-After a refusal with one of these codes (`401`, `403`, `404` or `405`), the SDK drops the events that wait to send. Then it sends nothing more on this page.
+After a refusal of the key, the origin or the version (`401`, `403`, `404` or `405`), the SDK drops the events that wait to send. Then it sends nothing more on this page. After `item_too_large` or `invalid_item`, only that event is lost.
 
 The option `compress` makes the browser send a preflight. If the key has a list of allowed origins and the origin of the page is not in it, the server refuses the preflight. Then the browser shows a CORS error, and the SDK sees a network error, not `origin_not_allowed`. The SDK sends the batch again at most 3 times, then an outage pause starts. To see the code, remove `compress`.
 

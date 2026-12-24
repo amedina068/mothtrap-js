@@ -8,6 +8,8 @@ export {
   byteLength,
   cutString,
   isSensitiveKey,
+  isSensitiveParam,
+  isUrl,
   normalize,
   normalizeMap,
   safeText,

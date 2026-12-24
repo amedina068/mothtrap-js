@@ -125,9 +125,33 @@ describe("the option router", () => {
   });
 
   test("after close, vue-router logs its errors again", async () => {
-    const { router } = await start();
+    // With logErrors: false, only vue-router can write the line.
+    const { router } = await start({ logErrors: false });
+    await router.push("/guard").catch(() => undefined);
+    expect(error).not.toHaveBeenCalled();
     await close(0);
     await router.push("/guard").catch(() => undefined);
     expect(error).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([
+    ["the router of Inertia", { on: () => () => {}, visit: () => {} }],
+    ["a text", "router"],
+  ])("%s gives one line, and the app still mounts and reports", async (_, wrong) => {
+    const fake = fakeFetch();
+    const app = createApp({
+      setup: () => {
+        throw new Error("component");
+      },
+    });
+    const url = "https://errors.example.com";
+    const key = "mtp_fedcba9876543210fedcba9876543210";
+    const options = { url, key, fetch: fake.fetch, breadcrumbs: false, logErrors: false };
+    app.use(createMothtrap({ ...options, router: wrong as never }));
+    app.mount(document.createElement("div"));
+    await getClient()?.flush(1000);
+    const items = fake.sent.flatMap((request) => request.batch.items);
+    expect(items.map((item) => item.data.exceptions?.[0]?.message)).toEqual(["component"]);
+    expect(error.mock.calls).toEqual([[expect.stringContaining("createRouter()")]]);
   });
 });

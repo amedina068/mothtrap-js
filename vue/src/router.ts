@@ -19,6 +19,13 @@ const template = (route: Route | undefined): string | undefined => route?.matche
  * and an aborted, cancelled or repeated navigation do not go there.
  */
 export function watchRouter(client: Client, router: VueRouter, logErrors: boolean): void {
+  // A JavaScript app can give another object, for example the router of Inertia.
+  if (typeof router.onError !== "function" || typeof router.afterEach !== "function") {
+    console.error(
+      "[mothtrap] The router option is not a router of vue-router, so the SDK does not use it. Give it the result of createRouter(). For Inertia, use instrumentInertia().",
+    );
+    return;
+  }
   const off = [
     router.onError((error, to, from) => {
       try {

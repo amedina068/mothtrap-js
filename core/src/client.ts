@@ -143,22 +143,33 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
   }
 
   // Runs a hook of the app. A hook that logs or captures does not call itself again.
+  // The hook can remove personal data. So the SDK never uses the value of before
+  // the hook: if the hook gives no valid value, the value is lost.
   private hook<T extends object>(
     name: "beforeSend" | "beforeBreadcrumb",
-    value: T,
-    run: (value: T) => T | null | undefined,
+    what: "event" | "breadcrumb",
+    run: () => T | null | undefined,
   ): T | null | undefined {
     this.inHook = true;
     try {
-      const out = run(value);
-      const { then } = (out ?? {}) as PromiseLike<unknown>;
-      if (typeof then !== "function") return out;
-      // A rejection of this promise is not an error of the app.
-      then.call(out, undefined, () => {});
+      const out = run() as any;
+      if (out === null || out === undefined) return null;
+      let got = `no ${what}`;
+      if (typeof out.then === "function") {
+        got = "a promise";
+        // A rejection of this promise is not an error of the app.
+        out.then(undefined, () => {});
+      } else if (
+        what === "event"
+          ? out.exceptions || out.message
+          : typeof out === "object" && !Array.isArray(out)
+      ) {
+        return out;
+      }
       this.warn(
-        `${name} returned a promise. The SDK cannot wait for it, and does not use its result.`,
+        `${name} returned ${got}, so the ${what} is lost. It must return the ${what} or null, not a promise.`,
       );
-      return value;
+      return null;
     } finally {
       this.inHook = false;
     }
@@ -168,7 +179,6 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
   // for a day sends its next errors, and a loop of errors sends few of them.
   private full(): boolean {
     const max = this.maxEvents();
-    if (this.events < max) return false;
     if (performance.now() - this.since >= LIMIT_WINDOW_MS) this.events = 0;
     if (this.events < max) return false;
     this.warn(
@@ -221,7 +231,7 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
     } catch (failure) {
       // With a full stack, a frame that has more stack can send the error.
       if (known) this.seen.delete(known);
-      this.warn(`captureException failed, and the event is lost: ${safeText(failure)}`);
+      this.warn(`captureException failed, so the event is lost: ${safeText(failure)}`);
       return undefined;
     }
   }
@@ -256,7 +266,7 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
       if (matches(formatted, this.options.ignoreErrors)) return undefined;
       return this.send({ level, message: body }, context, undefined);
     } catch (failure) {
-      this.warn(`captureMessage failed, and the event is lost: ${safeText(failure)}`);
+      this.warn(`captureMessage failed, so the event is lost: ${safeText(failure)}`);
       return undefined;
     }
   }
@@ -266,7 +276,10 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
     try {
       let crumb: Breadcrumb | null | undefined = { timestamp: iso(), ...breadcrumb };
       const { beforeBreadcrumb } = this.options;
-      if (beforeBreadcrumb) crumb = this.hook("beforeBreadcrumb", crumb, beforeBreadcrumb);
+      if (beforeBreadcrumb) {
+        const built = crumb;
+        crumb = this.hook("beforeBreadcrumb", "breadcrumb", () => beforeBreadcrumb(built));
+      }
       if (!crumb) return;
       if (crumb.message !== undefined) crumb.message = cutString(String(crumb.message), 8192);
       if (crumb.category !== undefined) crumb.category = cutString(String(crumb.category), 64);
@@ -422,8 +435,8 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
     this.extend(event, scope);
     const { beforeSend } = options;
     if (beforeSend) {
-      // The hook can remove personal data. So if it throws, the event does not go out.
-      event = this.hook("beforeSend", event, (built) =>
+      const built = event;
+      event = this.hook("beforeSend", "event", () =>
         beforeSend(built, { originalException: original }),
       );
       if (!event) return undefined;

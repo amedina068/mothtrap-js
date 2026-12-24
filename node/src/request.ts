@@ -4,8 +4,11 @@
 
 import type { IncomingHttpHeaders } from "node:http";
 import {
+  bareUrl,
   cutString,
   isSensitiveKey,
+  isSensitiveParam,
+  isUrl,
   normalize,
   normalizeMap,
   type RequestData,
@@ -49,6 +52,8 @@ export interface RequestLike {
   stream?: object | undefined;
   /** Express: the route that serves the request. */
   route?: { path?: unknown } | undefined;
+  /** Express: the app that serves the request. */
+  app?: any;
   /** Express: the path of the router that serves the request. */
   baseUrl?: string | undefined;
 }
@@ -68,13 +73,6 @@ export interface CollectedRequest {
 
 // The headers that hold a URL or a path.
 const URL_HEADERS = /^(referer|origin|(content-)?location|destination|x-([\w-]+-)?ur[il])$/;
-// A value that starts as a URL or as a path.
-const URL_VALUE = /^([a-z][\w+.-]*:\/)?\//i;
-
-// The URL rule of the event: no user info, no query string and no fragment.
-function cleanUrl(url: string): string {
-  return url.split(/[?#]/)[0]!.replace(/^([a-z][\w+.-]*:)?\/\/[^/\\]*@/i, "$1//");
-}
 
 function headerValue(value: string | string[] | undefined): string | undefined {
   if (value === undefined) return undefined;
@@ -106,8 +104,8 @@ export function filterHeaders(
     if (!allowed.has(lower) || (lower === "x-forwarded-for" && !forwarded)) continue;
     const value = headerValue(raw);
     if (value === undefined) continue;
-    const url = URL_HEADERS.test(lower) || URL_VALUE.test(value);
-    out[headerCase(lower)] = cutString(url ? cleanUrl(value) : value, 1024);
+    const url = URL_HEADERS.test(lower) || isUrl(value);
+    out[headerCase(lower)] = cutString(url ? bareUrl(value) : value, 1024);
   }
   // The key rule comes last, so it wins.
   return (normalizeMap(out, options.scrub) as Record<string, string> | undefined) ?? {};
@@ -118,7 +116,7 @@ export function queryData(search: string, scrub: boolean): Record<string, string
   const out: Record<string, string | string[]> = {};
   let count = 0;
   for (const [key, value] of new URLSearchParams(search)) {
-    const text = cutString(value, 1024);
+    const text = scrub && isSensitiveParam(key) ? "[Filtered]" : cutString(value, 1024);
     const before = out[key];
     if (before === undefined) {
       if (count++ >= MAX_QUERY_KEYS) break;
@@ -172,7 +170,7 @@ export function bodyData(
       // The text goes out as it is.
     }
   }
-  if (typeof body === "string" && form) body = Object.fromEntries(new URLSearchParams(body));
+  if (typeof body === "string" && form) body = new URLSearchParams(body);
   // A text has no keys to filter, so one sensitive word hides all of it.
   if (typeof body === "string" && options.scrub && isSensitiveKey(body)) {
     return { body: "[Filtered]" };
@@ -186,24 +184,6 @@ export function traceData(header: string | undefined): Trace | undefined {
     header?.trim().toLowerCase() ?? "",
   );
   return match ? { trace_id: match[1]!, parent_span_id: match[2]! } : undefined;
-}
-
-const parts = (path: string): string[] => path.split("/").filter(Boolean);
-
-// The method and the route template of an Express request, for example
-// "GET /orders/:id". A route with a pattern or a list of paths has no template.
-export function routeName(req: RequestLike): string | undefined {
-  const route = req.route?.path;
-  if (typeof route !== "string") return undefined;
-  let base = req.baseUrl ?? "";
-  // After the router ends, for example in the error middleware, Express clears
-  // baseUrl. The start of the URL is then the path of the router.
-  if (!base && !/[*?+(){}]/.test(route)) {
-    const path = parts((req.originalUrl ?? "").split(/[?#]/)[0]!);
-    const count = path.length - parts(route).length;
-    if (count > 0) base = `/${path.slice(0, count).join("/")}`;
-  }
-  return `${(req.method ?? "GET").toUpperCase()} ${base + (base && route === "/" ? "" : route)}`;
 }
 
 // The fields that an event after the response needs, with no body. The scope
@@ -220,6 +200,7 @@ export function slimRequest(req: RequestLike, options: RequestOptions): RequestL
     url: req.url,
     originalUrl: req.originalUrl,
     route: req.route,
+    app: req.app,
     baseUrl: req.baseUrl,
     headers,
     protocol: req.protocol ?? (req.socket?.encrypted ? "https" : "http"),

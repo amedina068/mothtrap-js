@@ -88,7 +88,7 @@ createRoot(document.getElementById('root')).render(
 
 The package has the `"use client"` directive. Thus a server component, for example a `layout.jsx`, can render `ErrorBoundary` with no file of your own. Next.js cannot send a function from a server component to a client component. So give `fallback` a node there, not a function.
 
-Start the SDK in `instrumentation-client.js`, at the root of the project:
+With Next.js 15.3 or later, start the SDK in `instrumentation-client.js`. Put the file at the root of the project, or in `src` if you have this folder:
 
 ```js
 import { init } from '@mothtrap/react'
@@ -96,10 +96,69 @@ import { init } from '@mothtrap/react'
 init({
   url: process.env.NEXT_PUBLIC_MOTHTRAP_URL,
   key: process.env.NEXT_PUBLIC_MOTHTRAP_BROWSER_KEY,
+  release: process.env.NEXT_PUBLIC_RELEASE,
 })
 ```
 
-The package sends the errors of the browser only. It does not send the errors of the Next.js server.
+An older version does not read this file. There, call `init` in a client component, and render the component in the root layout, before `children`:
+
+```jsx
+// app/mothtrap.jsx
+'use client'
+import { init } from '@mothtrap/react'
+
+init({
+  url: process.env.NEXT_PUBLIC_MOTHTRAP_URL,
+  key: process.env.NEXT_PUBLIC_MOTHTRAP_BROWSER_KEY,
+  release: process.env.NEXT_PUBLIC_RELEASE,
+})
+
+export function Mothtrap() {
+  return null
+}
+```
+
+Next.js catches a render error and shows `error.js` or `global-error.js`. So send the error from these two files:
+
+```jsx
+// app/error.js
+'use client'
+import { captureException } from '@mothtrap/react'
+import { useEffect } from 'react'
+
+export default function ErrorPage({ error }) {
+  useEffect(() => {
+    captureException(error)
+  }, [error])
+  return <p>Something went wrong.</p>
+}
+```
+
+`app/global-error.js` replaces the root layout, so it also gives `<html>` and `<body>`:
+
+```jsx
+// app/global-error.js
+'use client'
+import { captureException } from '@mothtrap/react'
+import { useEffect } from 'react'
+
+export default function GlobalError({ error }) {
+  useEffect(() => {
+    captureException(error)
+  }, [error])
+  return (
+    <html lang="en">
+      <body>
+        <p>Something went wrong.</p>
+      </body>
+    </html>
+  )
+}
+```
+
+The package sends the errors of the browser only. It does not send the errors of the Next.js server. In production, Next.js hides the message of an error of a server component. Then the event has only the general text of Next.js.
+
+To see your source in the frames, read ["Source maps of Next.js"](#source-maps-of-nextjs).
 
 ## init
 
@@ -229,14 +288,48 @@ import { captureException, setUser } from '@mothtrap/react'
 
 ## Source maps
 
-Without a source map, the frames of a minified bundle have short names and one long line. To see your source in Mothtrap:
+Without a source map, the frames of a minified bundle have short names and one long line. To see your source in Mothtrap, set `release` in the options and upload the maps before the deploy. The upload needs Mothtrap v0.6.0 or later. ["Source maps"](https://github.com/amedina068/mothtrap-js/tree/main/browser#source-maps) of `@mothtrap/browser` has the steps and the commands.
 
-1. Set `release` in the options. Use the same text for the upload, for example the git SHA.
-2. Set `build.sourcemap` to `'hidden'` in `vite.config.js`, then build.
-3. Before the deploy, upload the `.map` files with an API token that has the ability `releases:write`. For a Laravel app, the folder is `public/build/assets` and the prefix is `~/build/assets/`.
-4. Delete the `.map` files, so that the deploy does not make your source public.
+### Source maps of Next.js
 
-["Source maps"](https://github.com/amedina068/mothtrap-js/tree/main/browser#source-maps) of `@mothtrap/browser` has the commands.
+First do step 1 of ["Source maps"](https://github.com/amedina068/mothtrap-js/tree/main/browser#source-maps). It gives the token. The `init` example of ["Next.js"](#nextjs) reads the release from `NEXT_PUBLIC_RELEASE`.
+
+1. Turn on the maps of the browser files:
+
+   ```js
+   // next.config.mjs
+   export default { productionBrowserSourceMaps: true }
+   ```
+
+2. Build, upload the maps and delete them. Replace `1` with the id of the project:
+
+   ```sh
+   set -e
+   export RELEASE="$(git rev-parse HEAD)"
+   export MOTHTRAP_URL=https://errors.example.com
+   NEXT_PUBLIC_RELEASE="$RELEASE" npx next build
+   cd .next/static/chunks
+   grep -rl '^//# sourceMappingURL=' --include='*.js' . | sed 's|^\./||' | while read -r script; do
+     name="${script##*/}"
+     folder="${script%"$name"}"
+     map="$(sed -n 's|^//# sourceMappingURL=||p' "$script" | tail -n 1)"
+     # The browser asks for app/orders/%5Bid%5D, not for app/orders/[id].
+     path="$(printf %s "$folder" | sed 's/\[/%5B/g; s/\]/%5D/g; s/@/%40/g')"
+     curl -sS --fail-with-body -X POST "$MOTHTRAP_URL/api/v1/projects/1/source-maps" \
+       -H "Authorization: Bearer $MOTHTRAP_TOKEN" \
+       -F "release=$RELEASE" \
+       -F "url_prefix=~/_next/static/chunks/$path" \
+       -F "files[]=@\"$folder$map\";filename=$name.map" || exit 1
+   done
+   cd -
+   find .next/static -name '*.map' -delete
+   ```
+
+3. Deploy. The maps are not in the deploy, so your source is not public.
+
+Do not use the CLI of Mothtrap for these maps. With Turbopack, a map does not have the name of its script, and the server finds a map by the name of the script. The commands above give each map the name of its script.
+
+If you use `basePath` or `assetPrefix`, put its path before `/_next` in `url_prefix`.
 
 ## When Mothtrap is down
 

@@ -11,7 +11,7 @@ import {
 } from "@mothtrap/core";
 import { cleanUrl, instrument, isWrapper } from "./breadcrumbs";
 import { BrowserTransport } from "./transport";
-import type { Options } from "./types";
+import type { BreadcrumbOptions, Options } from "./types";
 import { SDK_VERSION } from "./version";
 
 /** A server key is a secret: mts_, or rbs_ from a server older than Mothtrap v0.5.0. */
@@ -79,7 +79,7 @@ export class Client extends BaseClient<Options> {
       this.cleanups.push(
         instrument(
           (crumb) => this.addBreadcrumb(crumb),
-          breadcrumbs === true ? {} : (breadcrumbs ?? {}),
+          { ...(breadcrumbs as BreadcrumbOptions) },
           (url) => url.startsWith(own) && url.includes("/api/ingest/"),
           this.options.scrub !== false,
         ),
@@ -122,9 +122,8 @@ export class Client extends BaseClient<Options> {
   // so that allowUrls and denyUrls look at the code of the app.
   protected override prepare(exceptions: ExceptionValue[]): void {
     for (const exception of exceptions) {
-      if (exception.frames) {
-        exception.frames = exception.frames.filter((frame) => !isWrapper(frame));
-      }
+      const { frames } = exception;
+      if (frames) exception.frames = frames.filter((frame) => !isWrapper(frame));
     }
   }
 

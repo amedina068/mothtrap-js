@@ -10,7 +10,7 @@ All notable changes to `@mothtrap/react` are in this file. The format is based o
 
 ### Changed
 
-- The changes of `@mothtrap/browser`: `maxEventsPerPage` is a limit for one hour, and the events have no frame of the SDK. Read its changelog.
+- The changes of `@mothtrap/browser`: `maxEventsPerPage` is a limit for one hour, the events have no frame of the SDK, and `scrub` filters more keys. If `beforeSend` or `beforeBreadcrumb` returns a promise, the value is lost. Read its changelog.
 
 ### Fixed
 

@@ -18,19 +18,15 @@ export function init(options: Options): Client | undefined {
   // Only a web worker and a service worker have this function. A server has no line.
   const worker = "importScripts" in globalThis;
   if (options?.enabled === false || !(page || worker)) return undefined;
-  if (!page) {
-    console.warn(
-      "[mothtrap] The SDK does not run in a worker. It sends nothing from this worker. Send its errors to the page, and call captureException there.",
+  if (!page || !options?.url || !options.key) {
+    console.error(
+      page
+        ? "[mothtrap] The SDK has no URL or no key, so it sends nothing. Set the url and key options."
+        : "[mothtrap] The SDK does not run in a worker, so it sends nothing. Send the errors to the page.",
     );
     return undefined;
   }
   try {
-    if (!options?.url || !options.key) {
-      console.error(
-        "[mothtrap] The SDK has no URL or no key. It sends nothing. Set the url and key options.",
-      );
-      return undefined;
-    }
     if (current) void current.close(0);
     current = new Client(options);
     current.install();

@@ -286,7 +286,9 @@ describe("refusals", () => {
     }
     expect(sent).toHaveLength(2);
     expect(error.mock.calls).toEqual([
-      [`[mothtrap] The server refused an event (${text}). The SDK dropped it.`],
+      [
+        `[mothtrap] The server refused an event (${text}), so the event is lost. The README has the fix for each code.`,
+      ],
     ]);
   });
 

@@ -7,18 +7,19 @@ All notable changes to `@rustybar/browser` are in this file. The format is based
 ### Added
 
 - `breadcrumbs: false` turns off all the automatic breadcrumbs. Before, it had no effect.
-- One log line when the server refuses an event, with the status and the code. Before, the event was lost with no line.
+- One log line when the server refuses an event, with the status and the code. The README has the fix for each code. Before, the event was lost with no line.
 - One log line when `init` runs in a worker. The SDK does not run there.
 - One log line when `init` has no `url` or no `key`. Before, the line was a `TypeError` of the SDK.
-- The README tells how to upload source maps.
+- The README tells how to upload source maps, and how to send the errors of a worker from the page.
 
 ### Changed
 
 - `maxEventsPerPage` is a limit for one hour, not for the life of the page. At the limit, the SDK writes one line. Before, a page that stayed open sent nothing more after 100 events, with no line.
 - A thrown value that is not an `Error` has a more useful text. An `Event` gives its type and the URL of its target, and the error that it holds is a linked error. A `Response` or an `XMLHttpRequest` gives its status and its URL. These URLs have no query string. The titles of these issues change, so Mothtrap makes new issues for them.
-- A `Map`, a `Set`, a `Headers`, a `FormData` or a `URLSearchParams` in extra, contexts or breadcrumb data keeps its entries, and the scrub filters its keys. Before, it became `{}`.
-- If `beforeSend` or `beforeBreadcrumb` returns a promise, the SDK writes one line and sends the value of before the hook. Before, it sent an event with no data.
-- The build is 0.91 KiB larger (gzip). Its budget is now 11 KiB.
+- A `Map`, a `Set`, a `Headers`, a `FormData` or a `URLSearchParams` in extra, contexts or breadcrumb data keeps its entries, and the scrub filters its keys. A URL in a `Headers` has no query string. Before, it became `{}`.
+- If `beforeSend` or `beforeBreadcrumb` returns a promise or something that is not an event or a breadcrumb, the SDK writes one line, and the value is lost. The SDK does not send the value of before the hook, because the hook can be the code that removes personal data. Before, the SDK sent an event with no data.
+- `scrub` filters more keys: `pass`, `passphrase`, `cc_number`, `cvc`, `otp`, `pin`, `signature` and `encryption_key`, and more forms of `card_number`. With `breadcrumbs: { urlQuery: true }`, it also filters the parameter `code` of a URL.
+- The build is 1.05 KiB larger (gzip). Its budget is now 11 KiB.
 
 ### Fixed
 

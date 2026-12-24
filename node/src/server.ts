@@ -61,18 +61,6 @@ export function watchRequests(enter: Enter): () => void {
   ]);
 }
 
-// Calls found() with the method and the route template of each request that
-// Fastify 5 gives to a handler. Fastify 4 has no such channel.
-export function watchRoutes(found: (request: RequestLike, route: string) => void): () => void {
-  return listen("tracing:fastify.request.handler:start", (message) => {
-    const { request, route } = message as {
-      request: { method: string; raw: RequestLike };
-      route: { url: string };
-    };
-    found(request.raw, `${request.method} ${route.url}`);
-  });
-}
-
 // Calls mark(false) when the process listens for connections, and mark(true) when it
 // gets one. It uses no AsyncLocalStorage, so it is safe on each version of Node.
 export function watchServers(mark: (connected: boolean) => void): () => void {

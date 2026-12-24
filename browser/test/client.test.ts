@@ -174,29 +174,71 @@ describe("captureException", () => {
     expect(() => client.captureException(new Error("x"))).not.toThrow();
     expect(client.captureException(new Error("y"))).toBeUndefined();
     expect(error.mock.calls).toEqual([
-      ["[mothtrap] captureException failed, and the event is lost: Error: bug in beforeSend"],
+      ["[mothtrap] captureException failed, so the event is lost: Error: bug in beforeSend"],
     ]);
     error.mockRestore();
   });
 
-  test("a hook that returns a promise does not replace the event, and gives one line", async () => {
+  // The hook can be the code that removes personal data.
+  test("an async beforeSend loses the event, with one line", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const { client, sent } = makeClient({
       beforeSend: (async () => {
         throw new Error("rejected");
       }) as never,
-      beforeBreadcrumb: (async (crumb: object) => crumb) as never,
+    });
+    expect(client.captureException(new Error("one"))).toBeUndefined();
+    expect(client.captureMessage("two")).toBeUndefined();
+    expect(await sentEvents(client, sent)).toEqual([]);
+    expect(error.mock.calls).toEqual([
+      [
+        "[mothtrap] beforeSend returned a promise, so the event is lost. It must return the event or null, not a promise.",
+      ],
+    ]);
+  });
+
+  test.each([true, "text", {}, []])(
+    "a beforeSend that returns %j loses the event, with one line",
+    async (value) => {
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      const { client, sent } = makeClient({ beforeSend: () => value as never });
+      client.captureException(new Error("one"));
+      client.captureMessage("two");
+      expect(await sentEvents(client, sent)).toEqual([]);
+      expect(error.mock.calls).toEqual([
+        [
+          "[mothtrap] beforeSend returned no event, so the event is lost. It must return the event or null, not a promise.",
+        ],
+      ]);
+    },
+  );
+
+  test.each([null, undefined])("a hook that returns %s writes no line", async (nothing) => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { client, sent } = makeClient({
+      beforeSend: () => nothing,
+      beforeBreadcrumb: () => nothing,
     });
     client.addBreadcrumb({ message: "crumb" });
     client.captureException(new Error("one"));
-    client.captureException(new Error("two"));
-    const events = await sentEvents(client, sent);
-    expect(events.map((event) => event.exceptions?.[0]?.message)).toEqual(["one", "two"]);
-    expect(events[0]!.breadcrumbs?.[0]?.message).toBe("crumb");
-    expect(error.mock.calls.map(([line]) => line)).toEqual([
-      expect.stringContaining("beforeBreadcrumb returned a promise"),
-      expect.stringContaining("beforeSend returned a promise"),
-    ]);
+    expect(await sentEvents(client, sent)).toEqual([]);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["a promise", async (crumb: object) => crumb, "returned a promise"],
+    ["a text", () => "text", "returned no breadcrumb"],
+    ["a list", () => [], "returned no breadcrumb"],
+  ])("a beforeBreadcrumb that returns %s loses the breadcrumb", async (_, hook, line) => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { client, sent } = makeClient({ beforeBreadcrumb: hook as never });
+    client.addBreadcrumb({ message: "one" });
+    client.addBreadcrumb({ message: "two" });
+    client.captureException(new Error("sent"));
+    const [event] = await sentEvents(client, sent);
+    expect(event!.exceptions?.[0]?.message).toBe("sent");
+    expect(event!.breadcrumbs ?? []).toEqual([]);
+    expect(error.mock.calls).toEqual([[expect.stringContaining(`beforeBreadcrumb ${line}`)]]);
   });
 });
 
@@ -251,7 +293,7 @@ describe("a bad value never throws into the app", () => {
     expect(lines).toHaveLength(4);
     for (const [line] of lines) {
       expect(line).toBe(
-        "[mothtrap] The SDK has no URL or no key. It sends nothing. Set the url and key options.",
+        "[mothtrap] The SDK has no URL or no key, so it sends nothing. Set the url and key options.",
       );
     }
   });

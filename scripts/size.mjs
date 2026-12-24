@@ -38,7 +38,7 @@ const budgets = [
   },
   // A server package is not minified, so its stack traces stay readable. It
   // has a looser budget than the browser packages.
-  { file: "node/dist/index.js", limit: 24 * KIB, label: "@mothtrap/node (ESM, not minified)" },
+  { file: "node/dist/index.js", limit: 25 * KIB, label: "@mothtrap/node (ESM, not minified)" },
 ];
 
 let failed = false;

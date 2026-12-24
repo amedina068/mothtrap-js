@@ -526,7 +526,9 @@ export class Transport {
     const item = list.find((one) => one?.status === "rejected");
     if (!item && status < 400) return;
     const reason = safeText(item?.error?.code ?? (code || "no code"));
-    this.options.log(`The server refused an event (${status} ${reason}). The SDK dropped it.`);
+    this.options.log(
+      `The server refused an event (${status} ${reason}), so the event is lost. The README has the fix for each code.`,
+    );
   }
 
   /** Writes one line for a rate limit. A retry with the same wait writes no line. */

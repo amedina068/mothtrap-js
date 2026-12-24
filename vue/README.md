@@ -101,8 +101,8 @@ The component name comes from `name`, then from the name of `<script setup>`, th
 | Option | Default | Effect |
 |---|---|---|
 | `attachProps` | `false` | Sends the props of the component in `contexts.framework.props`. The values of sensitive keys become `[Filtered]`. See the caution below. |
-| `logErrors` | `true` | Logs the error to the console when the app had no `errorHandler`. With `router`, it also logs the errors of the navigation. |
-| `router` | none | The router of vue-router. See "vue-router". |
+| `logErrors` | `true` | Logs the error to the console when the app had no `errorHandler`. With `router`, it also logs the errors of the navigation. `false` turns off both. |
+| `router` | none | The router of vue-router, the result of `createRouter()`. With another object, the plugin writes one line and continues without it. See "vue-router". |
 
 CAUTION: Do not set `attachProps: true` if the props of a component can hold personal data. The scrub filters keys by name only, for example `password` or `token`. With Inertia, the props of a page often hold the user: the email, the phone number and the address. These values go to Mothtrap as they are.
 
@@ -122,7 +122,13 @@ app.mount('#app')
 - A redirect, and a navigation that a guard stops or that a newer navigation replaces, is not an error. The SDK does not send it.
 - The transaction is the path template of the page, for example `/orders/:id`. It has no value of the user.
 - Your own `router.onError` handlers continue to work. If a handler also calls `captureException`, the event arrives one time. The handler that runs first gives the event its `mechanism` and its contexts.
-- vue-router logs an error to the console only when it has no `onError` handler. The plugin adds a handler, so the plugin logs the error in its place. If your own handler logs it too, set `logErrors: false`.
+- vue-router logs an error to the console only when it has no `onError` handler. The plugin adds a handler, so the plugin logs the error in its place.
+- If your own `onError` handler also logs the error, the console shows it two times. To prevent this, set `logErrors: false`. This option also turns off the log of the errors of components. To keep that log, set your own handler before `app.use`:
+
+  ```js
+  app.config.errorHandler = (error) => console.error(error)
+  app.use(createMothtrap({ url: 'https://errors.example.com', key: 'mtp_...', router, logErrors: false }))
+  ```
 
 With Inertia, do not use this option. Use the Inertia helper.
 
@@ -152,14 +158,7 @@ import { captureException } from '@mothtrap/vue'
 
 ## Source maps
 
-Without a source map, the frames of a minified bundle have short names and one long line. To see your source in Mothtrap:
-
-1. Set `release` in the options. Use the same text for the upload, for example the git SHA.
-2. Set `build.sourcemap` to `'hidden'` in `vite.config.js`, then build.
-3. Before the deploy, upload the `.map` files with an API token that has the ability `releases:write`. For a Laravel app, the folder is `public/build/assets` and the prefix is `~/build/assets/`.
-4. Delete the `.map` files, so that the deploy does not make your source public.
-
-["Source maps"](https://github.com/amedina068/mothtrap-js/tree/main/browser#source-maps) of `@mothtrap/browser` has the commands.
+Without a source map, the frames of a minified bundle have short names and one long line. To see your source in Mothtrap, set `release` in the options and upload the maps before the deploy. The upload needs Mothtrap v0.6.0 or later. ["Source maps"](https://github.com/amedina068/mothtrap-js/tree/main/browser#source-maps) of `@mothtrap/browser` has the steps and the commands.
 
 ## When Mothtrap is down
 

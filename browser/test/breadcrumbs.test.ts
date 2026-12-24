@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, inject, test, vi } from "vitest";
-import { selector } from "../src/breadcrumbs";
+import { isWrapper, selector } from "../src/breadcrumbs";
+import { parseStack } from "../src/index";
 import { makeClient, sentEvents } from "./helpers";
 
 let close: (() => Promise<unknown>) | undefined;
@@ -436,6 +437,18 @@ describe("the wrappers of other code", () => {
 });
 
 describe("the frames of the SDK", () => {
+  test.each([
+    ["Chrome", "    at window.mothtrapWrapper (https://a.example/m.js:2:9)", true],
+    ["Chrome, strict", "    at mothtrapWrapper (https://a.example/m.js:2:9)", true],
+    ["Chrome, history", "    at History.mothtrapWrapper [as pushState] (https://a/m.js:2:9)", true],
+    ["Firefox", "mothtrapWrapper@https://a.example/m.js:2:9", true],
+    ["Safari", "mothtrapWrapper@https://a.example/m.js:2:9", true],
+    ["a function of the app", "    at mothtrapWrapperTest (https://a.example/m.js:2:9)", false],
+  ])("the stack text of a wrapper: %s", (_, line, wrapper) => {
+    const [frame] = parseStack(`Error: x\n${line}`);
+    expect(isWrapper(frame!)).toBe(wrapper);
+  });
+
   test("a wrapper has no frame in an event, and the URL filters look at the app", async () => {
     const native = globalThis.fetch;
     const push = history.pushState;
