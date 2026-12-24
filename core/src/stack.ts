@@ -1,4 +1,5 @@
 import { BROWSER } from "./runtime";
+import { cleanText } from "./secrets";
 import {
   hasProxy,
   type KeyRule,
@@ -89,10 +90,14 @@ export function attempt<T>(read: () => T): T | undefined {
   }
 }
 
-/** The type and the message of a thrown value. The SDK makes the type when the value is not an error. */
+/**
+ * The type and the message of a thrown value. The SDK makes the type when the value is not an
+ * error. With `clean`, the message has no secret. Only Node does it.
+ */
 export function titleOf(
   value: unknown,
   rule?: KeyRule,
+  clean?: boolean,
 ): { type: string; message: string; synthetic?: boolean } {
   if (
     attempt(
@@ -102,12 +107,16 @@ export function titleOf(
     )
   ) {
     const error = value as Error;
+    let message = attempt(() => String(error.message ?? "")) ?? "[Unreadable]";
+    if (!BROWSER && clean) message = cleanText(message, rule);
     return {
       type: cut(safeText(attempt(() => error.name || error.constructor?.name) || "Error"), 256),
-      message: cut(attempt(() => String(error.message ?? "")) ?? "[Unreadable]", 8192),
+      message: cut(message, 8192),
     };
   }
-  const message = cut(`Non-Error value: ${cut(textOf(value, rule), 1024)}`, 8192);
+  let text = textOf(value, rule);
+  if (!BROWSER && clean) text = cleanText(text, rule);
+  const message = cut(`Non-Error value: ${cut(text, 1024)}`, 8192);
   return { type: "Error", message, synthetic: true };
 }
 
@@ -144,7 +153,8 @@ export function errorFields(
       )
         out[key] = value;
     }
-    const visible = (key: string) => (PRIVATE_FIELDS.test(words(key)) ? 3 : rule(key));
+    const visible = (key: string, param?: boolean) =>
+      PRIVATE_FIELDS.test(words(key)) ? 3 : rule(key, param);
     return normalizeMap(out, visible, "auto", !BROWSER && rule !== sendAll);
   } catch {
     // A hostile field never costs the event.
@@ -175,7 +185,7 @@ export function toExceptions(
     seen.add(value);
     const id = out.length;
     link.exception_id = id;
-    const { synthetic, ...title } = titleOf(value, rule);
+    const { synthetic, ...title } = titleOf(value, rule, true);
     if (synthetic) {
       const frames = parseStack(id ? "" : place);
       out.push({

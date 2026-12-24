@@ -3,8 +3,8 @@
 // app. Only Node before 24 has no channel for the console.
 
 import { Console } from "node:console";
+import { webcrypto } from "node:crypto";
 import type { ClientRequest, IncomingMessage } from "node:http";
-import { Writable } from "node:stream";
 import { types } from "node:util";
 import {
   type Breadcrumb,
@@ -18,6 +18,7 @@ import {
 import { all, listen } from "./server";
 
 runtime.isProxy = types.isProxy;
+runtime.crypto = webcrypto as Crypto;
 
 let channels: boolean | undefined;
 
@@ -28,7 +29,11 @@ function hasConsoleChannels(): boolean {
     const stop = listen("console.debug", () => {
       channels = true;
     });
-    new Console(new Writable({ write: (_chunk, _encoding, done) => done() })).debug();
+    try {
+      // It publishes, then it throws, because the object has no stream. A call that writes
+      // compiles the code of the console, and then a full stack can stop stderr.
+      Console.prototype.debug.call({} as Console);
+    } catch {}
     stop();
   }
   return channels;
@@ -37,10 +42,12 @@ function hasConsoleChannels(): boolean {
 // The free calls that a breadcrumb needs. See needStack().
 const STACK = 500;
 
-// Calls add() before each of these console methods writes its line.
-export function watchConsole(
+// Calls add() before each of these console methods writes its line. A line with no scope
+// costs almost nothing.
+export function watchConsole<S extends object>(
   methods: ConsoleLevel[],
-  add: (method: ConsoleLevel, args: unknown[]) => void,
+  scopeNow: () => S | undefined,
+  add: (method: ConsoleLevel, args: unknown[], scope: S) => void,
 ): () => void {
   // A value of the app can log again while the SDK reads it.
   let reading = false;
@@ -48,9 +55,12 @@ export function watchConsole(
     if (reading) return;
     reading = true;
     try {
-      // The app can log a stack overflow that it caught.
-      needStack(STACK);
-      add(method, args);
+      const scope = scopeNow();
+      if (scope) {
+        // The app can log a stack overflow that it caught.
+        needStack(STACK);
+        add(method, args, scope);
+      }
     } catch {
       // A breadcrumb never breaks the console.
     }

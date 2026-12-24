@@ -276,6 +276,29 @@ describe("a name at a depth of the user", () => {
       }
     },
   );
+  test.each([
+    ...["contact_name", "customerName", "emergency-contact-name", "team_lead_name", "ownerNames"],
+  ])("%s needs sendUserName", async (key) => {
+    expect(await send({ [key]: "Ana" })).toEqual({ id: 1 });
+    expect(await send({ [key]: "Ana" }, { sendUserName: true })).toEqual({
+      ...{ id: 1, data: { [key]: "Ana" } },
+    });
+  });
+  test.each(["primaryEmailValue", "email_1_text", "backup_email_raw"])(
+    "%s needs sendUserEmail",
+    async (key) => {
+      expect(await send({ [key]: "a@b.c" })).toEqual({ id: 1 });
+      expect((await send({ [key]: "a@b.c" }, { sendUserEmail: true }))?.data).toEqual({
+        [key]: "a@b.c",
+      });
+    },
+  );
+  test("the name of a group and a fact about an email address stay", async () => {
+    const names = { company_name: "ACME", planName: "pro", billing_team_name: "Core" };
+    const facts = { email_verified: true, emailVerifiedAt: "x", email_count: 1, voicemail: true };
+    const data = { ...names, ...facts, rename: true, namespace: "a" };
+    expect(await send(data)).toEqual({ id: 1, data });
+  });
   test("only the direct parent counts, and only the key name stays", async () => {
     const owner = { name: "Ana", email: "a@b.c", ip: "1.2.3.4", size: 2 };
     const team = { owner, name: "Core", first_name: "Ana", email: "a@b.c", phone: "555" };

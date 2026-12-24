@@ -7,4 +7,6 @@ declare const MOTHTRAP_BROWSER: boolean | undefined;
 export const BROWSER: boolean = typeof MOTHTRAP_BROWSER !== "undefined";
 
 /** The functions of the runtime. The Node SDK sets them, because this package imports no Node module. */
-export const runtime: { isProxy: (value: unknown) => boolean } = { isProxy: () => false };
+export const runtime: { isProxy: (value: unknown) => boolean; crypto?: Crypto } = {
+  isProxy: () => false,
+};

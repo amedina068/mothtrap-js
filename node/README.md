@@ -425,7 +425,7 @@ The transaction is the method and the route of the request (see "The transaction
 
 `setUser` can have other fields, for example `plan`. They go into `user.data`, also with these rules:
 
-- An email address, a name of a person or an IP address needs its option: `sendUserEmail`, `sendUserName` or `sendUserIp`. Examples are `work_email`, `first_name` and `last_login_ip`. This applies at each depth, for example to `profile.name`. The `name` of a team, a plan, a company, an organization, a tenant, a role, a group, a project, a store or a shop goes out.
+- An email address, a name of a person or an IP address needs its option: `sendUserEmail`, `sendUserName` or `sendUserIp`. Examples are `work_email`, `customerName` and `last_login_ip`. This applies at each depth, for example to `profile.name`. The `name` of a team, a plan, a company, an organization, a tenant, a role, a group, a project, a store or a shop goes out, also as `company_name`.
 - A phone number, an address, a birth date and a sensitive key become `[Filtered]`, also with `scrub: false`. To send one, put its name in `scrubAllow`.
 - An object in `data` that you write yourself does not have these two rules.
 
@@ -452,6 +452,9 @@ The SDK sends little personal data by default:
 - A header value that is a URL or a path has no query string, no fragment and no user info, for example `Referer`, `Location` and `X-Original-URI`.
 - With `scrub`, a body that is only text becomes `[Filtered]` when it contains a sensitive word, for example `password`. This applies to `text/*` and to a JSON body that does not parse. In each other body, the card numbers and the tokens with a known form become `[Filtered]`. A body with a private key becomes `[Filtered]`.
 - With `scrub`, these values become `[Filtered]`: the value of a sensitive key in the query, the body, extra, contexts, `user.data` and breadcrumb data, and a bearer token, a Mothtrap key, a JSON Web Token or a URL password in the source lines. The parameters `code` and `key` of a query are also `[Filtered]`, because they can be a login code and an API key.
+- `scrub` also reads the text of an error, of a message and of a console breadcrumb. There, a token with a known form, a card number and the password of a URL become `[Filtered]`. The value after a sensitive key also becomes `[Filtered]`.
+- `scrub` finds a key in JSON, also in JSON inside JSON, and in `password=x`, `password: x`, `X-Api-Key: x` and `{ password: 'x' }`. The values `none`, `null`, `true` and `false` stay.
+- A secret with no key and no known form goes out, for example `the password is x`. To remove it, use `beforeSend`.
 - No environment variables, no local variables and no frame arguments.
 
 The server also applies its PII rules to each event.
@@ -466,8 +469,8 @@ The server also applies its PII rules to each event.
 - The request data in the scope of a request: the method, the URL, the query, the headers of the allow list and the body by the body policy.
 - Breadcrumbs: console warnings and errors, and the outgoing requests of `node:http`, `node:https` and `fetch`. Each breadcrumb goes to the scope of the code that made the call: a request or `withScope`. A call with no scope makes no breadcrumb, also in a script, a worker thread or a cron job. Else the data of one job goes into the events of the next job. When the scope is full, the oldest automatic breadcrumb goes out first. The requests of the SDK make no breadcrumb.
 - A request breadcrumb has the method, the URL, the status and the time until the headers of the answer. The URL has no user info, no query string and no fragment. With each value of `scrub`, a part of the path that looks like a key or an email address becomes `[Filtered]`.
-- A console breadcrumb has the arguments as text, at most 1,024 characters. The SDK runs no getter and no `Proxy` of the app for it. A `Proxy` becomes `[Proxy]`. With `scrub`, the sensitive keys of an object, and a token, a card number or a sensitive URL parameter in the text, become `[Filtered]`. Another secret in a text goes out. To remove it, use `beforeBreadcrumb`, or set `breadcrumbs: { console: false }`.
-- Node 24 and later publish the console calls. On Node 22, the SDK wraps `console.warn` and `console.error`, and `close` removes the wrapper.
+- A console breadcrumb has the arguments as text, at most 1,024 characters. The SDK runs no getter and no `Proxy` of the app for it. A `Proxy` becomes `[Proxy]`. With `scrub`, the sensitive keys of an object become `[Filtered]`, and the rules for a text apply (see "Privacy defaults"). To remove another secret, use `beforeBreadcrumb`, or set `breadcrumbs: { console: false }`.
+- Node 24 and later publish the console calls. On Node 18, 20 and 22, the SDK wraps `console.warn` and `console.error`, and `close` removes the wrapper.
 - `trace.trace_id` and `trace.parent_span_id` from the W3C `traceparent` header of the request.
 
 ## How the SDK sends

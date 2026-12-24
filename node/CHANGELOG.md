@@ -8,6 +8,8 @@ All notable changes to `@mothtrap/node` are in this file. The format is based on
 
 - `init` sets `Error.stackTraceLimit` to 20, if its value is a smaller number. The events have more frames, so Mothtrap can make new issues for some errors. To keep the old limit, set `stackTraceLimit: false`.
 - The events have automatic breadcrumbs: `console.warn`, `console.error` and the outgoing requests of `node:http`, `node:https` and `fetch`. They exist only inside a request or `withScope`, so a script, a worker thread or a cron job with no `withScope` has none. They never take the place of a breadcrumb of the app. To turn them off, set `breadcrumbs: false`.
+- CAUTION: The text of each `console.warn` and `console.error` in a request now goes to Mothtrap as a breadcrumb. `scrub` filters the tokens with a known form, the card numbers and the values of the sensitive keys. It finds these keys in objects and in text, for example `"password":"x"`, `password=x` and `password: x`. Another secret in the text goes out. To send no console text, set `breadcrumbs: { console: false }`.
+- `scrub` applies the same rules to the text of an error and of a message. If a text has such a value, its issue has a new title, so Mothtrap can make a new issue. `ignoreErrors` reads the text before `scrub`.
 - `scrub` does not filter these usual names any more: `author` (also with an ending, for example `authors` or `authority`), `boarding_pass`, and `token` or `session` before `count`, `limit`, `lifetime`, `minutes` or `seconds`.
 - `scrub` filters more names: `passcode`, `access_code`, `otp_code`, `pin_code`, `security_code`, `verification_code`, `recovery_code`, `license_key`, `credential`, `jwt`, `bearer`, `dsn`, `sid`, `sessid`, `sig`, `clave` and `contrasena`. In a URL, it also filters `key`.
 - If a pattern of an option is not valid, the SDK writes one line at the start and ignores this pattern.
@@ -33,7 +35,8 @@ All notable changes to `@mothtrap/node` are in this file. The format is based on
 - An Express event has no transaction when one router has two mount paths that match the URL. Before, `use("/v1", sub).use("/:t", sub)` could give the wrong template.
 - An event of more than 1 MiB first loses the data that the SDK adds by itself, and then `extra`. Before, it lost `extra` first.
 - With `requestBody`, a card number, a token with a known form and a private key in a body become `[Filtered]`.
-- A UUID in a text is never filtered as a card number.
+- A UUID, or a number that starts with `20`, for example a compact date, is never filtered as a card number.
+- The SDK sends an event also when Node has no source of random numbers. Then the id of the event is weaker.
 - `close()` works also after the app makes `Error` frozen.
 - A log line of the SDK cannot start itself again, when the console of the app captures an event.
 

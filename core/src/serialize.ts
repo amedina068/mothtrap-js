@@ -85,12 +85,9 @@ export function keyRule(allow?: string[]): KeyRule {
   };
 }
 
-const defaultRule = keyRule();
+export const defaultRule: KeyRule = keyRule();
 
 export const isSensitiveKey = (key: string): boolean => defaultRule(key) === 1;
-
-/** The same for a parameter of a URL. */
-export const isSensitiveParam = (key: string): boolean => defaultRule(key, true) === 1;
 
 export function cutString(value: string, max: number = MAX_STRING): string {
   return value.length > max ? `${value.slice(0, max - 3)}...` : value;
@@ -214,7 +211,7 @@ function walk(value: unknown, depth: number, state: State): unknown {
 function take(value: string, state: State): string {
   // The rest of a long text does not go out, so a scrub of it only takes time.
   const text = cutString(
-    !BROWSER && state.guard ? hideSecrets(value.slice(0, 8 * MAX_STRING)) : value,
+    !BROWSER && state.guard ? hideSecrets(value.slice(0, 8 * MAX_STRING), state.rule) : value,
   );
   state.chars -= text.length;
   return text;

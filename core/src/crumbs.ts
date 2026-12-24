@@ -27,27 +27,34 @@ export function consoleMethods(option: unknown = ["warn", "error"]): ConsoleLeve
   );
 }
 
-const clean = (text: string, guard: boolean): string =>
-  cutString(!BROWSER && guard ? hideSecrets(text) : text);
+// The values of a format, for example console.error("password=%s", value). Then the rules see
+// the key and its value together.
+const FORMAT = /%%|%[sdifjoO]/g;
 
 /** The breadcrumb of one console call. In Node, it runs no code of the app. */
 export function consoleCrumb(method: ConsoleLevel, args: unknown[], rule: KeyRule): Breadcrumb {
   const guard = !BROWSER && rule !== sendAll;
-  let message = "";
-  for (const arg of args.slice(0, 20)) {
-    if (message.length > MAX_MESSAGE) break;
+  const clean = (text: string) => cutString(!BROWSER && guard ? hideSecrets(text, rule) : text);
+  const list = args.slice(0, 20);
+  const read = (arg: unknown): string => {
     const text =
       errorText(arg, "auto")?.join(": ") ?? textOf(arg, rule, "auto", guard, MAX_MESSAGE);
     // The rules for the values read a text before the cut. Else they miss a secret at the cut.
-    const long = !BROWSER && text.length > MAX_MESSAGE;
-    message += (message && " ") + (long ? clean(text.slice(0, MAX_READ), guard) : text);
-  }
-  return {
-    type: "debug",
-    category: "console",
-    level: LEVELS[method],
-    message: clean(message, guard),
+    return !BROWSER && text.length > MAX_MESSAGE ? clean(text.slice(0, MAX_READ)) : text;
   };
+  if (!BROWSER && list.length > 1 && typeof list[0] === "string") {
+    const [format] = list.splice(0, 1) as [string];
+    const text = format
+      .slice(0, MAX_READ)
+      .replace(FORMAT, (sign) => (sign === "%%" || !list.length ? sign : read(list.shift())));
+    list.unshift(text);
+  }
+  let message = "";
+  for (const arg of list) {
+    if (message.length > MAX_MESSAGE) break;
+    message += (message && " ") + read(arg);
+  }
+  return { type: "debug", category: "console", level: LEVELS[method], message: clean(message) };
 }
 
 /** The breadcrumb of one HTTP request. A request with no answer has no status. */

@@ -260,10 +260,11 @@ export class NodeClient extends BaseClient<NodeOptions> {
     if (breadcrumbs === false) return;
     const { console: methods, http } = Object(breadcrumbs) as NodeBreadcrumbOptions;
     this.cleanups.push(
-      watchConsole(consoleMethods(methods), (method, args) => {
-        const scope = this.crumbScope();
-        if (scope) this.record(consoleCrumb(method, args, this.rule), scope, true);
-      }),
+      watchConsole(
+        consoleMethods(methods),
+        () => this.crumbScope(),
+        (method, args, scope) => this.record(consoleCrumb(method, args, this.rule), scope, true),
+      ),
     );
     if (http !== false) {
       this.cleanups.push(

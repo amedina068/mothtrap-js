@@ -381,6 +381,19 @@ describe("the behavior of Node does not change", () => {
 });
 
 // On Node 20 and 22, a native function that fails on a full stack stops the process.
+test("an app that logs a stack overflow as its first line keeps its stderr", async () => {
+  // The start of the SDK must not compile the code of the console.
+  const app = `
+    const dive = () => { try { dive(); } catch (error) { console.error("caught", error.message); } };
+    dive();
+    setTimeout(() => { process.stderr.write("the last line"); process.exit(0); }, 10);`;
+  for (const options of [null, "globalHandlers: false"]) {
+    const { code, stderr } = await run(`stderr-${options === null}`, app, options);
+    expect(code).toBe(0);
+    expect(stderr).toMatch(/the last line$/);
+  }
+});
+
 test.each([
   ["a line", 'console.error("caught", error.message, { a: [error] });'],
   ["a request", 'http.get("http://127.0.0.1:9/").on("error", () => {});'],

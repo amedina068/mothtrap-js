@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 import { urlToHttpOptions } from "node:url";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { safeUrl, watchHttp } from "../src/breadcrumbs";
+import { safeUrl, watchConsole, watchHttp } from "../src/breadcrumbs";
 import * as Mothtrap from "../src/index";
 import { findServer } from "../src/server";
 import type { MothtrapEvent, NodeOptions } from "../src/types";
@@ -264,6 +264,84 @@ describe("the outgoing requests", () => {
 const job = <T>(run: () => Promise<T>) => Mothtrap.withScope(run);
 
 describe("the console", () => {
+  test("a line with no scope reads no value", () => {
+    // Node changes the list of values after the call.
+    const calls: unknown[] = [];
+    const add = (...[method, args, scope]: [string, unknown[], object]) =>
+      void calls.push([method, [...args], scope]);
+    const stop = watchConsole(["error"], () => undefined, add);
+    closers.push(stop);
+    console.error("a", { b: 1 });
+    expect(calls).toEqual([]);
+    stop();
+    const scope = {};
+    closers.push(watchConsole(["error"], () => scope, add));
+    console.error("a", 1);
+    expect(calls).toEqual([["error", ["a", 1], scope]]);
+  });
+
+  test("the search for the channels writes nothing and leaves the console as before", () => {
+    const write = vi.mocked(process.stderr.write);
+    const out = vi.mocked(process.stdout.write);
+    write.mockClear();
+    out.mockClear();
+    start();
+    console.error("after");
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(out).not.toHaveBeenCalled();
+  });
+
+  test("a sensitive key in a text: the console, a message and an error", async () => {
+    const sent = start({ contextLines: 0 });
+    const body = JSON.stringify({ email: "a", password: "hunter2" });
+    Mothtrap.withScope(() => {
+      console.error("login failed", body);
+      console.error("password:", "hunter2");
+      Mothtrap.captureException(new Error(`bad ${body}`, { cause: "X-Api-Key: hunter2" }));
+      Mothtrap.captureMessage(`bad ${body}`);
+      Mothtrap.captureMessage("password={value} for {user}", "error", {
+        params: { value: "hunter2", user: "bob" },
+      });
+    });
+    const all = await events(sent);
+    expect(JSON.stringify(all)).not.toContain("hunter2");
+    const clean = 'bad {"email":"a","password":"[Filtered]"}';
+    expect(all[0]?.exceptions?.map((item) => item.message)).toEqual([
+      clean,
+      "Non-Error value: X-Api-Key: [Filtered]",
+    ]);
+    expect(all[1]?.message).toEqual({ formatted: clean });
+    expect(all[2]?.message).toEqual({
+      formatted: "password=[Filtered] for bob",
+      template: "password={value} for {user}",
+      params: ["[Filtered]", "bob"],
+    });
+  });
+
+  test("a parameter of a URL in a field of an error", async () => {
+    const sent = start();
+    const code = "https://a.test/cb?code=hunter2&a=1";
+    Mothtrap.captureException(Object.assign(new Error("x"), { code }));
+    const [event] = await events(sent);
+    expect(event?.contexts?.exception).toEqual({
+      code: "https://a.test/cb?code=[Filtered]&a=1",
+    });
+  });
+
+  test("ignoreErrors reads the text of the app, and scrub: false and scrubAllow keep it", async () => {
+    const text = "token=abc failed";
+    const ignored = start({ ignoreErrors: ["token=abc"] });
+    Mothtrap.captureException(new Error(text));
+    expect(await events(ignored)).toEqual([]);
+    for (const options of [{ scrub: false }, { scrubAllow: ["token"] }]) {
+      const sent = start(options);
+      Mothtrap.captureException(new Error(text));
+      Mothtrap.captureMessage(text);
+      const [first, second] = await events(sent);
+      expect([first?.exceptions?.[0]?.message, second?.message?.formatted]).toEqual([text, text]);
+    }
+  });
+
   test("warn and error by default, with the scrub", async () => {
     const sent = start();
     const [warn, error, ...others] = await job(async () => {

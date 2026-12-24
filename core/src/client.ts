@@ -1,6 +1,7 @@
 import { hideKey } from "./key";
 import { BROWSER } from "./runtime";
 import { newScope, type Scope } from "./scope";
+import { cleanText, MAX_CLEAN } from "./secrets";
 import {
   byteLength,
   cutString,
@@ -72,6 +73,38 @@ const CONTACT =
 /** The last word of a parent whose name is not the name of a person, for example current_team. */
 const GROUP =
   /(^|_)(team|plan|compan(y|ie)|organi[sz]ation|tenant|role|group|project|store|shop)s?$/m;
+
+/** An email address with a word after it, for example primaryEmailValue. A fact about it stays. */
+const EMAIL_PART =
+  /(^|_)e_?mails?_(?!.{0,40}(verified|confirmed|valid|enabled|status|count|sent|at|on|id|type|domain|opt_?(in|out)|notifications?|preferences?|frequency)$)/m;
+
+/** The option of one more field of a person, for example customerName, but not companyName. */
+function otherOption(name: string): "sendUserEmail" | "sendUserName" | undefined {
+  if (EMAIL_PART.test(name)) return "sendUserEmail";
+  const before = /^(.+)_names?_?\d*$/m.exec(name)?.[1];
+  return before && !GROUP.test(before) ? "sendUserName" : undefined;
+}
+
+/** Replaces the secrets in the texts of a message, and in its values. */
+function cleanMessage(
+  body: NonNullable<MothtrapEvent["message"]>,
+  formatted: string,
+  template: string,
+  values: unknown[],
+  rule: KeyRule,
+): void {
+  const clean = cleanText(formatted, rule);
+  body.formatted = cutString(clean, 8192);
+  if (!body.params) return;
+  body.template = cutString(cleanText(template, rule), 8192);
+  // The value of "password={value}" is not in the clean text.
+  const before = formatted.slice(0, MAX_CLEAN);
+  const safe = values.map((value) => {
+    const part = textOf(value, rule);
+    return before.includes(part) && !clean.includes(part) ? "[Filtered]" : value;
+  });
+  body.params = normalize(safe, rule, false, true) as unknown[];
+}
 
 /** Removes the fields that are undefined or an empty object. */
 export function compact<T extends object>(value: T): T {
@@ -445,6 +478,7 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
       body.template = cutString(text, 8192);
       body.params = normalize(values) as unknown[];
     }
+    if (!BROWSER && this.rule !== sendAll) cleanMessage(body, formatted, text, values, this.rule);
     return body;
   }
 
@@ -563,9 +597,18 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
 
   // For a private field of the user: true when the app did not set its option.
   private hidden(field: string): boolean | undefined {
-    const match = PRIVATE_USER.exec(words(field));
-    if (!match) return undefined;
-    const option = match[1] ? "sendUserEmail" : match[2] ? "sendUserIp" : "sendUserName";
+    const name = words(field);
+    const match = PRIVATE_USER.exec(name);
+    const option = match
+      ? match[1]
+        ? "sendUserEmail"
+        : match[2]
+          ? "sendUserIp"
+          : "sendUserName"
+      : BROWSER
+        ? undefined
+        : otherOption(name);
+    if (!option) return undefined;
     if (this.options[option]) return false;
     if (!this.logged.has(option)) {
       this.logged.add(option);
