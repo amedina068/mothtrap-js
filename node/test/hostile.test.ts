@@ -41,6 +41,8 @@ async function expectSafe(error: unknown): Promise<ExceptionValue[]> {
 const change = (error: Error, fields: object) => Object.assign(error, fields);
 const later = (message: string, next: (old: string) => string) => {
   const error = new Error(message);
+  // The test runner writes the stack at the first read. V8 writes it at the throw.
+  expect(error.stack).toContain(message);
   error.message = next(error.message);
   return error;
 };
@@ -104,7 +106,7 @@ describe("a message with the form of a frame", () => {
       change(new Error("x"), { stack: `zz${at()}` }),
       change(new Error("x"), { stack: `Error: x\n    at a (/a.js:1:1)\nCaused by: y${at()}` }),
     ]) {
-      const [exception] = await sent(error);
+      const [exception] = await sent(error, { projectRoot: here });
       expect(exception!.frames!.length).toBeGreaterThan(0);
       expect(JSON.stringify(exception!.frames)).not.toContain("context");
     }
