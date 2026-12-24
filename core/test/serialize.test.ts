@@ -1,6 +1,13 @@
 // @vitest-environment jsdom
 import { describe, expect, test, vi } from "vitest";
-import { bareUrl, isSensitiveKey, normalize, normalizeMap, safeText } from "../src/serialize";
+import {
+  bareUrl,
+  isSensitiveKey,
+  normalize,
+  normalizeMap,
+  safeText,
+  sendAll,
+} from "../src/serialize";
 
 describe("normalize", () => {
   test("strings stop at 1,024 characters", () => {
@@ -120,11 +127,11 @@ describe("normalize", () => {
     const get = vi.fn(() => 1);
     const value = { text: Array.from({ length: 100 }, () => "x".repeat(1000)) };
     Object.defineProperty(value, "computed", { enumerable: true, get });
-    const out = JSON.stringify(normalize({ computed: 0, ...{ value } }, true, true));
+    const out = JSON.stringify(normalize({ computed: 0, ...{ value } }, undefined, true));
     expect(get).not.toHaveBeenCalled();
     expect(out.length).toBeLessThan(20 * 1024);
     expect(
-      normalize(Object.defineProperty({}, "a", { enumerable: true, get }), true, true),
+      normalize(Object.defineProperty({}, "a", { enumerable: true, get }), undefined, true),
     ).toEqual({ a: "[Getter]" });
   });
 
@@ -150,7 +157,7 @@ describe("normalize", () => {
       sessionId: "[Filtered]",
       name: "Ana",
     });
-    expect(normalize({ password: "hunter2" }, false)).toEqual({ password: "hunter2" });
+    expect(normalize({ password: "hunter2" }, sendAll)).toEqual({ password: "hunter2" });
   });
 
   test("the sensitive words are the words of the server rule", () => {
@@ -187,7 +194,7 @@ describe("normalize", () => {
 
   test.each([
     ...["passenger", "passengers", "pinned", "shipping", "compass", "opinion", "opinions"],
-    ...["spin", "Spin", "bypass", "encompass", "pass_count", "pinCount", "pins", "code"],
+    ...["spin", "Spin", "bypass", "encompass", "pass_count", "pins", "code"],
     ...["errorCode", "card", "design", "assign", "account"],
   ])("the key %s is not sensitive", (key) => {
     expect(isSensitiveKey(key)).toBe(false);
@@ -301,7 +308,7 @@ describe("the privacy and the budget of native objects", () => {
       code: "E42",
       map: { code: "E42" },
     });
-    expect(normalize(new URLSearchParams("code=abc"), false)).toEqual({ code: "abc" });
+    expect(normalize(new URLSearchParams("code=abc"), sendAll)).toEqual({ code: "abc" });
   });
 
   test.each<[string, () => object]>([

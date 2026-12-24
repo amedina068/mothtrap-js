@@ -20,9 +20,7 @@ export function init(options: Options): Client | undefined {
   if (options?.enabled === false || !(page || worker)) return undefined;
   if (!page || !options?.url || !options.key) {
     console.error(
-      page
-        ? "[mothtrap] The SDK has no URL or no key, so it sends nothing. Set the url and key options."
-        : "[mothtrap] The SDK does not run in a worker, so it sends nothing. Send the errors to the page.",
+      `[mothtrap] The SDK sends nothing${page ? ", because it has no URL or no key. Set the url and key options." : " in a worker. Send the errors to the page."}`,
     );
     return undefined;
   }

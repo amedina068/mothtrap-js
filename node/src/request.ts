@@ -6,12 +6,12 @@ import type { IncomingHttpHeaders } from "node:http";
 import {
   bareUrl,
   cutString,
-  isSensitiveKey,
-  isSensitiveParam,
   isUrl,
+  type KeyRule,
   normalize,
   normalizeMap,
   type RequestData,
+  scrubbed,
   type Trace,
 } from "@mothtrap/core";
 import type { RequestBodyPolicy } from "./types";
@@ -62,7 +62,7 @@ export interface RequestOptions {
   requestBody: RequestBodyPolicy;
   requestHeaders: string[];
   sendUserIp: boolean;
-  scrub: boolean;
+  rule: KeyRule;
 }
 
 export interface CollectedRequest {
@@ -108,15 +108,15 @@ export function filterHeaders(
     out[headerCase(lower)] = cutString(url ? bareUrl(value) : value, 1024);
   }
   // The key rule comes last, so it wins.
-  return (normalizeMap(out, options.scrub) as Record<string, string> | undefined) ?? {};
+  return (normalizeMap(out, options.rule) as Record<string, string> | undefined) ?? {};
 }
 
 // The query as an object. A repeated key gives a list.
-export function queryData(search: string, scrub: boolean): Record<string, string | string[]> {
+export function queryData(search: string, rule: KeyRule): Record<string, string | string[]> {
   const out: Record<string, string | string[]> = {};
   let count = 0;
   for (const [key, value] of new URLSearchParams(search)) {
-    const text = scrub && isSensitiveParam(key) ? "[Filtered]" : cutString(value, 1024);
+    const text = cutString(scrubbed(rule, key, value, true), 1024);
     const before = out[key];
     if (before === undefined) {
       if (count++ >= MAX_QUERY_KEYS) break;
@@ -127,7 +127,7 @@ export function queryData(search: string, scrub: boolean): Record<string, string
       out[key] = [before, text];
     }
   }
-  return (normalizeMap(out, scrub) as Record<string, string | string[]> | undefined) ?? {};
+  return (normalizeMap(out, rule) as Record<string, string | string[]> | undefined) ?? {};
 }
 
 function byteSize(value: unknown): number {
@@ -172,10 +172,9 @@ export function bodyData(
   }
   if (typeof body === "string" && form) body = new URLSearchParams(body);
   // A text has no keys to filter, so one sensitive word hides all of it.
-  if (typeof body === "string" && options.scrub && isSensitiveKey(body)) {
-    return { body: "[Filtered]" };
-  }
-  return { body: normalize(body, options.scrub) };
+  const verdict = typeof body === "string" ? options.rule(body) : 0;
+  if (verdict === 1) return { body: "[Filtered]" };
+  return { body: normalize(body, options.rule, false, verdict === 2) };
 }
 
 // Reads the W3C traceparent header into the trace object of the event.
@@ -221,7 +220,7 @@ export function collectRequest(req: RequestLike, options: RequestOptions): Colle
     // No query string and no fragment: they can hold tokens.
     url: cutString(`${scheme}://${host}${path || "/"}`, 2048),
   };
-  const query = queryData(search, options.scrub);
+  const query = queryData(search, options.rule);
   if (Object.keys(query).length > 0) request.query = query;
   const headers = filterHeaders(req.headers, options);
   if (Object.keys(headers).length > 0) request.headers = headers;

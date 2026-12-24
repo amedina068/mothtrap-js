@@ -4,6 +4,10 @@ All notable changes to `@mothtrap/react` are in this file. The format is based o
 
 ## [Unreleased]
 
+### Changed
+
+- The changes of `@mothtrap/browser`. The most important one: the SDK drops the usual noise by default (`ResizeObserver loop`, `Script error.` with no file, and errors of browser extensions). To send these errors as before, set `defaultIgnores: false`. Read its changelog.
+
 ## [0.6.0] - 2026-12-24
 
 ### Added

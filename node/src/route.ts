@@ -13,6 +13,9 @@ interface Mount {
   used: string;
 }
 
+/** The most layers that one search reads. */
+const MAX_LAYERS = 20_000;
+
 const parts = (path: string): string[] => path.split("/").filter(Boolean);
 const join = (list: string[]): string => list.map((part) => `/${part}`).join("");
 
@@ -63,8 +66,18 @@ function holds(layers: any, route: unknown, seen = new Set()): boolean {
   return layers.some((layer) => layer.route === route || holds(layer.handle?.stack, route, seen));
 }
 
-function find(layers: any[], route: unknown, path: string): Mount | undefined | null {
+// The mount of the route. Null when it is not certain: a router can have two
+// mount paths that match the URL, and Express does not tell which one it used.
+function find(
+  layers: any[],
+  route: unknown,
+  path: string,
+  budget: { layers: number },
+): Mount | undefined | null {
+  let found: Mount | undefined;
   for (const layer of layers) {
+    // A router can contain itself.
+    if (--budget.layers < 0) return null;
     const inner = layer.handle?.stack;
     if (layer.route !== route && !Array.isArray(inner)) continue;
     const mount = matchLayer(layer, path);
@@ -73,17 +86,20 @@ function find(layers: any[], route: unknown, path: string): Mount | undefined | 
       if (holds([layer], route)) return null;
       continue;
     }
-    if (layer.route === route) return { name: "", used: "" };
-    const below = find(inner, route, path.slice(mount.used.length) || "/");
-    if (below === null) return null;
-    if (below) {
-      return {
-        name: join(parts(mount.name)) + below.name,
-        used: join(parts(mount.used)) + below.used,
+    let next: Mount | undefined | null = { name: "", used: "" };
+    if (layer.route !== route) {
+      next = find(inner, route, path.slice(mount.used.length) || "/", budget);
+      if (next === null) return null;
+      if (!next) continue;
+      next = {
+        name: join(parts(mount.name)) + next.name,
+        used: join(parts(mount.used)) + next.used,
       };
     }
+    if (found && (found.name !== next.name || found.used !== next.used)) return null;
+    found = next;
   }
-  return undefined;
+  return found;
 }
 
 // For example "GET /shops/:shop/orders/:id", or undefined when it is not certain.
@@ -100,7 +116,9 @@ export function routeName(req: RequestLike): string | undefined {
     // An app with two mount paths tells only the last one.
     if (parts(above).some((part, at) => part[0] !== ":" && part !== start[at])) return undefined;
     // app.router throws in Express 4.
-    const mount = find((app._router ?? app.router).stack, route, join(path) || "/");
+    const mount = find((app._router ?? app.router).stack, route, join(path) || "/", {
+      layers: MAX_LAYERS,
+    });
     // baseUrl is another path when the route is not the one that runs now, and
     // when a router holds the app.
     if (!mount || !(join(start) + mount.used).startsWith(req.baseUrl ?? "")) return undefined;

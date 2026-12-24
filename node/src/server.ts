@@ -73,17 +73,19 @@ export function watchServers(mark: (connected: boolean) => void): () => void {
   ]);
 }
 
-const all = (cleanups: (() => void)[]) => () => {
-  for (const cleanup of cleanups) cleanup();
-};
+export const all =
+  (cleanups: (() => void)[]): (() => void) =>
+  () => {
+    for (const cleanup of cleanups) cleanup();
+  };
 
-function listen(name: string, run: (message: unknown) => void): () => void {
+export function listen(name: string, run: (message: unknown) => void): () => void {
   // An error in a listener of a channel stops the process.
   const listener = (message: unknown) => {
     try {
       run(message);
     } catch {
-      // The request has no scope of its own.
+      // The request has no scope of its own, or a breadcrumb is lost.
     }
   };
   // The channel has no strong reference in some versions of Node.

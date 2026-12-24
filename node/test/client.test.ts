@@ -214,7 +214,7 @@ describe("the scope and the privacy defaults", () => {
   });
 
   test("debug logs each capture and each dropped event", async () => {
-    const debug = vi.spyOn(console, "debug").mockImplementation(() => {});
+    const debug = vi.spyOn(console, "log").mockImplementation(() => {});
     const { client, sent } = makeClient({ debug: true, sampleRate: 1 });
     client.captureMessage("seen");
     client.captureException(thrown("x"), { level: "error" });
@@ -239,11 +239,11 @@ describe("debug names the cause of a drop", () => {
       0,
       /a full queue \(maxQueueSize or maxQueueBytes\)\.$/,
     ],
-    ["a filter", { ignoreErrors: ["second"] }, [], 1, /ignoreErrors, sampleRate, beforeSend/],
+    ["a filter", { ignoreErrors: ["second"] }, [], 1, /The cause is ignoreErrors\.$/],
   ];
   test.each(cases)("%s", async (_name, options, replies, flushes, line) => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    const debug = vi.spyOn(console, "debug").mockImplementation(() => {});
+    const debug = vi.spyOn(console, "log").mockImplementation(() => {});
     const { client } = makeClient({ debug: true, ...options }, replies as never);
     client.captureMessage("first");
     if (flushes) await client.flush(5000);
@@ -255,11 +255,11 @@ describe("debug names the cause of a drop", () => {
   });
 
   test("a closed client", async () => {
-    const debug = vi.spyOn(console, "debug").mockImplementation(() => {});
+    const debug = vi.spyOn(console, "log").mockImplementation(() => {});
     const { client } = makeClient({ debug: true });
     await client.close(0);
     client.captureException(new Error("x"));
-    expect(String(debug.mock.calls[0]![0])).toContain("the client is off or closed.");
+    expect(String(debug.mock.calls[0]![0])).toContain("The cause is close().");
   });
 });
 

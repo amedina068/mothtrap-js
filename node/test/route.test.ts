@@ -100,6 +100,43 @@ describe.each(["express", "express4"])("the transaction with %s", (name) => {
     ]);
   });
 
+  test("a router with two mount paths that match gives no name", async () => {
+    const build = (express: any) => {
+      const sub = express.Router().get("/x", fail);
+      return express().use("/v1", sub).use("/:t", sub);
+    };
+    expect(await run(build, "/v1/x", "/ana/x")).toEqual([undefined, "GET /:t/x"]);
+    await Mothtrap.close(0);
+    // The first mount calls next(), so the second one runs.
+    const later = (express: any) => {
+      let count = 0;
+      const sub = express.Router().get("/x", (req: any, _res: unknown, next: () => void) => {
+        if (++count % 2) next();
+        else fail(req);
+      });
+      return express().use("/v1", sub).use("/:t", sub);
+    };
+    expect(await run(later, "/v1/x")).toEqual([undefined]);
+    await Mothtrap.close(0);
+    // The same path two times is one template.
+    const twice = (express: any) => {
+      const sub = express.Router().get("/x", fail);
+      return express().use("/v1", sub).use("/v1", sub);
+    };
+    expect(await run(twice, "/v1/x")).toEqual(["GET /v1/x"]);
+  });
+
+  test("routers that contain the others take a short time", async () => {
+    const build = (express: any) => {
+      let sub = express.Router().get("/x", fail);
+      for (let n = 0; n < 24; n++) sub = express.Router().use("/", sub).use("/", sub);
+      return express().use(sub);
+    };
+    const start = performance.now();
+    expect(await run(build, "/x")).toEqual([undefined]);
+    expect(performance.now() - start).toBeLessThan(2000);
+  });
+
   test("an app in an app", async () => {
     const build = (express: any) => {
       const sub = express();

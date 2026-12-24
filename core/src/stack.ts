@@ -1,11 +1,12 @@
-import { normalize, safeText, tagOf } from "./serialize";
+import { BROWSER } from "./runtime";
+import { type KeyRule, normalizeMap, safeText, sendAll, tagOf, textOf } from "./serialize";
 import type { ExceptionValue, Frame, Mechanism } from "./types";
 
 const MAX_FRAMES = 250;
 const MAX_CHAIN = 10;
 
 function cut(value: string, max: number): string {
-  return value.length > max ? value.slice(0, max) : value;
+  return value.slice(0, max);
 }
 
 /** Parses "url:line:column" at the end of a location. */
@@ -62,29 +63,13 @@ function parseLine(raw: string): Frame | undefined {
 /** Parses a V8, SpiderMonkey or JavaScriptCore stack. The result is newest first. */
 export function parseStack(stack: unknown): Frame[] {
   if (typeof stack !== "string") return [];
-  const frames: Frame[] = [];
-  for (const raw of stack.split("\n")) {
-    const trimmed = raw.trim();
-    if (!trimmed.startsWith("at ") && !trimmed.includes("@")) continue;
-    const frame = parseLine(trimmed);
-    if (frame) frames.push(frame);
-  }
+  const frames = stack.split("\n").map(parseLine).filter(Boolean) as Frame[];
   // Keep the 200 newest and the 50 oldest, as the server does.
   return frames.length > MAX_FRAMES ? [...frames.slice(0, 200), ...frames.slice(-50)] : frames;
 }
 
-/** A value that is not an Error, as text. normalize() cuts it before the encode. */
-function describe(value: unknown, scrub: boolean): string {
-  try {
-    const normal = typeof value === "string" ? value : normalize(value, scrub);
-    return cut(String(typeof normal === "string" ? normal : JSON.stringify(normal)), 1024);
-  } catch {
-    return "[Unserializable]";
-  }
-}
-
 /** The value, or undefined when a getter or a Proxy of the app throws. */
-function attempt<T>(read: () => T): T | undefined {
+export function attempt<T>(read: () => T): T | undefined {
   try {
     return read();
   } catch (error) {
@@ -94,14 +79,75 @@ function attempt<T>(read: () => T): T | undefined {
   }
 }
 
+/** The type and the message of a thrown value. The SDK makes the type when the value is not an error. */
+export function titleOf(
+  value: unknown,
+  rule?: KeyRule,
+): { type: string; message: string; synthetic?: boolean } {
+  if (
+    attempt(
+      () =>
+        value instanceof Error ||
+        (value && typeof value === "object" && "stack" in value && "message" in value),
+    )
+  ) {
+    const error = value as Error;
+    return {
+      type: cut(safeText(attempt(() => error.name || error.constructor?.name) || "Error"), 256),
+      message: cut(attempt(() => String(error.message ?? "")) ?? "[Unreadable]", 8192),
+    };
+  }
+  const message = cut(`Non-Error value: ${cut(textOf(value, rule), 1024)}`, 8192);
+  return { type: "Error", message, synthetic: true };
+}
+
+const SAFE_FIELDS = ["code", "errno", "syscall", "status", "statusCode"];
+/** The fields that the event has in another place. */
+const KNOWN_FIELDS = /^(name|message|stack|cause|errors)$/;
+/** The fields that hold a request, an answer or a part of one. They never go out, at each depth. */
+const PRIVATE_FIELDS = /^[_$]*(config|req(uest)?|res(ponse)?|(raw_?)?(headers|body))$/i;
+
+/**
+ * The own fields of an error for the context "exception": a short safe list,
+ * or all of them. It runs no accessor of the app.
+ */
+export function errorFields(
+  error: unknown,
+  all: boolean | undefined,
+  rule: KeyRule,
+): Record<string, unknown> | undefined {
+  return attempt(() => {
+    const out: Record<string, unknown> = {};
+    // A text has the fields 0, 1, 2 and so on.
+    if (typeof error !== "object") return undefined;
+    for (const key of all ? Object.keys(error as object).slice(0, 100) : SAFE_FIELDS) {
+      const value = Object.getOwnPropertyDescriptor(error, key)?.value;
+      if (
+        all
+          ? !KNOWN_FIELDS.test(key)
+          : /^[nb]/.test(typeof value) || (typeof value === "string" && value.length <= 64)
+      )
+        out[key] = value;
+    }
+    const visible = (key: string) => (PRIVATE_FIELDS.test(key) ? 3 : rule(key));
+    return normalizeMap(out, visible, true, !BROWSER && rule !== sendAll);
+  });
+}
+
 /**
  * The exception and its linked exceptions (PROTOCOL.md, section 10, "Linked
  * exceptions and exception groups"). The walk is depth first: the exception,
  * then each member of an AggregateError, then the cause. With more than one
  * exception, each one has an `exception_id`, and each linked exception has
- * the type `chained`, a `parent_id` and a `source`.
+ * the type `chained`, a `parent_id` and a `source`. `place` is a stack for a
+ * value that has none.
  */
-export function toExceptions(error: unknown, mechanism: Mechanism, scrub = true): ExceptionValue[] {
+export function toExceptions(
+  error: unknown,
+  mechanism: Mechanism,
+  rule?: KeyRule,
+  place?: string,
+): ExceptionValue[] {
   const out: ExceptionValue[] = [];
   const seen = new Set<unknown>();
   const walk = (value: unknown, link: Mechanism): void => {
@@ -111,18 +157,13 @@ export function toExceptions(error: unknown, mechanism: Mechanism, scrub = true)
     seen.add(value);
     const id = out.length;
     link.exception_id = id;
-    if (
-      empty ||
-      !attempt(
-        () =>
-          value instanceof Error ||
-          (typeof value === "object" && "stack" in value && "message" in value),
-      )
-    ) {
+    const { synthetic, ...title } = titleOf(value, rule);
+    if (synthetic) {
+      const frames = parseStack(id ? "" : place);
       out.push({
-        type: "Error",
-        message: cut(`Non-Error value: ${describe(value, scrub)}`, 8192),
-        mechanism: { ...link, synthetic: true },
+        ...title,
+        mechanism: { ...link, synthetic },
+        ...(frames.length ? { frames } : {}),
       });
       // An ErrorEvent and a PromiseRejectionEvent hold the real error.
       attempt(() => {
@@ -138,8 +179,7 @@ export function toExceptions(error: unknown, mechanism: Mechanism, scrub = true)
     const group = typeof AggregateError === "function" && err instanceof AggregateError;
     if (group) link.is_exception_group = true;
     out.push({
-      type: cut(safeText(attempt(() => err.name || err.constructor?.name) || "Error"), 256),
-      message: cut(attempt(() => String(err.message ?? "")) ?? "[Unreadable]", 8192),
+      ...title,
       mechanism: link,
       frames: parseStack(attempt(() => err.stack)),
     });

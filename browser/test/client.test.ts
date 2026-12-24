@@ -78,7 +78,7 @@ describe("captureException", () => {
     expect(await sentEvents(client, sent)).toHaveLength(3);
     expect(error.mock.calls).toEqual([
       [
-        "[mothtrap] The page sent 3 events in one hour (maxEventsPerPage). The SDK drops the new events until the hour ends.",
+        "[mothtrap] The page sent 3 events in one hour (maxEventsPerPage). The SDK drops the events until the hour ends.",
       ],
     ]);
     vi.spyOn(performance, "now").mockReturnValue(start + 61 * 60_000);
@@ -174,7 +174,7 @@ describe("captureException", () => {
     expect(() => client.captureException(new Error("x"))).not.toThrow();
     expect(client.captureException(new Error("y"))).toBeUndefined();
     expect(error.mock.calls).toEqual([
-      ["[mothtrap] captureException failed, so the event is lost: Error: bug in beforeSend"],
+      ["[mothtrap] captureException failed: Error: bug in beforeSend"],
     ]);
     error.mockRestore();
   });
@@ -191,9 +191,7 @@ describe("captureException", () => {
     expect(client.captureMessage("two")).toBeUndefined();
     expect(await sentEvents(client, sent)).toEqual([]);
     expect(error.mock.calls).toEqual([
-      [
-        "[mothtrap] beforeSend returned a promise, so the event is lost. It must return the event or null, not a promise.",
-      ],
+      ["[mothtrap] beforeSend returned a promise, so the event is lost. Return the event or null."],
     ]);
   });
 
@@ -207,7 +205,7 @@ describe("captureException", () => {
       expect(await sentEvents(client, sent)).toEqual([]);
       expect(error.mock.calls).toEqual([
         [
-          "[mothtrap] beforeSend returned no event, so the event is lost. It must return the event or null, not a promise.",
+          "[mothtrap] beforeSend returned no event, so the event is lost. Return the event or null.",
         ],
       ]);
     },
@@ -293,7 +291,7 @@ describe("a bad value never throws into the app", () => {
     expect(lines).toHaveLength(4);
     for (const [line] of lines) {
       expect(line).toBe(
-        "[mothtrap] The SDK has no URL or no key, so it sends nothing. Set the url and key options.",
+        "[mothtrap] The SDK sends nothing, because it has no URL or no key. Set the url and key options.",
       );
     }
   });
@@ -432,9 +430,7 @@ describe("scope and user", () => {
     for (let i = 0; i < 3; i++) client.addBreadcrumb({ message: "private" });
     client.captureMessage("x");
     expect((await sentEvents(client, sent))[0]!.breadcrumbs).toBeUndefined();
-    expect(error.mock.calls).toEqual([
-      ["[mothtrap] addBreadcrumb failed, so the breadcrumb is lost: Error: bug in the hook"],
-    ]);
+    expect(error.mock.calls).toEqual([["[mothtrap] addBreadcrumb failed: Error: bug in the hook"]]);
   });
 
   test("beforeBreadcrumb can drop a breadcrumb", async () => {

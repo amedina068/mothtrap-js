@@ -10,8 +10,8 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const KIB = 1024;
 
 const budgets = [
-  { file: "browser/dist/index.js", limit: 11 * KIB, label: "@mothtrap/browser (ESM)" },
-  { file: "browser/dist/mothtrap.iife.js", limit: 11 * KIB, label: "@mothtrap/browser (IIFE)" },
+  { file: "browser/dist/index.js", limit: 12 * KIB, label: "@mothtrap/browser (ESM)" },
+  { file: "browser/dist/mothtrap.iife.js", limit: 12 * KIB, label: "@mothtrap/browser (IIFE)" },
   {
     file: "vue/dist/index.js",
     limit: 2 * KIB,
@@ -38,7 +38,7 @@ const budgets = [
   },
   // A server package is not minified, so its stack traces stay readable. It
   // has a looser budget than the browser packages.
-  { file: "node/dist/index.js", limit: 25 * KIB, label: "@mothtrap/node (ESM, not minified)" },
+  { file: "node/dist/index.js", limit: 30 * KIB, label: "@mothtrap/node (ESM, not minified)" },
 ];
 
 let failed = false;

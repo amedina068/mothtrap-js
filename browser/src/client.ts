@@ -4,9 +4,7 @@ import {
   compact,
   cutString,
   type ExceptionValue,
-  type Frame,
   keyProblem,
-  matches,
   type RequestData,
 } from "@mothtrap/core";
 import { cleanUrl, instrument, isWrapper } from "./breadcrumbs";
@@ -19,13 +17,15 @@ export function isServerKey(key: unknown): boolean {
   return /^(mts|rbs)_/.test(String(key));
 }
 
+/** The URL of a browser extension. Safari hides the URL of its extensions. */
+const EXTENSION = /^([\w-]+-extension|webkit-masked-url):/;
+
 function browserContext(): Record<string, unknown> | undefined {
   const data = (
     navigator as Navigator & { userAgentData?: { brands?: { brand: string; version: string }[] } }
   ).userAgentData;
-  const brand =
-    data?.brands?.find((entry) => !/not.?a.?brand|chromium/i.test(entry.brand)) ??
-    data?.brands?.find((entry) => !/not.?a.?brand/i.test(entry.brand));
+  const brands = data?.brands?.filter((entry) => !/not.?a.?brand/i.test(entry.brand));
+  const brand = brands?.find((entry) => !/chromium/i.test(entry.brand)) ?? brands?.[0];
   return brand ? { name: brand.brand, version: brand.version } : undefined;
 }
 
@@ -60,12 +60,12 @@ export class Client extends BaseClient<Options> {
     // into the query string and the server logs.
     const problem = keyProblem(options.key);
     if (problem) {
-      this.transport.disabled = true;
+      this.transport.disabled = "the key";
       this.warn(problem);
     } else if (isServerKey(options.key)) {
-      this.transport.disabled = true;
+      this.transport.disabled = "the key";
       this.warn(
-        "The key is a server key (mts_ or rbs_). The SDK sends nothing. Use the browser key (mtp_ or rbp_) in the front end, and rotate the server key.",
+        "The key is a server key (mts_), so the SDK sends nothing. Use the browser key (mtp_), and rotate the server key.",
       );
     }
   }
@@ -73,6 +73,7 @@ export class Client extends BaseClient<Options> {
   /** Installs the global handlers and the breadcrumbs. */
   install(): void {
     if (this.transport.disabled) return;
+    this.raiseStackLimit(50);
     const own = cleanUrl(this.options.url).replace(/\/+$/, "");
     const { breadcrumbs } = this.options;
     if (breadcrumbs !== false) {
@@ -81,40 +82,33 @@ export class Client extends BaseClient<Options> {
           (crumb) => this.addBreadcrumb(crumb),
           { ...(breadcrumbs as BreadcrumbOptions) },
           (url) => url.startsWith(own) && url.includes("/api/ingest/"),
-          this.options.scrub !== false,
+          this.rule,
         ),
       );
     }
+    const on = (target: EventTarget, type: string, handler: (event: any) => void) => {
+      target.addEventListener(type, handler);
+      this.cleanups.push(() => target.removeEventListener(type, handler));
+    };
     if (this.options.globalHandlers !== false) {
-      const onError = (event: ErrorEvent) => {
-        const error =
-          event.error ??
-          Object.assign(new Error(event.message || "Unknown error"), {
-            stack: `Error\n    at ${event.filename || "<anonymous>"}:${event.lineno || 0}:${event.colno || 0}`,
-          });
-        this.captureException(error, { mechanism: { type: "onerror", handled: false } });
-      };
-      const onRejection = (event: PromiseRejectionEvent) => {
-        this.captureException(event.reason, {
+      on(window, "error", ({ error, message, filename, lineno, colno }: ErrorEvent) => {
+        const stack = `Error\n    at ${filename || "<anonymous>"}:${lineno || 0}:${colno || 0}`;
+        this.captureException(
+          error ?? Object.assign(new Error(message || "Unknown error"), { stack }),
+          // A thrown value that is not an Error has no stack of its own.
+          { mechanism: { type: "onerror", handled: false }, stack: filename && stack },
+        );
+      });
+      on(window, "unhandledrejection", ({ reason }: PromiseRejectionEvent) => {
+        this.captureException(reason, {
           mechanism: { type: "onunhandledrejection", handled: false },
         });
-      };
-      addEventListener("error", onError);
-      addEventListener("unhandledrejection", onRejection);
-      this.cleanups.push(() => {
-        removeEventListener("error", onError);
-        removeEventListener("unhandledrejection", onRejection);
       });
     }
     const onHide = () => this.transport.flushQueue(true);
-    const onVisibility = () => {
+    on(window, "pagehide", onHide);
+    on(document, "visibilitychange", () => {
       if (document.visibilityState === "hidden") onHide();
-    };
-    addEventListener("pagehide", onHide);
-    document.addEventListener("visibilitychange", onVisibility);
-    this.cleanups.push(() => {
-      removeEventListener("pagehide", onHide);
-      document.removeEventListener("visibilitychange", onVisibility);
     });
   }
 
@@ -127,10 +121,22 @@ export class Client extends BaseClient<Options> {
     }
   }
 
-  protected override keep(top: Frame | undefined): boolean {
-    const url = top?.abs_path ?? "";
-    if (url && matches(url, this.options.denyUrls)) return false;
-    return !(url && this.options.allowUrls?.length && !matches(url, this.options.allowUrls));
+  protected override filter([error]: ExceptionValue[]): string | undefined {
+    const { allowUrls, defaultIgnores } = this.options;
+    const { message = "", frames = [] } = error as ExceptionValue;
+    // A frame of the browser, for example JSON.parse, has no URL.
+    const url = frames.find(({ abs_path }) => abs_path && abs_path[0] !== "<")?.abs_path;
+    if (
+      defaultIgnores !== false &&
+      (/^ResizeObserver loop/.test(message) ||
+        (!url && /^Script error\.?$/.test(message)) ||
+        // The SDK can run in a page of an extension.
+        (EXTENSION.test(url ?? "") && !EXTENSION.test(location.protocol)))
+    )
+      return "defaultIgnores";
+    if (!url) return undefined;
+    if (this.matches("denyUrls", url)) return "denyUrls";
+    return allowUrls?.length && !this.matches("allowUrls", url) ? "allowUrls" : undefined;
   }
 
   protected override maxEvents(): number {

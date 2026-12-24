@@ -6,7 +6,7 @@
  */
 export function keyProblem(key: unknown): string | undefined {
   return typeof key === "string" && /[^!-~]/.test(key)
-    ? "The key has a space, a line break or another bad character. The SDK sends nothing. Copy the key again."
+    ? "The key has a bad character, so the SDK sends nothing. Copy the key again."
     : undefined;
 }
 

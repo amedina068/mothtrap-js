@@ -25,19 +25,14 @@ const TEXT = "text/plain;charset=UTF-8";
 const KEEPALIVE_BYTES = 30 * 1024;
 const KEEPALIVE_TIMEOUT_MS = 3000;
 
+const FIXES: Record<string, string> = {
+  origin_not_allowed: "Add it to the allowed origins on the Keys page.",
+  unknown_version: "The server is older than v0.4.0.",
+};
+
 function refused(status: number, code: string): string {
-  if (code === "origin_not_allowed") {
-    const origin = globalThis.location?.origin;
-    const page = origin ? `the origin ${origin}` : "the origin of this page";
-    return `The server refused ${page} (${status} ${code}). The SDK sends nothing more. Add this origin to the allowed origins of the browser key on the Keys page of Mothtrap.`;
-  }
-  const fix =
-    code === "server_key_in_browser"
-      ? " Use the browser key (mtp_ or rbp_) in the front end, not the server key."
-      : code === "unknown_version"
-        ? " The server is older than v0.4.0."
-        : " Copy the current browser key from the Keys page of the project.";
-  return `The server refused the key (${status} ${code || "no code"}). The SDK sends nothing more.${fix}`;
+  const what = code === "origin_not_allowed" ? `the origin ${location.origin}` : "the key";
+  return `The server refused ${what} (${status} ${code || "no code"}). The SDK sends nothing more. ${FIXES[code] ?? "Copy the current browser key from the Keys page."}`;
 }
 
 function gzip(body: string): Promise<ArrayBuffer> {
@@ -46,13 +41,14 @@ function gzip(body: string): Promise<ArrayBuffer> {
 }
 
 /**
- * The event as it is, or with fewer breadcrumbs when it is too large. The
+ * The event as it is. When it is too large, it has only the data of the app and
+ * fewer breadcrumbs. The
  * newest breadcrumbs stay, and half of the space stays free for older events.
  * Returns undefined when the event does not fit with no breadcrumbs.
  */
 function fit(item: Item, space: number): Item | undefined {
   if (item.size <= space) return item;
-  const event = JSON.parse(item.json);
+  const event = JSON.parse(item.lighten?.() ?? item.json);
   const all: unknown[] = [].concat(event.breadcrumbs ?? []);
   event.breadcrumbs = [];
   let left = space - byteLength(JSON.stringify(event));
@@ -157,7 +153,7 @@ export class BrowserTransport extends Transport {
     this.away = this.away.filter((item) => !moved.includes(item));
     if (result?.next === "done") return;
     if (this.disabled || this.paused || this.closed) {
-      this.dropped += moved.length;
+      this.lose(moved.length);
       return;
     }
     this.queue.unshift(...moved);

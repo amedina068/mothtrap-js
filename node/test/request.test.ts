@@ -1,11 +1,13 @@
 // The privacy rules of the request data, with no server.
+
+import { keyRule, sendAll } from "@mothtrap/core";
 import { describe, expect, test } from "vitest";
 import { collectRequest, type RequestLike } from "../src/request";
 
 const collect = (request: Partial<RequestLike>, options = {}) =>
   collectRequest(
     { headers: {}, ...request },
-    { requestBody: "always", requestHeaders: [], sendUserIp: false, scrub: true, ...options },
+    { requestBody: "always", requestHeaders: [], sendUserIp: false, rule: keyRule(), ...options },
   ).request;
 
 describe("a body that is a text", () => {
@@ -32,7 +34,7 @@ describe("a body that is a text", () => {
   });
 
   test("scrub: false sends the text as it is", () => {
-    expect(body("text/plain", "password=hunter2", { scrub: false })).toBe("password=hunter2");
+    expect(body("text/plain", "password=hunter2", { rule: sendAll })).toBe("password=hunter2");
   });
 });
 
@@ -42,7 +44,7 @@ describe("a header that holds a URL", () => {
 
   test("it has no query string, no fragment and no user info", () => {
     const url = "https://user:hunter2@shop.example.com/reset?token=hunter2#hunter2";
-    for (const scrub of [true, false]) {
+    for (const rule of [keyRule(), sendAll]) {
       expect(
         headers(
           {
@@ -53,7 +55,7 @@ describe("a header that holds a URL", () => {
             "x-original-url": "/reset?token=hunter2",
             "content-location": "//user:hunter2@shop.example.com/a",
           },
-          { scrub },
+          { rule },
         ),
       ).toEqual({
         Referer: "https://shop.example.com/reset",

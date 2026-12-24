@@ -169,7 +169,7 @@ For Express, the name includes the path of each router above the route, for exam
 - The path of the route is a regular expression or a list of paths, or the path of a router is a regular expression.
 - The path of a router has a parameter, and the app uses Express 5 before 5.3. These versions do not keep the template of the router.
 - In Express 4, the path of a router is a list, or it has text and a parameter in one part, for example `/shop-:id`.
-- One app has two mount paths, and the request uses the first one.
+- One router or one app has two mount paths, and the SDK cannot tell which one the request uses, for example `use("/v1", sub)` and `use("/:version", sub)`.
 - The app of the route is in a router (`router.use(otherApp)`), or an error leaves the app of the route.
 
 To give a name in these cases, call `setTransaction`.
@@ -309,7 +309,7 @@ socket.on("message", (data) => {
 | `captureException(error, context?)` | Sends an error. Returns the event id, or `undefined` when the SDK dropped it. |
 | `captureMessage(text, level?, context?)` | Sends a message. The default level is `info`. |
 | `addBreadcrumb(breadcrumb)` | Adds a breadcrumb: `{ type, category, message, level, data }`. |
-| `setUser(user \| null)` | Sets the user: `{ id, email, username, name, data }`. |
+| `setUser(user \| null)` | Sets the user: `{ id, email, username, name, data }`. Other fields go into `data`. |
 | `setTag(key, value)`, `setTags(tags)` | Sets tags. A tag key has at most 64 characters, a value at most 200. |
 | `setContext(name, object \| null)` | Sets a context, for example `setContext("order", { id: 7 })`. |
 | `setExtra(key, value)` | Sets free-form data. |
@@ -337,6 +337,8 @@ Mothtrap.captureMessage("Order {order} failed", "error", { params: { order: 42 }
 
 ## Options
 
+"Choose what to report" has the options that drop events and that add data.
+
 | Option | Default | Effect |
 |---|---|---|
 | `url` | `MOTHTRAP_URL` | The base URL of the Mothtrap instance. It must start with `https://`. The SDK accepts `http://` only for an internal host (see "HTTPS and internal hosts"). A URL with a user name or a password is not valid. |
@@ -346,10 +348,12 @@ Mothtrap.captureMessage("Order {order} failed", "error", { params: { order: 42 }
 | `dist` | none | The build of the release. |
 | `serverName` | the host name | The `server_name` of the events. `false` sends no `server_name`. |
 | `sampleRate` | `1` | The share of events to send, from 0 to 1. |
+| `tags` | none | Tags for each event, for example `{ region: "mx" }`. A tag of the scope or of a capture wins. |
 | `beforeSend` | none | `(event, hint) => event \| null`. Changes or drops each event. `hint.originalException` is the error. See "The hooks". |
 | `beforeBreadcrumb` | none | `(breadcrumb) => breadcrumb \| null`. Changes or drops each breadcrumb. See "The hooks". |
-| `ignoreErrors` | `[]` | Strings or patterns. The SDK drops an error when `"Type: message"` contains the string or matches the pattern. |
 | `maxBreadcrumbs` | `50` | The breadcrumbs that each scope keeps. The maximum is 100. |
+| `breadcrumbs` | all on | `false` turns off all the automatic breadcrumbs. As an alternative, give `{ console, http }`. `console` is `true`, `false` or a list of methods. The default list is `["warn", "error"]`. See "What the SDK sends". |
+| `stackTraceLimit` | `20` | The most frames of a stack. If `Error.stackTraceLimit` is a smaller number, `init` sets it to this value. `false` changes nothing. With 50, a throw can take 2 to 4 times more time than with 10. |
 | `sendUserEmail` | `false` | Sends `user.email`. |
 | `sendUserName` | `false` | Sends `user.username` and `user.name`. |
 | `sendUserIp` | `false` | Sends `user.ip_address`: the client address of the request (`req.ip` of Express, else the socket address), and the `X-Forwarded-For` header. |
@@ -368,8 +372,7 @@ Mothtrap.captureMessage("Order {order} failed", "error", { params: { order: 42 }
 | `timeout` | `5000` | The time limit of one request with its answer, in milliseconds. The maximum is 10000. |
 | `fetch` | none | A function with the form of `fetch` that sends the requests. Without it, the SDK uses `node:http` or `node:https`. See "How the SDK sends" for its effect on the end of the process. |
 | `scrub` | `true` | Replaces the values of sensitive keys (`password`, `token`, `secret`, `cookie`, `session`, `card_number`, `cvc`, `otp`, `pin` and more) with `[Filtered]`. See "Privacy defaults". |
-| `enabled` | `true` | `false` turns off all sends, for tests. |
-| `debug` | `false` | Logs each capture, each dropped event and each answer of the server to the console. The logs never show the key. |
+| `enabled` | `MOTHTRAP_ENABLED`, else `true` | `false` turns off all sends, for tests. The variable can be `true`, `1`, `on`, `yes`, `false`, `0`, `off` or `no`. |
 
 ### The hooks
 
@@ -382,6 +385,45 @@ A hook can be the code that removes personal data. So the SDK never sends the va
 - The hook returns something that is not an event or a breadcrumb, for example `true`.
 
 To drop an event or a breadcrumb with no line, return `null`.
+
+## Choose what to report
+
+| Option | Default | Effect |
+|---|---|---|
+| `ignoreErrors` | `[]` | Drops an error when `"Type: message"` contains the string, and a message when its text contains the string. |
+| `ignoreTransactions` | `[]` | Drops the events of a transaction. A string is the full name, and `*` in it matches each text. |
+| `minLevel` | none | `debug`, `info`, `warning`, `error` or `fatal`. Drops each event with a lower level. |
+| `sendErrorProperties` | `false` | Sends all the own fields of an error in the context `exception`. A field with the name `config`, `request`, `response`, `headers` or `body` never goes out. Without this option, only short values of `code`, `errno`, `syscall`, `status` and `statusCode` go out. |
+| `scrubAllow` | `[]` | The exact names of keys that `scrub` does not filter, for example `max_tokens`. The name applies everywhere: in the extra data, the contexts, the breadcrumbs and the URLs. Upper case, `-` and `_` make no difference. A token with a known form or a card number in the value stays `[Filtered]`. |
+| `debug` | `MOTHTRAP_DEBUG`, else `false` | Writes one line to the console for each capture, for each answer of the server, and for each event that does not go out, with the cause. The line has no key and no data of the event. |
+
+Each list also takes a `RegExp`. The filters apply to automatic and manual captures. If a pattern is not valid, the SDK writes one line and ignores only this pattern.
+
+```js
+import * as Mothtrap from "@mothtrap/node";
+
+// Drop a known error and the events of the health routes.
+Mothtrap.init({
+  ignoreErrors: ["AbortError", /^NotFoundError/],
+  ignoreTransactions: ["GET /health*"],
+});
+
+// Send only warnings and errors, and see why an event does not go out.
+Mothtrap.init({ minLevel: "warning", debug: true });
+
+// Set data for one event only.
+Mothtrap.captureException(new Error("The payment failed"), {
+  level: "warning",
+  tags: { step: "payment" },
+  extra: { cart: { items: 3 } },
+});
+```
+
+`setUser` can have other fields, for example `plan`. They go into `user.data`, also with these rules:
+
+- An email address, a name of a person or an IP address needs its option: `sendUserEmail`, `sendUserName` or `sendUserIp`. Examples are `work_email`, `first_name` and `last_login_ip`.
+- With `scrub`, a phone number, an address and a birth date become `[Filtered]`, unless `scrubAllow` has the name.
+- An object in `data` that you write yourself does not have these two rules.
 
 ## Source maps
 
@@ -405,7 +447,7 @@ The SDK sends little personal data by default:
 - No cookies. No request body (`body_omitted` is `policy`). The URL has no query string and no fragment.
 - A header value that is a URL or a path has no query string, no fragment and no user info, for example `Referer`, `Location` and `X-Original-URI`.
 - With `scrub`, a body that is only text becomes `[Filtered]` when it contains a sensitive word, for example `password`. This applies to `text/*` and to a JSON body that does not parse.
-- With `scrub`, these values become `[Filtered]`: the value of a sensitive key in the query, the body, extra, contexts, `user.data` and breadcrumb data, and a bearer token, a Mothtrap key, a JSON Web Token or a URL password in the source lines. The parameter `code` of a query is also `[Filtered]`, because it can be a login code.
+- With `scrub`, these values become `[Filtered]`: the value of a sensitive key in the query, the body, extra, contexts, `user.data` and breadcrumb data, and a bearer token, a Mothtrap key, a JSON Web Token or a URL password in the source lines. The parameters `code` and `key` of a query are also `[Filtered]`, because they can be a login code and an API key.
 - No environment variables, no local variables and no frame arguments.
 
 The server also applies its PII rules to each event.
@@ -418,6 +460,10 @@ The server also applies its PII rules to each event.
 - The source lines around the line of a frame, read from disk. The SDK reads them only for an in-app frame: not for `node_modules`, not for the Node internals (`node:`). A file larger than 1 MiB gets no source lines. A line has at most 1,024 characters.
 - `server_name` (the host name) and the contexts `runtime` (`node` and its version), `os` (the name and the kernel version) and `app` (the start time and the memory of the process).
 - The request data in the scope of a request: the method, the URL, the query, the headers of the allow list and the body by the body policy.
+- Breadcrumbs: console warnings and errors, and the outgoing requests of `node:http`, `node:https` and `fetch`. Each breadcrumb goes to the scope of the code that made the call. In a server, a call with no scope makes no breadcrumb. When the scope is full, the oldest automatic breadcrumb goes out first. The requests of the SDK make no breadcrumb.
+- A request breadcrumb has the method, the URL, the status and the time until the headers of the answer. The URL has no user info, no query string and no fragment. With each value of `scrub`, a long part of the path that looks like a key becomes `[Filtered]`.
+- A console breadcrumb has the arguments as text, at most 1,024 characters. With `scrub`, the sensitive keys of an object, and a token or a card number in the text, become `[Filtered]`. Another secret in a text goes out. To remove it, use `beforeBreadcrumb`, or set `breadcrumbs: { console: false }`.
+- Node 24 and later publish the console calls. On Node 22, the SDK wraps `console.warn` and `console.error`, and `close` removes the wrapper.
 - `trace.trace_id` and `trace.parent_span_id` from the W3C `traceparent` header of the request.
 
 ## How the SDK sends
@@ -538,7 +584,7 @@ The SDK logs one line for each problem, with the prefix `[mothtrap]`. Set `debug
 | "The SDK has no URL or no key" | `MOTHTRAP_URL` or `MOTHTRAP_KEY` is not set. | Set both variables, or the `url` and `key` options. |
 | "The URL must start with https://" | The URL uses `http://` for a host that is not internal. | Use `https://`, or an internal host name (see "HTTPS and internal hosts"). |
 | "The URL has user info" | The URL has a user name or a password. | Remove them from the URL. |
-| "The key has a space, a line break or another bad character" | The variable has more than the key, for example a line break at its end. | Copy the key again. |
+| "The key has a bad character" | The variable has more than the key, for example a line break at its end. | Copy the key again. |
 | `missing_key`, `malformed_key` | The key is empty or has the wrong form. | Copy the server key (`mts_` and 32 hex characters) from the Keys page. |
 | `invalid_key` | The key is not known, or it was rotated. | Copy the current server key from the Keys page. |
 | `key_disabled` | The key is disabled. | Turn on the key on the Keys page, or use another key. |
@@ -551,7 +597,7 @@ The SDK logs one line for each problem, with the prefix `[mothtrap]`. Set `debug
 | "The SDK read RUSTYBAR_URL" | The app uses an old variable name. | Rename the variable to `MOTHTRAP_URL`. The old names work until Mothtrap v1.0.0. |
 | "The SDK ignored the data of a request or a job" | Code of a server called `setUser`, `addBreadcrumb` or a similar function outside of a scope. | Run the code in `withScope` (see "Code with no scope"). |
 | "The SDK ignored data, or sent an event with no request" | The SDK gives no automatic scope with this version of Node or Bun. | For a request, update Node or Bun, or use a wrapper (see "Requests"). For a job, a timer or a WebSocket message, use `withScope`. |
-| An event has few frames | Node keeps 10 frames by default. | Set `Error.stackTraceLimit = 50` at the start of the app. |
+| An event has few frames | The app set a small `Error.stackTraceLimit`, or 20 frames are not sufficient. | Set the option `stackTraceLimit` to a larger number. |
 | The frames show the built file, not the TypeScript source | Node does not read the source maps. | Start Node with `--enable-source-maps` (see "Source maps"). |
 | An event has no source lines | The frame is in `node_modules`, the file is larger than 1 MiB, or the file is not on the disk (for example a bundle with no copy of the source). | Deploy the source files, or use `inAppInclude`. |
 | Events are lost at the end of a script | The script calls `process.exit()`. | Call `await Mothtrap.flush()` before `process.exit()`. |

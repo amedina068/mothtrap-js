@@ -7,17 +7,22 @@ import {
   BaseClient,
   type Breadcrumb,
   type CaptureContext,
+  consoleCrumb,
+  consoleMethods,
   cutString,
   type ExceptionValue,
   fetchSend,
   forkScope,
+  hideSecrets,
   keyProblem,
   type Level,
   type MothtrapEvent,
   type Scope,
   type Send,
+  sendAll,
   type User,
 } from "@mothtrap/core";
+import { watchConsole, watchHttp } from "./breadcrumbs";
 import { NO_SCOPE } from "./fault";
 import { prepareFrames, SourceReader } from "./frames";
 import { installHandlers } from "./process";
@@ -64,9 +69,24 @@ function env(name: string, old: string[]): string | undefined {
   return legacy || undefined;
 }
 
+// Reads a variable that is true or false. Another value has no effect.
+function flag(name: string): boolean | undefined {
+  const value = process.env[`MOTHTRAP_${name}`]?.trim().toLowerCase() ?? "";
+  if (/^(1|true|yes|on)$/.test(value)) return true;
+  return /^(0|false|no|off)$/.test(value) ? false : undefined;
+}
+
+// The options enabled and debug, with the values of the environment variables.
+export function switches(options: NodeOptions): Pick<NodeOptions, "enabled" | "debug"> {
+  return {
+    enabled: options.enabled ?? flag("ENABLED") ?? true,
+    debug: options.debug ?? flag("DEBUG") ?? false,
+  };
+}
+
 // The options with the values of the environment variables.
 function resolve(options: NodeOptions, old: string[]): NodeOptions {
-  const out = { ...options };
+  const out = { ...options, ...switches(options) };
   const url = out.url ?? env("URL", old);
   const key = out.key ?? env("KEY", old);
   const release = out.release ?? env("RELEASE", old);
@@ -136,13 +156,11 @@ export class NodeClient extends BaseClient<NodeOptions> {
     super(resolved, (log, warn) => {
       const endpoint = `${url.replace(/\/+$/, "")}/api/ingest/v1/batch`;
       const base = resolved.fetch ? fetchSend(resolved.fetch, endpoint) : httpSend(endpoint);
-      const send: Send = resolved.debug
-        ? async (...request) => {
-            const answer = await base(...request);
-            console.debug(`[mothtrap] debug: the server answered ${answer.status}.`);
-            return answer;
-          }
-        : base;
+      const send: Send = async (...request) => {
+        const answer = await base(...request);
+        this?.debug(`the server answered ${answer.status}.`);
+        return answer;
+      };
       return new NodeTransport({
         endpoint,
         headers: {
@@ -180,7 +198,7 @@ export class NodeClient extends BaseClient<NodeOptions> {
     const badKey = keyProblem(resolved.key);
     const problem = !url || !resolved.key ? "no-config" : (badKey ?? urlProblem(url));
     if (problem) {
-      this.transport.disabled = true;
+      this.transport.disabled = "a URL or a key that is not valid";
       this.warn(
         problem === "no-config"
           ? "The SDK has no URL or no key. It sends nothing. Set MOTHTRAP_URL and MOTHTRAP_KEY, or the url and key options."
@@ -192,6 +210,8 @@ export class NodeClient extends BaseClient<NodeOptions> {
   /** Installs the process handlers. */
   install(): void {
     if (this.transport.disabled) return;
+    // 50 frames, as in a browser, make a throw 3 times slower in Node.
+    this.raiseStackLimit(20);
     // The protocol permits 2 seconds at the end of a process.
     const limit = Math.min(atLeast(this.options.shutdownTimeout, 2000), 2000);
     this.transport.watchExit(limit);
@@ -215,9 +235,39 @@ export class NodeClient extends BaseClient<NodeOptions> {
         }),
       );
     }
+    this.watchBreadcrumbs();
     if (this.options.globalHandlers !== false) {
       this.cleanups.push(installHandlers(this, this.options.exitMode ?? "node", limit));
     }
+  }
+
+  private watchBreadcrumbs(): void {
+    const { breadcrumbs } = this.options;
+    if (breadcrumbs === false) return;
+    const { console: methods, http } = typeof breadcrumbs === "object" ? breadcrumbs : {};
+    this.cleanups.push(
+      watchConsole(consoleMethods(methods), (method, args) => {
+        const scope = this.crumbScope();
+        if (!scope) return;
+        const crumb = consoleCrumb(method, args, this.rule);
+        if (this.rule !== sendAll) crumb.message = hideSecrets(crumb.message!);
+        this.record(crumb, scope, true);
+      }),
+    );
+    if (http !== false) {
+      this.cleanups.push(
+        watchHttp(
+          this.transport.endpoint,
+          () => this.crumbScope(),
+          (crumb, scope) => this.record(crumb, scope, true),
+        ),
+      );
+    }
+  }
+
+  // The scope for an automatic breadcrumb. A server has none outside of a request.
+  private crumbScope(): NodeScope | undefined {
+    return this.enabled && (this.store || !this.isServer()) ? this.current() : undefined;
   }
 
   /** The last flush before the process ends: no retry, and no wait during an outage pause. */
@@ -321,7 +371,7 @@ export class NodeClient extends BaseClient<NodeOptions> {
   }
 
   override captureException(error: unknown, context?: CaptureContext): string | undefined {
-    return this.debug(() => super.captureException(error, context));
+    return this.tellId(super.captureException(error, context));
   }
 
   override captureMessage(
@@ -329,7 +379,7 @@ export class NodeClient extends BaseClient<NodeOptions> {
     level?: Level,
     context?: CaptureContext,
   ): string | undefined {
-    return this.debug(() => super.captureMessage(message, level, context));
+    return this.tellId(super.captureMessage(message, level, context));
   }
 
   override setUser(user: User | null): void {
@@ -370,6 +420,13 @@ export class NodeClient extends BaseClient<NodeOptions> {
   // only until the first connection.
   private owned(shared = false): boolean {
     if (this.store) return true;
+    const serves = this.isServer();
+    if (shared ? !NO_SCOPE || !this.connected : !serves) return true;
+    this.tell();
+    return false;
+  }
+
+  private isServer(): boolean {
     const time = performance.now();
     if (!this.connected && (!this.serves || NO_SCOPE) && time >= this.nextLook) {
       this.nextLook = time + LOOK_MS;
@@ -377,9 +434,7 @@ export class NodeClient extends BaseClient<NodeOptions> {
       this.serves ||= found.serves;
       this.connected = found.connected;
     }
-    if (shared ? !NO_SCOPE || !this.connected : !this.serves) return true;
-    this.tell();
-    return false;
+    return this.serves;
   }
 
   // The console gets each text one time, and the line about the version one time in the process.
@@ -398,6 +453,11 @@ export class NodeClient extends BaseClient<NodeOptions> {
 
   protected override current(): NodeScope {
     return this.store ?? this.scope;
+  }
+
+  // The route of the request, when the app set no name.
+  protected override transaction(scope: NodeScope): string | undefined {
+    return scope.transaction ?? (scope.held && routeName(scope.held.request));
   }
 
   protected override prepare(exceptions: ExceptionValue[]): void {
@@ -453,7 +513,7 @@ export class NodeClient extends BaseClient<NodeOptions> {
       requestBody: options.requestBody ?? "never",
       requestHeaders: options.requestHeaders ?? [],
       sendUserIp: options.sendUserIp === true,
-      scrub: options.scrub !== false,
+      rule: this.rule,
     };
   }
 
@@ -462,24 +522,8 @@ export class NodeClient extends BaseClient<NodeOptions> {
     return false;
   }
 
-  private debug(capture: () => string | undefined): string | undefined {
-    const { transport } = this;
-    const before = transport.dropped + transport.overflow;
-    const id = capture();
-    if (this.options.debug) {
-      // The transport counts only the events that it refuses.
-      const refused = transport.dropped + transport.overflow > before;
-      const cause = !this.enabled
-        ? "the client is off or closed"
-        : refused
-          ? transport.refusal
-          : "ignoreErrors, sampleRate, beforeSend, or an error object that the SDK got before";
-      console.debug(
-        id
-          ? `[mothtrap] debug: the SDK captured the event ${id}.`
-          : `[mothtrap] debug: the SDK dropped the event. The cause is ${cause}.`,
-      );
-    }
+  private tellId(id: string | undefined): string | undefined {
+    if (id) this.debug(`the SDK captured the event ${id}.`);
     return id;
   }
 }

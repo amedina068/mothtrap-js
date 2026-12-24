@@ -8,6 +8,7 @@
 // pause: it drops the events and opens no connection. Each SDK gives the
 // function that sends one request.
 
+import { BROWSER } from "./runtime";
 import { safeText } from "./serialize";
 import type { SdkInfo } from "./types";
 
@@ -21,6 +22,8 @@ export interface Item {
   json: string;
   /** The bytes of `json`. */
   size: number;
+  /** The JSON with no data that the SDK adds by itself. */
+  lighten?: () => string;
 }
 
 /** The status and the headers of an answer. The body comes later, or never. */
@@ -94,7 +97,7 @@ export const atLeast = (option: unknown, fallback: number): number =>
 // not exist and the timer is a usual timer.
 export function later(run: () => void, ms: number): ReturnType<typeof setTimeout> {
   const timer = setTimeout(run, ms);
-  (timer as { unref?: () => void }).unref?.();
+  if (!BROWSER) (timer as { unref?: () => void }).unref?.();
   return timer;
 }
 
@@ -113,7 +116,7 @@ export function retryAfterSeconds(value: string | null | undefined): number | un
   const text = value?.trim() ?? "";
   if (/^\d+$/.test(text)) return Number(text);
   // Date.parse also reads "-5" and "1.5". An HTTP date starts with a day.
-  const time = /^(mon|tue|wed|thu|fri|sat|sun)/i.test(text) ? Date.parse(text) : Number.NaN;
+  const time = /^[a-z]{3}/i.test(text) ? Date.parse(text) : Number.NaN;
   return Number.isNaN(time) ? undefined : Math.max(0, (time - Date.now()) / 1000);
 }
 
@@ -204,8 +207,8 @@ export class Transport {
   /** True from the start of a pause until Mothtrap answers again. */
   private probe = false;
   protected blocked: Record<string, number> = {};
-  /** True after the server refused the key or the origin. The SDK sends nothing more. */
-  disabled = false;
+  /** Why the SDK sends nothing more, for example because the server refused the key. */
+  disabled = "";
   /** True after close(). The SDK takes no event and does no retry. */
   closed = false;
   /** The count of items that the SDK dropped because of a pause, a rate limit or a failed send. */
@@ -248,14 +251,14 @@ export class Transport {
   accepts(type: string, size = 0): boolean {
     if (this.disabled || this.closed) return false;
     if (this.paused || this.isBlocked(type)) {
-      this.dropped++;
+      this.lose(1);
       return false;
     }
     const { maxQueue, maxQueueBytes } = this.options;
     const count = this.waiting;
     const bytes = this.bytes + sizeOf(this.held) + sizeOf(this.away) + size;
     if (count < maxQueue && bytes <= maxQueueBytes) return true;
-    this.overflow++;
+    if (!BROWSER) this.overflow++;
     if (!this.full) {
       this.full = true;
       this.tell(`the queue is full (${count} events). The SDK drops the new events.`);
@@ -263,6 +266,17 @@ export class Transport {
     // A full queue goes out at once.
     this.schedule(0);
     return false;
+  }
+
+  /** Why accepts() gives false now, for the option debug. */
+  get refusal(): string {
+    if (this.paused) return "an outage pause";
+    return this.isBlocked("event") ? "a rate limit" : "a full queue";
+  }
+
+  /** Counts the lost items. Only Node tells the count. */
+  protected lose(count: number): void {
+    if (!BROWSER) this.dropped += count;
   }
 
   /** Writes a log line that starts with the host of Mothtrap. */
@@ -368,7 +382,7 @@ export class Transport {
         return;
       }
       if (why) this.cause = why;
-      const ends = () => this.ending || this.closed;
+      const ends = () => this.closed || (!BROWSER && this.ending);
       if (next === "retry" && attempt < MAX_RETRIES && !this.probe && !ends()) {
         await this.delay(
           1000 * (wait === undefined ? Math.random() * 2 ** attempt : Math.ceil(wait)),
@@ -379,7 +393,7 @@ export class Transport {
       if (why) this.pause(why, wait);
       break;
     }
-    this.dropped += items.length;
+    this.lose(items.length);
   }
 
   /** The wait before a retry. wake() ends it. */
@@ -468,7 +482,7 @@ export class Transport {
     read: () => Promise<string | undefined>,
   ): Promise<Result | undefined> {
     const headers = { get: header };
-    this.serverProtocol = answerHeader(headers, "protocol") ?? this.serverProtocol;
+    if (!BROWSER) this.serverProtocol = answerHeader(headers, "protocol") ?? this.serverProtocol;
     const limited = this.block(answerHeader(headers, "rate-limits"));
     let wait = retryAfterSeconds(header("retry-after"));
     const target = hostOf(header("location"));
@@ -526,9 +540,7 @@ export class Transport {
     const item = list.find((one) => one?.status === "rejected");
     if (!item && status < 400) return;
     const reason = safeText(item?.error?.code ?? (code || "no code"));
-    this.options.log(
-      `The server refused an event (${status} ${reason}), so the event is lost. The README has the fix for each code.`,
-    );
+    this.options.log(`The server refused an event (${status} ${reason}), so the event is lost.`);
   }
 
   /** Writes one line for a rate limit. A retry with the same wait writes no line. */
@@ -538,20 +550,20 @@ export class Transport {
     if (seconds <= this.waitLogged) return;
     this.waitLogged = seconds;
     this.tell(
-      `the server answered ${status} with a rate limit. The SDK drops the events for ${seconds} seconds.`,
+      `the server answered ${status} with a rate limit. The SDK drops the events and sends nothing for ${seconds} seconds.`,
     );
   }
 
   /** Drops the items that wait to send. */
   protected drop(): void {
-    this.dropped += this.remove(0, Infinity).length;
+    this.lose(this.remove(0, Infinity).length);
     this.due = false;
   }
 
   // Turns the transport off after a refusal of the key or the origin: it
   // drops the queue, sends nothing more and logs one error.
   protected turnOff(status: number, code: string): void {
-    this.disabled = true;
+    this.disabled = `the answer ${status} ${code} of the server`;
     this.drop();
     this.options.log(this.options.refused(status, code));
   }
@@ -565,7 +577,7 @@ export class Transport {
     this.probe = true;
     this.drop();
     // At the end of the process, one line gives the cause and the lost events.
-    if (this.ending) return;
+    if (!BROWSER && this.ending) return;
     this.tell(
       `${why} The SDK drops the events and sends nothing for ${Math.ceil(ms / 1000)} seconds.`,
     );

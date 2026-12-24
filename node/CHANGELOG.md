@@ -4,6 +4,33 @@ All notable changes to `@mothtrap/node` are in this file. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- `init` sets `Error.stackTraceLimit` to 20, if its value is a smaller number. The events have more frames, so Mothtrap can make new issues for some errors. To keep the old limit, set `stackTraceLimit: false`.
+- The events have automatic breadcrumbs: `console.warn`, `console.error` and the outgoing requests of `node:http`, `node:https` and `fetch`. They never take the place of a breadcrumb of the app. To turn them off, set `breadcrumbs: false`.
+- `scrub` does not filter these usual names any more: `author` (also with an ending, for example `authors` or `authority`), `boarding_pass`, and `token` or `session` before `count`, `limit`, `lifetime`, `minutes` or `seconds`.
+- `scrub` filters more names: `passcode`, `access_code`, `otp_code`, `pin_code`, `security_code`, `verification_code`, `recovery_code`, `license_key`, `credential`, `jwt`, `bearer`, `dsn`, `sid`, `sessid`, `sig`, `clave` and `contrasena`. In a URL, it also filters `key`.
+- If a pattern of an option is not valid, the SDK writes one line at the start and ignores this pattern.
+- The debug lines use `console.log`. Before, they used `console.debug`.
+
+### Added
+
+- `ignoreTransactions` drops the events of a transaction, for example `GET /health*`.
+- `minLevel` drops the events with a lower level.
+- `tags` gives tags to each event.
+- `scrubAllow` gives the exact names of keys that `scrub` does not filter.
+- `sendErrorProperties` sends all the own fields of an error.
+- `MOTHTRAP_ENABLED` and `MOTHTRAP_DEBUG` set the options `enabled` and `debug`.
+- `debug` gives the exact cause for each event that does not go out. Before, one line gave a list of the possible causes.
+- The context `exception` has the fields `code`, `errno`, `syscall`, `status` and `statusCode` of an error, when the value is short.
+- `setUser` keeps the fields that the protocol does not have, for example `plan`. They go into `user.data`. Before, they were lost. The fields with personal data have their own rules: see "Choose what to report" in the README.
+
+### Fixed
+
+- An Express event has no transaction when one router has two mount paths that match the URL. Before, `use("/v1", sub).use("/:t", sub)` could give the wrong template.
+- An event of more than 1 MiB first loses the data that the SDK adds by itself, and then `extra`. Before, it lost `extra` first.
+- A log line of the SDK cannot start itself again, when the console of the app captures an event.
+
 ## [0.6.0] - 2026-12-24
 
 ### Added
