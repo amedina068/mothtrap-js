@@ -15,22 +15,29 @@ const KEYS =
 // A value with no quotes. A mark such as a comma is a part of it only before more text.
 const BARE =
   /(?:(?:bearer|basic|digest|token|apikey)[ \t]+)?(?:[^\s&,;)\]}>"'`\\]|[,;)\]}>"'`](?=[^\s&,;)\]}>"'`])|\\(?!\\{0,7}["'`nrt])|&(?![\w.%~[\]-]{1,64}=))+/iy;
+// The value of a parameter ends before the next parameter and before the fragment.
+const PARAMETER = /[^\s&;#"'<>]+/y;
 const JSON_BARE = /[^\s,}\]"'`\\]+/y;
 // The value of a header is the full line.
-const HEADER = /(authorization|cookie)s?$/i;
+const HEADER = /(authorization|cookie|x[-_]api[-_]key)s?$/i;
 const LINE = /(?:[^"\r\n]+|"[^"\r\n]*")+/y;
 // A value that tells nothing, or the {placeholder} of a template.
 const EMPTY = /^((none|null|nil|undefined|true|false)?\.?|\[Filtered\]|\{[\w.]+\})$/i;
-// The name of a file or of a host before the number of a line or of a port.
-const PLACE = /\.([cm]?[jt]sx?|vue|php|py|rb|go|rs|java)$|auth|session/i;
+// The placeholders of SQL and of a format, only with no quotes.
+const PLACEHOLDER = /^(\?|\$\d+|:\w+|%\w)$/;
+// "password: value" with no quotes is often prose, for example "password: Required". So the key
+// must end with a word that has no other use.
+const STRONG =
+  /(password|passwd|pwd|passphrase|secret|token|(api|access|private|encryption)[-_ ]?key|credential)$/i;
 
 // The end of a string that starts at this index, after its quote. The end has the same count of
 // backslashes as the start. A quote inside the string has more of them.
 function stringEnd(text: string, from: number, quote: string): number {
-  const marks = /(\\*)["'`]/g;
+  // A run of backslashes with no quote is a match too. Else the search reads it again and again.
+  const marks = /\\+["'`]?|["'`]/g;
   marks.lastIndex = from;
   for (let mark = marks.exec(text); mark; mark = marks.exec(text)) {
-    const count = mark[1]!.length;
+    const count = mark[0].length - 1;
     const end = marks.lastIndex;
     // Fewer backslashes: the string around this one ends here.
     if (text[end - 1] === quote[quote.length - 1] && count % (2 * quote.length) < quote.length)
@@ -41,14 +48,15 @@ function stringEnd(text: string, from: number, quote: string): number {
 
 // The end of an object or of a list that starts at this index.
 function blockEnd(text: string, from: number): number {
-  const marks = /\\*["'`]|[[\]{}]/g;
+  const marks = /\\+["'`]?|["'`[\]{}]/g;
   marks.lastIndex = from;
   let depth = 0;
   for (let mark = marks.exec(text); mark; mark = marks.exec(text)) {
     const [found] = mark;
     if (/[[{]/.test(found)) depth++;
     else if (/[\]}]/.test(found)) depth--;
-    else marks.lastIndex = stringEnd(text, marks.lastIndex, found) + found.length;
+    else if (!found.endsWith("\\"))
+      marks.lastIndex = stringEnd(text, marks.lastIndex, found) + found.length;
     if (!depth) return marks.lastIndex;
   }
   return text.length;
@@ -65,46 +73,62 @@ function hideFields(text: string, rule: KeyRule): string {
   const keys = new RegExp(KEYS);
   let out = "";
   let done = 0;
+  // Before this index, no prose has a secret.
+  let clear = 0;
   for (let match = keys.exec(text); match; match = keys.exec(text)) {
-    const [all, mark, quoted, bare, before, sign] = match;
+    const [, mark, quoted, bare, before, sign] = match;
     const key = (quoted ?? bare)!.replace(/%5B/gi, "[").replace(/%5D/gi, "]");
-    const previous = text.slice(Math.max(match.index - 12, 0), match.index);
-    const param = sign === "=" && /[?&;]$/.test(previous);
+    const param = sign === "=" && /[?&;]/.test(text[match.index - 1] ?? "");
     if (rule(key, param) !== 1) continue;
     let at = keys.lastIndex;
     const space = matchAt(/\s*/y, text, at).length;
     const quote = matchAt(/\\*["'`]/y, text, at + space);
-    if (!mark && sign === ":") {
-      // The class of an error, for example "TokenExpiredError: jwt expired".
-      if (/(error|exception|warning)$/i.test(key)) continue;
-      // The words of a parser, for example "Unexpected token: }".
-      if (/^token$/i.test(key) && /unexpected $/i.test(previous)) continue;
-      if (
-        /^\d{1,5}(?!\w)/.test(text.slice(at, at + 6)) &&
-        (PLACE.test(key) || /\/\/$|@$/.test(previous))
-      )
-        continue;
-    }
     if (mark || quote) at += space;
     // In "password= user=bob", the password is empty.
     else if (sign === "=" && !before && space) continue;
     else at += matchAt(/[ \t]*/y, text, at).length;
     at += quote.length;
+    const header = !mark && !quote && HEADER.test(key);
+    const block = !quote && /[[{]/.test(text[at] ?? "");
+    // key: value, or the arrow function key => value.
+    const prose = !mark && !quote && (sign === ":" || sign === "=>");
+    if (prose) {
+      if (sign === "=>" || (at < clear && !block)) continue;
+      // A list or an object is a value only when it starts with a text in quotes.
+      if (
+        block
+          ? !/^.\s{0,64}([\w$-]{1,64}: ?)?["'`]/.test(text.slice(at, at + 200))
+          : !header && !STRONG.test(key)
+      )
+        continue;
+    }
     let end: number;
     if (quote) end = stringEnd(text, at, quote);
-    else if (!mark && HEADER.test(key)) end = at + matchAt(LINE, text, at).length;
-    else if (text.startsWith("[Filtered]", at)) continue;
-    else if (/[[{]/.test(text[at] ?? "")) end = blockEnd(text, at);
-    else end = at + matchAt(mark ? JSON_BARE : BARE, text, at).length;
-    // A fragment comes after the parameters of a URL.
-    if (param) end = at + text.slice(at, end).split("#", 1)[0]!.length;
-    if (!EMPTY.test(text.slice(at, end))) {
-      // The text stays JSON.
-      const around = quote ? "" : (mark ?? "");
-      out += `${text.slice(done, at)}${around}[Filtered]${around}`;
-      done = end;
+    else if (param) end = at + matchAt(PARAMETER, text, at).length;
+    else if (block && !(prose && header)) end = blockEnd(text, at);
+    else end = at + matchAt(header ? LINE : mark ? JSON_BARE : BARE, text, at).length;
+    const value = text.slice(at, end);
+    if (EMPTY.test(value)) continue;
+    if (
+      !quote &&
+      (PLACEHOLDER.test(value) || (/(tokens|counts)$/i.test(key) && /^\d+$/.test(value)))
+    )
+      continue;
+    if (prose && !block) {
+      const secret = header
+        ? /\d|\S{16}/.test(value)
+        : value.length >= (/token$/i.test(key) ? 16 : 6) &&
+          /\d/.test(value) &&
+          /[a-z]/i.test(value);
+      if (!secret) {
+        if (value.length >= 16) clear = end;
+        continue;
+      }
     }
-    keys.lastIndex = Math.max(end, match.index + all.length);
+    // The text stays JSON.
+    const around = quote ? "" : (mark ?? "");
+    out += `${text.slice(done, at)}${around}[Filtered]${around}`;
+    keys.lastIndex = done = end;
   }
   return out + text.slice(done);
 }

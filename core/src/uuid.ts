@@ -5,11 +5,15 @@ import { BROWSER, runtime } from "./runtime";
  * id is weaker, and that is better than no event. Do not use it for a secret.
  */
 export function uuid(): string {
-  // Node 18 has no global crypto.
-  const c = globalThis.crypto ?? (BROWSER ? undefined : runtime.crypto);
-  // A page with no HTTPS has no randomUUID.
-  if (c?.randomUUID) return c.randomUUID();
+  let bytes = new Uint8Array(30);
+  try {
+    // Node 18 has no global crypto.
+    ((BROWSER ? undefined : runtime.crypto) ?? crypto).getRandomValues(bytes);
+  } catch {
+    bytes = bytes.map(() => Math.random() * 256);
+  }
+  let at = 0;
   return "xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx".replace(/x/g, () =>
-    ((c?.getRandomValues(new Uint8Array(1))[0] ?? Math.random() * 256) & 15).toString(16),
+    (bytes[at++]! & 15).toString(16),
   );
 }

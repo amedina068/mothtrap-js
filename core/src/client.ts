@@ -74,16 +74,16 @@ const CONTACT =
 const GROUP =
   /(^|_)(team|plan|compan(y|ie)|organi[sz]ation|tenant|role|group|project|store|shop)s?$/m;
 
-/** An email address with a word after it, for example primaryEmailValue. A fact about it stays. */
+/** An email address with a word after it, for example primaryEmailValue, but not emailProvider. */
 const EMAIL_PART =
-  /(^|_)e_?mails?_(?!.{0,40}(verified|confirmed|valid|enabled|status|count|sent|at|on|id|type|domain|opt_?(in|out)|notifications?|preferences?|frequency)$)/m;
+  /(^|_)e_?mails?_(\d+_)?(value|raw|text|plain|original|normali[sz]ed|canonical|lower(case)?|hash|work|home|personal|primary|secondary|backup|old|new|current|previous)$/m;
+/** The name of a person, for example customerName, but not productName. */
+const PERSON_NAME =
+  /(^|_)(contact|customer|client|owner|lead|manager|employee|member|person|account_?holder|card_?holder|recipient|sender|author|parent|child|spouse)s?_names?_?\d*$/m;
 
-/** The option of one more field of a person, for example customerName, but not companyName. */
-function otherOption(name: string): "sendUserEmail" | "sendUserName" | undefined {
-  if (EMAIL_PART.test(name)) return "sendUserEmail";
-  const before = /^(.+)_names?_?\d*$/m.exec(name)?.[1];
-  return before && !GROUP.test(before) ? "sendUserName" : undefined;
-}
+/** The option of one more field of a person. */
+const otherOption = (name: string): "sendUserEmail" | "sendUserName" | undefined =>
+  EMAIL_PART.test(name) ? "sendUserEmail" : PERSON_NAME.test(name) ? "sendUserName" : undefined;
 
 /** Replaces the secrets in the texts of a message, and in its values. */
 function cleanMessage(
@@ -610,9 +610,9 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
         : otherOption(name);
     if (!option) return undefined;
     if (this.options[option]) return false;
-    if (!this.logged.has(option)) {
-      this.logged.add(option);
-      this.debug(`the SDK removed ${squash(field)} of the user. To send it, set ${option}.`);
+    if (this.logged.size < 999 && !this.logged.has(field)) {
+      this.logged.add(field);
+      this.debug(`the SDK removed ${field} of the user. To send it, set ${option}.`);
     }
     return true;
   }

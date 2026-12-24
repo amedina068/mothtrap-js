@@ -425,7 +425,7 @@ The transaction is the method and the route of the request (see "The transaction
 
 `setUser` can have other fields, for example `plan`. They go into `user.data`, also with these rules:
 
-- An email address, a name of a person or an IP address needs its option: `sendUserEmail`, `sendUserName` or `sendUserIp`. Examples are `work_email`, `customerName` and `last_login_ip`. This applies at each depth, for example to `profile.name`. The `name` of a team, a plan, a company, an organization, a tenant, a role, a group, a project, a store or a shop goes out, also as `company_name`.
+- An email address, a name of a person or an IP address needs its option: `sendUserEmail`, `sendUserName` or `sendUserIp`. Examples are `work_email`, `customerName` and `last_login_ip`. This applies at each depth, for example to `profile.name`. The `name` of a team, a plan, a company, an organization, a tenant, a role, a group, a project, a store or a shop goes out. The name of a thing goes out too, for example `product_name`.
 - A phone number, an address, a birth date and a sensitive key become `[Filtered]`, also with `scrub: false`. To send one, put its name in `scrubAllow`.
 - An object in `data` that you write yourself does not have these two rules.
 
@@ -453,8 +453,10 @@ The SDK sends little personal data by default:
 - With `scrub`, a body that is only text becomes `[Filtered]` when it contains a sensitive word, for example `password`. This applies to `text/*` and to a JSON body that does not parse. In each other body, the card numbers and the tokens with a known form become `[Filtered]`. A body with a private key becomes `[Filtered]`.
 - With `scrub`, these values become `[Filtered]`: the value of a sensitive key in the query, the body, extra, contexts, `user.data` and breadcrumb data, and a bearer token, a Mothtrap key, a JSON Web Token or a URL password in the source lines. The parameters `code` and `key` of a query are also `[Filtered]`, because they can be a login code and an API key.
 - `scrub` also reads the text of an error, of a message and of a console breadcrumb. There, a token with a known form, a card number and the password of a URL become `[Filtered]`. The value after a sensitive key also becomes `[Filtered]`.
-- `scrub` finds a key in JSON, also in JSON inside JSON, and in `password=x`, `password: x`, `X-Api-Key: x` and `{ password: 'x' }`. The values `none`, `null`, `true` and `false` stay.
-- A secret with no key and no known form goes out, for example `the password is x`. To remove it, use `beforeSend`.
+- `scrub` finds a key in JSON, also in JSON inside JSON, and in `password=x` and `{ password: 'x' }`. The values `none`, `null`, `true`, `false` and a placeholder (`?`, `$1`, `:name`, `%s`) stay.
+- `password: x` with no quotes is often a usual sentence. So the key must end with a word such as `password`, `secret`, `token` or `api_key`. The value must have 6 or more characters, with a letter and a digit. A token must have 16 or more characters. For `Authorization`, `Cookie`, `Set-Cookie` and `X-Api-Key`, the text must have a digit or a word of 16 or more characters.
+- A value with no quotes ends at the first space. It also ends at a comma, a semicolon, a closing bracket or a quote that has no text after it. The value of a parameter of a URL ends at `&`, `;` or `#`. The value of the four headers ends at the end of the line.
+- All other secrets in a text go out, for example `the password is x` or `password: Mark`. To remove them, use `beforeSend`.
 - No environment variables, no local variables and no frame arguments.
 
 The server also applies its PII rules to each event.

@@ -31,3 +31,38 @@ test("with no crypto at all, the event still has an id", () => {
   vi.stubGlobal("crypto", undefined);
   ids();
 });
+
+test.each([
+  ["{}", {}],
+  ["with subtle only", { subtle: {} }],
+  ["with null", { getRandomValues: null, randomUUID: null }],
+  [
+    "that throws",
+    {
+      getRandomValues: () => {
+        throw new Error("no");
+      },
+      randomUUID: () => {
+        throw new Error("no");
+      },
+    },
+  ],
+])("a crypto %s never loses the event", (_, crypto) => {
+  vi.stubGlobal("crypto", crypto);
+  ids();
+});
+test("a global crypto that throws never loses the event", () => {
+  const own = Object.getOwnPropertyDescriptor(globalThis, "crypto");
+  Object.defineProperty(globalThis, "crypto", {
+    configurable: true,
+    get: () => {
+      throw new Error("no");
+    },
+  });
+  try {
+    ids();
+  } finally {
+    if (own) Object.defineProperty(globalThis, "crypto", own);
+    else delete (globalThis as { crypto?: unknown }).crypto;
+  }
+});

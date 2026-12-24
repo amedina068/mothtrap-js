@@ -572,6 +572,15 @@ describe("the fields of the user", () => {
       data: { email: "a@b.c", plan: "data", company: { name: "ACME" } },
     });
   });
+  test("debug writes the original name of each removed field", async () => {
+    const { client } = makeClient({ debug: true });
+    client.setUser({ id: 1, firstName: "Ana", "last-name": "B", home: { firstName: "C" } });
+    client.captureMessage("a");
+    expect(lines(log)).toEqual([
+      "[mothtrap] debug: the SDK removed firstName of the user. To send it, set sendUserName.",
+      "[mothtrap] debug: the SDK removed last-name of the user. To send it, set sendUserName.",
+    ]);
+  });
   test("debug writes one line for each removed field, with no value", async () => {
     const { client } = makeClient({ debug: true });
     client.setUser(record);
@@ -580,7 +589,11 @@ describe("the fields of the user", () => {
     expect(lines(log)).toEqual([
       "[mothtrap] debug: the SDK removed email of the user. To send it, set sendUserEmail.",
       "[mothtrap] debug: the SDK removed name of the user. To send it, set sendUserName.",
-      "[mothtrap] debug: the SDK removed ip of the user. To send it, set sendUserIp.",
+      "[mothtrap] debug: the SDK removed Email of the user. To send it, set sendUserEmail.",
+      "[mothtrap] debug: the SDK removed user_name of the user. To send it, set sendUserName.",
+      "[mothtrap] debug: the SDK removed userName of the user. To send it, set sendUserName.",
+      "[mothtrap] debug: the SDK removed IP of the user. To send it, set sendUserIp.",
+      "[mothtrap] debug: the SDK removed ipAddress of the user. To send it, set sendUserIp.",
     ]);
   });
 });

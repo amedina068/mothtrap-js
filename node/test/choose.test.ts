@@ -277,7 +277,15 @@ describe("a name at a depth of the user", () => {
     },
   );
   test.each([
-    ...["contact_name", "customerName", "emergency-contact-name", "team_lead_name", "ownerNames"],
+    ...[
+      "contact_name",
+      "customerName",
+      "emergency-contact-name",
+      "team_lead_name",
+      "ownerNames",
+      "account_holder_name",
+      "cardholderName",
+    ],
   ])("%s needs sendUserName", async (key) => {
     expect(await send({ [key]: "Ana" })).toEqual({ id: 1 });
     expect(await send({ [key]: "Ana" }, { sendUserName: true })).toEqual({
@@ -296,7 +304,9 @@ describe("a name at a depth of the user", () => {
   test("the name of a group and a fact about an email address stay", async () => {
     const names = { company_name: "ACME", planName: "pro", billing_team_name: "Core" };
     const facts = { email_verified: true, emailVerifiedAt: "x", email_count: 1, voicemail: true };
-    const data = { ...names, ...facts, rename: true, namespace: "a" };
+    const things = { product_name: "a", fileName: "b", country_name: "c", domain_name: "d" };
+    const other = { workspace_name: "e", email_provider: "f", emailTemplate: "g" };
+    const data = { ...names, ...facts, ...things, ...other, rename: true, namespace: "a" };
     expect(await send(data)).toEqual({ id: 1, data });
   });
   test("only the direct parent counts, and only the key name stays", async () => {

@@ -3,8 +3,9 @@ import { describe, expect, test } from "vitest";
 import { consoleCrumb } from "../src/crumbs";
 import { hideSecrets } from "../src/secrets";
 import { keyRule, sendAll } from "../src/serialize";
+import { USUAL } from "./usual";
 
-const P = "hunter2!Mark";
+const P = "hunter2!Mark-7x";
 const F = "[Filtered]";
 const json = (value: unknown, times: number): string =>
   times ? json(JSON.stringify(value), times - 1) : String(value);
@@ -39,8 +40,8 @@ describe("a sensitive key in a text", () => {
     [`body: api_key=${P}`, `body: api_key=${F}`],
     [`X-Api-Key: ${P}`, `X-Api-Key: ${F}`],
     [`api key: ${P}`, `api key: ${F}`],
-    [`card number: ${P}`, `card number: ${F}`],
-    [`security code: 123.`, `security code: ${F}`],
+    [`card number = ${P}`, `card number = ${F}`],
+    [`security code = 123.`, `security code = ${F}`],
     [`Cookie: session=${P}; b=${P}\nHost: a`, `Cookie: ${F}\nHost: a`],
     [`set-cookie: sid="${P} x"; Path=/`, `set-cookie: ${F}`],
     [`Authorization: Token ${P}`, `Authorization: ${F}`],
@@ -137,49 +138,115 @@ test("a number that starts with 20 is a date, not a card", () => {
   expect(hideSecrets("4111 1111 1111 1111, 2221000000000009")).toBe(`${F}, ${F}`);
 });
 
-test("1 MB of a hostile text takes a linear time", () => {
-  const parts = [
+test("a usual message changes only when a value is in quotes or after an equals sign", () => {
+  const changed = USUAL.filter((text) => hideSecrets(text) !== text);
+  expect(USUAL.length).toBeGreaterThan(140);
+  for (const text of changed) expect(text).toMatch(/[:>]\s*[[{]?\s*["'`]|=/);
+  expect(changed).toEqual([
+    '{"password":["The password field is required."]}',
+    '{"errors":{"password":"is too short"}}',
+    'E11000 duplicate key error collection: app.sessions index: token_1 dup key: { token: "abc" }',
+    'Key (session_id)=(5) is not present in table "sessions".',
+    "https://a.test/login?next=/x&code=5",
+    "https://a.test/items?key=price&sort=asc",
+    "signature=invalid",
+    "Login error: password=empty",
+  ]);
+});
+
+describe("key: value with no quotes", () => {
+  test.each([
+    ["password: abc12", "a short value"],
+    ["password: Required", "no digit"],
+    ["password: 1234567", "no letter"],
+    ["invalid token: name1", "a token with less than 16 characters"],
+    ["session: abc123def456", "a key with a usual word"],
+    ["Cookie: blocked by SameSite", "a header with no digit and no long word"],
+    ["(token) => { return token; }", "a function"],
+    ["session: { id: 5, user: 'ana' }", "an object that starts with no text in quotes"],
+    ["password=? token = $1 secret=:name api_key=%s", "a placeholder"],
+    ["max_tokens: 4096 prompt_tokens=5", "a count of tokens"],
+    ['{"total_tokens":9}', "a count of tokens in JSON"],
+  ])("%s stays: %s", (text) => expect(hideSecrets(text)).toBe(text));
+
+  test.each([
+    ["password: abc123", `password: ${F}`],
+    ["db.password: a-b;c,d1 x", `db.password: ${F} x`],
+    [`token: ${"a1".repeat(8)}`, `token: ${F}`],
+    ["Cookie: a=1; b=c\nx", `Cookie: ${F}\nx`],
+    [`X-Api-Key: ${"a".repeat(16)}`, `X-Api-Key: ${F}`],
+    ["{ credentials: { id: 'abc' }, n: 1 }", `{ credentials: ${F}, n: 1 }`],
+    ["{ tokens: [ 'abc', 'd' ], n: 1 }", `{ tokens: ${F}, n: 1 }`],
+    ['{"password":":name"}', `{"password":"${F}"}`],
+  ])("%s", (text, out) => expect(hideSecrets(text)).toBe(out));
+});
+
+// A client of the app can send any text, and the app can log it. Four times the text must take
+// about four times the time. A quadratic rule takes 16 times.
+describe("the time is linear", () => {
+  const starts = ["", 'password="', "password: ", '{"password":[', "cookie: ", "?token=", "x://a:"];
+  const runs = [
     "\\",
     '"',
-    '\\"',
-    '"a":',
-    '"a":"',
-    '\\"a\\":\\"',
-    '"a" ',
-    ":\\/\\/",
-    "://a:",
-    "?a=",
+    "'",
+    "`",
+    "[",
+    "]",
+    "{",
+    "[{",
+    " ",
+    "\t",
+    "\n",
+    "1",
+    "a",
+    "%5B",
+    "-",
+    ".",
+    ":",
+  ];
+  const keys = [
+    "token:",
+    "token: ",
+    "cookie: ",
+    "password=",
+    "?token=#",
+    "?token=",
+    "&a",
+    "token: {",
   ];
   const more = [
-    '"password":"\\',
-    '"password":',
-    "password=",
-    "password:\\",
-    '"password":{',
-    "cookie:",
+    '\\"',
+    '"a":',
+    '\\"a\\":\\"',
+    '"token":',
+    '"token":"\\',
+    '"token":{',
+    "token=>",
+    "auth[",
+    "://a:",
   ];
-  const last = [
-    "a",
-    " ",
-    "a ",
-    "a-",
-    "a[",
-    "a[a]",
-    "token,",
-    "token=a,",
-    "&",
-    "=",
-    "'",
-    "[",
-    "x:",
-    "4 ",
-  ];
-  const slow: string[] = [];
-  for (const part of [...parts, ...more, ...last, 'password=a"', "password=\\", "auth:1", "a:\\"]) {
-    const text = part.repeat(Math.ceil(1e6 / part.length));
-    const start = performance.now();
-    hideSecrets(text);
-    if (performance.now() - start > 1500) slow.push(part);
-  }
-  expect(slow).toEqual([]);
-}, 60_000);
+  const known = ["Bearer ", "Basic a", "-----BEGIN ", "eyJ-", "4 ", "4-", "20", "a@b ", "tokens=1"];
+  const time = (text: string): number => {
+    let best = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < 3; i++) {
+      const start = performance.now();
+      hideSecrets(text);
+      best = Math.min(best, performance.now() - start);
+    }
+    return best;
+  };
+  test.each(starts)(
+    "after %j",
+    (start) => {
+      const slow: unknown[] = [];
+      for (const part of [...runs, ...keys, ...more, ...known]) {
+        const text = (size: number) => start + part.repeat(Math.ceil(size / part.length));
+        const [small, large] = [time(text(16_000)), time(text(64_000))];
+        // The 2 ms are for the noise of a very short time.
+        if (large > 9 * small + 2) slow.push([part, small, large]);
+      }
+      expect(slow).toEqual([]);
+    },
+    60_000,
+  );
+});
