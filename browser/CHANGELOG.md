@@ -22,7 +22,10 @@ A Mothtrap server that is down, slow or behind a broken proxy does not affect th
 - A small `maxQueueSize` sends the queue when it has this count. Before, the queue waited for the timer and dropped events.
 - `flush` resolves `false` at once when the next retry comes after its time limit.
 - When the page goes away, the SDK sends the newest events that fit in 30 KiB, and closes the request after 3 seconds. Before, it used up to 60 KiB of the 64 KiB of the page, with no time limit. Then the browser refused the beacons of the app. The other events stay in the queue.
-- The build is 1.96 KiB larger (gzip). Its budget is now 10 KiB.
+- When the page goes away, an event that is too large for this request goes out with only its newest breadcrumbs. An event that has more than about 29 KiB with no breadcrumbs waits for the usual batch, and is lost if the page closes first.
+- A failed send of a page that goes away never starts a pause. If the page stays open, the events go back to the queue and the SDK sends them again with the same ids.
+- `flush` also waits for the request of a page that goes away.
+- The build is 2.25 KiB larger (gzip). Its budget is now 10 KiB.
 
 ### Fixed
 
@@ -35,7 +38,8 @@ A Mothtrap server that is down, slow or behind a broken proxy does not affect th
 - A stack line with many parentheses does not take seconds.
 - A key with a space, a line break or another bad character turns the SDK off with one setup line. The SDK also removes the key from each line that it logs. In v0.4.1, the text of an error can show the key.
 - `captureException(null)` and a promise that is rejected with no reason make an event. Before, the SDK lost them.
-- The text of `captureMessage` filters the sensitive keys in an object parameter. Before, only `params` had the filter.
+- The text of `captureMessage` filters the sensitive keys in an object parameter. Before, only `params` had the filter. A text parameter with a sensitive name, for example `{password}`, is `[Filtered]` in the text and in `params`. Before, its value went out.
+- A batch that the server refuses with `413` after the split writes one line. Before, the SDK dropped it in silence.
 - The SDK sends a stack overflow that the app captures in each frame. Before, a capture that failed with a full stack marked the error as sent, so the SDK dropped it.
 - A log of a reactive value of Vue in a render does not render the component again. A console breadcrumb runs no getter of an object.
 - An `XMLHttpRequest` object with many requests makes one breadcrumb for each request.

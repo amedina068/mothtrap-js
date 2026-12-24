@@ -8,7 +8,7 @@ import * as dns from "node:dns";
 import { readFileSync } from "node:fs";
 import * as http from "node:http";
 import * as https from "node:https";
-import type { LookupFunction } from "node:net";
+import type { LookupFunction, Socket } from "node:net";
 import { type Answer, later, MAX_ANSWER_BYTES, type Send } from "@mothtrap/core";
 
 /** The time limit of the DNS lookup and the TCP connection. They keep the process alive. */
@@ -25,13 +25,11 @@ function inHostsFile(host: string): boolean {
   }
 }
 
-/**
- * dns.lookup, after a test that the DNS server answers. dns.lookup runs on a
- * thread of libuv. With a dead DNS server, it holds the thread for 5 seconds
- * or more, the lookups of the app wait for it, and process.exit() too. Nothing
- * can stop it. A Resolver uses no thread, and the SDK can stop it. The SDK
- * does not use its addresses, because it does not read /etc/hosts.
- */
+// dns.lookup, after a test that the DNS server answers. dns.lookup runs on a
+// thread of libuv. With a dead DNS server, it holds the thread for 5 seconds
+// or more, the lookups of the app wait for it, and process.exit() too. Nothing
+// can stop it. A Resolver uses no thread, and the SDK can stop it. The SDK
+// does not use its addresses, because it does not read /etc/hosts.
 export const lookup: LookupFunction = (host, options, callback) => {
   const name = host.toLowerCase();
   const find = () => dns.lookup(host, options, callback);
@@ -59,16 +57,19 @@ function toAnswer(response: http.IncomingMessage): Answer {
       return Array.isArray(value) ? value.join(",") : value;
     },
     text: () =>
-      new Promise((resolve) => {
+      new Promise((resolve, reject) => {
         const chunks: Buffer[] = [];
         let size = 0;
         response.on("data", (chunk: Buffer) => {
           size += chunk.length;
-          if (size > MAX_ANSWER_BYTES) response.destroy();
-          else chunks.push(chunk);
+          chunks.push(chunk);
+          if (size <= MAX_ANSWER_BYTES) return;
+          resolve("");
+          response.destroy();
         });
         response.on("end", () => resolve(Buffer.concat(chunks).toString()));
-        response.on("close", () => resolve(""));
+        // After the end, this does nothing.
+        response.on("close", () => reject(new Error("The server closed the connection.")));
       }),
   };
 }
@@ -79,14 +80,33 @@ export function httpSend(endpoint: string): Send {
   // The proxy of NODE_USE_ENV_PROXY, from Node 24.
   const { proxyEnv } = (globalAgent as { options?: { proxyEnv?: unknown } }).options ?? {};
   const agent = new Agent((proxyEnv ? { proxyEnv } : {}) as http.AgentOptions);
+  // A request has no socket until the proxy opened the tunnel. Only the agent
+  // knows the socket before. Without it, a proxy that does not answer, or that
+  // answers 504, keeps the process alive for ever.
+  const { createConnection } = agent as unknown as Record<string, (...args: unknown[]) => Socket>;
+  let opened: Socket | undefined;
+  Object.assign(agent, {
+    createConnection: (...args: unknown[]) => {
+      opened = createConnection!.apply(agent, args);
+      return opened;
+    },
+  });
   return (body, headers, signal) =>
     new Promise((resolve, reject) => {
+      opened = undefined;
       const req = request(endpoint, { method: "POST", agent, headers, lookup });
-      const timer = later(() => req.destroy(tooSlow()), CONNECT_MS);
-      signal.addEventListener("abort", () => req.destroy(), { once: true });
-      if (signal.aborted) req.destroy();
+      const connection = opened as Socket | undefined;
+      // A request never keeps the process alive.
+      connection?.unref();
+      const end = (error?: Error) => {
+        req.destroy(error);
+        connection?.destroy();
+        reject(error);
+      };
+      const timer = later(() => end(tooSlow()), CONNECT_MS);
+      signal.addEventListener("abort", () => end(), { once: true });
+      if (signal.aborted) end();
       req.on("socket", (socket) => {
-        // A request never keeps the process alive.
         socket.unref();
         if (socket.connecting) socket.once("connect", () => clearTimeout(timer));
         else clearTimeout(timer);

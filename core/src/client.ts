@@ -1,6 +1,13 @@
 import { hideKey } from "./key";
 import { newScope, type Scope } from "./scope";
-import { byteLength, cutString, normalize, normalizeMap, safeText } from "./serialize";
+import {
+  byteLength,
+  cutString,
+  isSensitiveKey,
+  normalize,
+  normalizeMap,
+  safeText,
+} from "./serialize";
 import { toExceptions } from "./stack";
 import type { Transport } from "./transport";
 import type {
@@ -41,11 +48,9 @@ export function compact<T extends object>(value: T): T {
   return value;
 }
 
-/**
- * Throws a RangeError when the stack has no space for this count of calls. In
- * Node 22, a native function that fails on a full stack can stop the process,
- * and no catch gets its error. This check is only JavaScript, so a catch does.
- */
+// Throws a RangeError when the stack has no space for this count of calls. In
+// Node 22, a native function that fails on a full stack can stop the process,
+// and no catch gets its error. This check is only JavaScript, so a catch does.
 function needStack(calls: number): number {
   return calls && 1 + needStack(calls - 1);
 }
@@ -131,7 +136,7 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
     }
   }
 
-  /** Runs a hook of the app. A hook that logs or captures does not call itself again. */
+  // Runs a hook of the app. A hook that logs or captures does not call itself again.
   private hook<T>(run: () => T): T {
     this.inHook = true;
     try {
@@ -141,10 +146,8 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
     }
   }
 
-  /**
-   * True when the SDK can send one more event. The SDK asks before it builds
-   * the event, so an event that it drops costs almost nothing.
-   */
+  // True when the SDK can send one more event. The SDK asks before it builds
+  // the event, so an event that it drops costs almost nothing.
   private ready(): boolean {
     needStack(500);
     return (
@@ -205,17 +208,18 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
   ): string | undefined {
     try {
       if (!this.ready() || !this.sampled()) return undefined;
+      const scrub = this.options.scrub !== false;
       const text = safeText(message);
       const params = context.params;
       const values: unknown[] = [];
       const formatted = params
         ? text.replace(/\{([\w.]+)\}/g, (whole, name: string) => {
             if (!(name in params)) return whole;
-            values.push(params[name]);
-            const value = params[name];
+            const value = scrub && isSensitiveKey(name) ? "[Filtered]" : params[name];
+            values.push(value);
             return typeof value === "string"
               ? value
-              : (JSON.stringify(normalize(value, this.options.scrub !== false)) ?? safeText(value));
+              : (JSON.stringify(normalize(value, scrub)) ?? safeText(value));
           })
         : text;
       const body: MothtrapEvent["message"] = { formatted: cutString(formatted, 8192) };
@@ -402,10 +406,8 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
     return id;
   }
 
-  /**
-   * The event as JSON. The transport never encodes it again. An event of more
-   * than 1 MiB loses its extra, then its breadcrumbs, frames and contexts.
-   */
+  // The event as JSON. The transport never encodes it again. An event of more
+  // than 1 MiB loses its extra, then its breadcrumbs, frames and contexts.
   private encode(event: MothtrapEvent): { json: string; size: number } {
     const cuts = [
       () => delete event.extra,

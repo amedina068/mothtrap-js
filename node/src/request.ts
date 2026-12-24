@@ -3,7 +3,14 @@
 // the PHP SDK: an allow list of headers, no cookies, no body by default.
 
 import type { IncomingHttpHeaders } from "node:http";
-import { cutString, normalize, normalizeMap, type RequestData, type Trace } from "@mothtrap/core";
+import {
+  cutString,
+  isSensitiveKey,
+  normalize,
+  normalizeMap,
+  type RequestData,
+  type Trace,
+} from "@mothtrap/core";
 import type { RequestBodyPolicy } from "./types";
 
 /** The headers that the SDK sends by default. */
@@ -53,6 +60,15 @@ export interface CollectedRequest {
   trace?: Trace;
 }
 
+/** The headers that hold a URL or a path. */
+const URL_HEADERS =
+  /^(referer|origin|(content-)?location|destination|x-(original|rewrite)-url|x-forwarded-uri)$/;
+
+/** The URL rule of the event: no user info, no query string and no fragment. */
+function cleanUrl(url: string): string {
+  return url.split(/[?#]/)[0]!.replace(/^([a-z][\w+.-]*:)?\/\/[^/\\]*@/i, "$1//");
+}
+
 function headerValue(value: string | string[] | undefined): string | undefined {
   if (value === undefined) return undefined;
   return Array.isArray(value) ? value.join(", ") : value;
@@ -84,8 +100,11 @@ export function filterHeaders(
     const lower = name.toLowerCase();
     if (!allowed.has(lower) || (lower === "x-forwarded-for" && !forwarded)) continue;
     const value = headerValue(raw);
-    if (value !== undefined) out[headerCase(lower)] = cutString(value, 1024);
+    if (value === undefined) continue;
+    const url = URL_HEADERS.test(lower) || /^[a-z][\w+.-]*:\/\//i.test(value);
+    out[headerCase(lower)] = cutString(url ? cleanUrl(value) : value, 1024);
   }
+  // The key rule comes last, so it wins.
   return (normalizeMap(out, options.scrub) as Record<string, string> | undefined) ?? {};
 }
 
@@ -145,10 +164,14 @@ export function bodyData(
     try {
       body = JSON.parse(body);
     } catch {
-      return { body: cutString(body as string, 1024) };
+      // The text goes out as it is.
     }
   }
   if (typeof body === "string" && form) body = Object.fromEntries(new URLSearchParams(body));
+  // A text has no keys to filter, so one sensitive word hides all of it.
+  if (typeof body === "string" && options.scrub && isSensitiveKey(body)) {
+    return { body: "[Filtered]" };
+  }
   return { body: normalize(body, options.scrub) };
 }
 

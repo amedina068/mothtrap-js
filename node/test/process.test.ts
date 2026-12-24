@@ -301,6 +301,74 @@ describe("the behavior of Node does not change", () => {
     }, 60_000);
   }
 
+  test("a rejection with a value that is not an Error keeps its detail", async () => {
+    const values = {
+      object: ['{ code: 42, password: "hunter2" }', '{"code":42,"password":"[Filtered]"}'],
+      text: ['"boom"', "boom"],
+      nothing: ["undefined", "undefined"],
+    };
+    const cases = MODES.slice(0, 2).flatMap((mode) =>
+      ["none", "exception", "rejection"].flatMap((listener) =>
+        Object.entries(values).map(([name, value]) => ({ mode, listener, name, value })),
+      ),
+    );
+    await Promise.all(
+      cases.map(({ mode, listener, name, value }) =>
+        run(
+          `detail-${mode}-${listener}-${name}`,
+          `${LISTENERS[listener]}\nMothtrap.setTag("case", "${mode} ${listener} ${name}"); Promise.reject(${value[0]});`,
+          "",
+          [`--unhandled-rejections=${mode}`],
+        ),
+      ),
+    );
+    const got = (await events()).map(({ data }) => [
+      (data as { tags?: { case?: string } }).tags?.case,
+      data.exceptions![0]!.message,
+      data.exceptions![0]!.mechanism,
+    ]);
+    expect(got.sort()).toEqual(
+      cases
+        .map(({ mode, listener, name, value }) => [
+          `${mode} ${listener} ${name}`,
+          `Non-Error value: ${value[1]}`,
+          { type: "onunhandledrejection", handled: false, synthetic: true },
+        ])
+        .sort(),
+    );
+  }, 60_000);
+
+  test("an Error after a value that is not an Error has its own detail", async () => {
+    const body = `process.on("uncaughtException", () => {});
+      Promise.reject({ first: 1 });
+      setTimeout(() => Promise.reject(new Error("second")), 20);
+      setTimeout(() => { throw new Error("third"); }, 40);`;
+    for (const mode of ["throw", "strict"]) {
+      await reference.control("reset", {});
+      await run(`order-${mode}`, body, "", [`--unhandled-rejections=${mode}`]);
+      const messages = (await events()).map(({ data }) => data.exceptions![0]!.message);
+      expect(messages.sort()).toEqual(['Non-Error value: {"first":1}', "second", "third"]);
+    }
+  });
+
+  test("close gives process.emit back", async () => {
+    const body = `await Mothtrap.close(0); console.log(process.emit === globalThis.emit);`;
+    expect((await run("emit", body, "", [], "globalThis.emit = process.emit;")).stdout).toBe(
+      "true\n",
+    );
+  });
+
+  test("with warn-with-error-code, one line tells that the SDK does not see the rejections", async () => {
+    const flags = ["--unhandled-rejections=warn-with-error-code"];
+    const listener = 'process.on("unhandledRejection", () => {});';
+    for (const mode of ["node", "always", "never"]) {
+      const none = await run(`unseen-${mode}`, "", `exitMode: "${mode}"`, flags);
+      expect(none.stderr.match(/\[mothtrap\].*unhandledRejection listener/g)).toHaveLength(1);
+    }
+    expect((await run("seen", "", "", flags, listener)).stderr).toBe("");
+    expect((await run("unseen-throw", "", "")).stderr).toBe("");
+  });
+
   test("a flag of the command line wins over NODE_OPTIONS", () => {
     const { execArgv } = process;
     const options = process.env.NODE_OPTIONS;

@@ -182,13 +182,13 @@ Mothtrap.captureMessage("Order {order} failed", "error", { params: { order: 42 }
 | `contextLines` | `5` | The source lines before and after each frame line, from 0 to 5. |
 | `globalHandlers` | `true` | Installs the `uncaughtException` and `unhandledRejection` handlers. |
 | `exitMode` | `node` | What the SDK does after an uncaught error. See "Uncaught errors and the exit". |
-| `shutdownTimeout` | `2000` | The time limit of the last send before the process ends, in milliseconds. |
+| `shutdownTimeout` | `2000` | The time limit of the last send before the process ends, in milliseconds. The maximum is 2000. To wait longer, call `await Mothtrap.flush(timeoutMs)` at the end of your code. |
 | `compress` | `true` | Compresses a body larger than 1 KiB with gzip. |
 | `outagePause` | `60000` | The length of the outage pause, in milliseconds. See "When Mothtrap is down". |
 | `maxQueueSize` | `100` | The most events that wait to send, retries included. A queue with this count goes out at once. While the queue is full, the SDK drops each new event. |
 | `maxQueueBytes` | `10485760` | The most bytes of the events that wait to send, retries included. |
 | `timeout` | `5000` | The time limit of one request with its answer, in milliseconds. The maximum is 10000. |
-| `fetch` | none | A function with the form of `fetch` that sends the requests. Without it, the SDK uses `node:http` or `node:https`. |
+| `fetch` | none | A function with the form of `fetch` that sends the requests. Without it, the SDK uses `node:http` or `node:https`. See "How the SDK sends" for its effect on the end of the process. |
 | `scrub` | `true` | Replaces the values of sensitive keys (`password`, `token`, `secret`, `cookie`, `session` and more) with `[Filtered]`. See "Privacy defaults". |
 | `enabled` | `true` | `false` turns off all sends, for tests. |
 | `debug` | `false` | Logs each capture, each dropped event and each answer of the server to the console. The logs never show the key. |
@@ -201,6 +201,8 @@ The SDK sends little personal data by default:
 - `request.headers` has only these headers: `Accept`, `Accept-Language`, `Content-Type`, `Content-Length`, `Host`, `Origin`, `Referer`, `User-Agent` and `X-Request-Id`. `X-Forwarded-For` needs `sendUserIp`, or its name in `requestHeaders`.
 - `Authorization`, `Cookie`, `Set-Cookie` and `Proxy-Authorization` are never sent unless you add them by name. With `scrub`, their values are still `[Filtered]`.
 - No cookies. No request body (`body_omitted` is `policy`). The URL has no query string and no fragment.
+- A header value that is a URL has no query string, no fragment and no user info, for example `Referer`, `Origin` and `Location`.
+- With `scrub`, a body that is only text becomes `[Filtered]` when it contains a sensitive word, for example `password`. This applies to `text/*` and to a JSON body that does not parse.
 - With `scrub`, these values become `[Filtered]`: the value of a sensitive key in the query, the body, extra, contexts, `user.data` and breadcrumb data, and a bearer token, a Mothtrap key, a JSON Web Token or a URL password in the source lines.
 - No environment variables, no local variables and no frame arguments.
 
@@ -229,6 +231,8 @@ The server also applies its PII rules to each event.
 - After `401`, `403`, `404` or `405` with a Mothtrap error code, the SDK drops the queue and sends nothing more in this process. It logs one error with the fix.
 - The SDK never throws into the app. It logs its own errors one time to the console, with the prefix `[mothtrap]`.
 - A proxy for `fetch` that the app sets with `setGlobalDispatcher` of `undici` has no effect on the SDK. On Node 24 and later, use `NODE_USE_ENV_PROXY=1`. As an alternative, use the option `fetch`.
+- The SDK does not use the global `fetch`. A mock of the global `fetch` in a test has no effect on the SDK. Give the mock to the SDK with the option `fetch`.
+- With the option `fetch`, a request can keep the process alive until the answer comes, or until `timeout`.
 - `captureException` of the same error object two times sends it one time. Thus an error that `errorHandler` sent and that the app logs with `captureException` gives one event.
 
 ## When Mothtrap is down
@@ -258,17 +262,17 @@ The SDK also writes one line in these cases, not one line for each event:
 
 - A rate limit starts. The line gives the status and the length of the wait.
 - The queue is full.
-- The process ends and events were not sent. The line gives the count and the cause. If the app calls `process.exit()`, call `await Mothtrap.flush()` before it.
+- The process ends, or the app closes the client, and events were not sent. The line gives the count and the cause. The count has each lost event one time, also the events that a pause, a rate limit or a full queue dropped.
 
 The option `outagePause` changes the length of the pause. If the server sends a longer `Retry-After`, the longer time applies.
 
 These limits also protect the app:
 
-- One request takes at most 5 seconds (`timeout`), with the answer. The SDK accepts 10 seconds at most.
+- One request takes at most 5 seconds (`timeout`), with the answer. The SDK accepts 10 seconds at most. If the time ends before the end of the answer, the send failed.
 - The SDK reads at most 64 KiB of an answer.
 - The queue has a limit by count (`maxQueueSize`) and by bytes (`maxQueueBytes`).
 - A request does not keep the process alive. At the end of the process, the SDK waits at most 2 seconds (`shutdownTimeout`). During a pause, it does not wait.
-- The DNS lookup and the connection take at most 1.5 seconds. If the DNS server does not answer, the SDK does not call `dns.lookup`, so it does not block the lookups of the app.
+- The DNS lookup and the connection take at most 1.5 seconds. If the DNS server does not answer, the SDK does not call `dns.lookup`, so it does not block the lookups of the app. With a proxy, the 1.5 seconds include the tunnel.
 
 ## Uncaught errors and the exit
 
@@ -276,13 +280,15 @@ A listener for `uncaughtException` or `unhandledRejection` changes the behavior 
 
 | `exitMode` | After an uncaught exception | After an unhandled rejection |
 |---|---|---|
-| `node` (default) | The SDK sends the error, prints it to stderr, sends the queue (at most `shutdownTimeout`) and exits with code 1. If the app has its own `uncaughtException` listener, the process does not exit. | The same. If the app has its own `unhandledRejection` or `uncaughtException` listener, the process does not exit. The SDK obeys the `--unhandled-rejections` flag of Node. |
-| `always` | The SDK sends the error and exits with code 1, also when the app has its own listener. | The same. |
-| `never` | The SDK sends the error. The process does not exit. | The same. |
+| `node` (default) | The SDK sends the error, prints it to stderr, sends the queue (at most `shutdownTimeout`) and exits with code 1. If the app has its own `uncaughtException` listener, the process does not exit. | The same. If the app has its own `unhandledRejection` or `uncaughtException` listener, the process does not exit. The SDK obeys the `--unhandled-rejections` flag of Node. See below for `warn-with-error-code`. |
+| `always` | The SDK sends the error and exits with code 1, also when the app has its own listener. | The same, but not with `warn-with-error-code` and no listener of the app. |
+| `never` | The SDK sends the error. The process does not exit. | The same, but not with `warn-with-error-code` and no listener of the app. |
 
 With `node`, the process ends or lives as it does with no SDK, for each value of `--unhandled-rejections`. In a worker thread, the parent gets the `error` event.
 
-With `--unhandled-rejections=warn-with-error-code`, a listener removes the warning and the exit code of Node. Thus the SDK sends a rejection in this mode only when the app has its own `unhandledRejection` listener.
+With `--unhandled-rejections=warn-with-error-code`, a listener removes the warning and the exit code of Node. Thus the SDK sends a rejection in this mode only when the app has its own `unhandledRejection` listener. This applies to each `exitMode`. If the app has no such listener when `init` runs, the SDK writes one line.
+
+A rejection can have a reason that is not an `Error`, for example an object. To read it, the SDK wraps `process.emit` in the modes `throw` and `strict`. The wrapper changes no event, and `close` removes it.
 
 After an uncaught exception, the state of the process is not known. Use `never` only when another part of the app stops the process.
 

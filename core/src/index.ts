@@ -21,8 +21,10 @@ export {
   type Item,
   later,
   MAX_ANSWER_BYTES,
+  type Result,
   retryAfterSeconds,
   type Send,
+  sizeOf,
   Transport,
   type TransportOptions,
 } from "./transport";

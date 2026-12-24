@@ -155,7 +155,9 @@ Mothtrap.captureMessage("Order {order} failed", "error", { params: { order: 42 }
 - The SDK name in each batch is `mothtrap.javascript.browser`, with the package `npm:@mothtrap/browser`. `@mothtrap/vue` sends its own name.
 - One `POST` to `/api/ingest/v1/batch?key=mtp_...&protocol=1.3` with `Content-Type: text/plain;charset=UTF-8` and `credentials: "omit"`. This is a "simple" request, so the browser sends no preflight. The protocol version is in the query, not in a `Mothtrap-Protocol` header, because a custom header makes a preflight. A server older than Mothtrap v0.5.0 does not allow that header in its preflight answer.
 - The SDK collects events and sends them together: after 20 events, or 5 seconds after the first event, or when the page goes away.
-- When the page goes away (`pagehide`, or `visibilitychange` to hidden), the SDK sends with `keepalive`. The browser limits all the keepalive bodies of the page to 64 KiB, also those of the app. Thus the SDK sends the newest events that fit in 30 KiB. The other events stay in the queue, and the SDK sends them if the page stays open. If the browser refuses the keepalive request, the SDK sends the body with `navigator.sendBeacon`.
+- When the page goes away (`pagehide`, or `visibilitychange` to hidden), the SDK sends with `keepalive`. The browser limits all the keepalive bodies of the page to 64 KiB, also those of the app. Thus the SDK sends the newest events that fit in 30 KiB. A larger event goes out with only its newest breadcrumbs. The other events stay in the queue, and the SDK sends them if the page stays open. If the browser refuses the keepalive request, the SDK sends the body with `navigator.sendBeacon`.
+- An event that has more than about 29 KiB with no breadcrumbs cannot go out when the page goes away. If the page closes before the usual batch sends this event, the event is lost. A large `extra` or a large context is the usual cause.
+- The page can stay open, for example after a change of the tab. If this send failed, the events go back to the queue. Then the SDK sends them in the usual way, with the same ids. This send never starts an outage pause.
 - After a network error, a timeout, or `408`, `500`, `502`, `503` or `504`, the SDK sends the same batch again, at most 3 times. The wait before each retry is random, up to 1, 2 and then 4 seconds. A retry keeps the event ids, so the server stores each event one time. If the last retry fails, an outage pause starts (see "When Mothtrap is down").
 - The SDK sends one request at a time.
 - After `429`, the SDK waits for `Retry-After` and drops new events until then. If the answer has no Mothtrap error code, the wait is one hour at most. `Mothtrap-Rate-Limits` can stop one item type for a time. A server older than Mothtrap v0.5.0 sends this header with the old name `Rustybar-Rate-Limits`. The SDK reads both names.
@@ -195,7 +197,7 @@ The option `outagePause` changes the length of the pause. If the server sends a 
 
 These limits also protect the page:
 
-- One request takes at most 10 seconds (`timeout`), with the answer. The SDK accepts 10 seconds at most.
+- One request takes at most 10 seconds (`timeout`), with the answer. The SDK accepts 10 seconds at most. If the time ends before the end of the answer, the send failed.
 - The SDK reads at most 64 KiB of an answer.
 - The queue has a limit by count (`maxQueueSize`) and by bytes (`maxQueueBytes`).
 - The browser gives 64 KiB to all the `keepalive` requests and beacons of the page. The SDK uses at most 30 KiB when the page goes away, for at most 3 seconds.

@@ -59,9 +59,10 @@ function contractFail(message) {
 }
 
 /** Runs the scenario in a child process that ends with an uncaught exception. */
-function child(name) {
+function child(name, ...flags) {
   return new Promise((resolve) => {
-    const process_ = spawn(process.execPath, [self, name, "--child"], { env, stdio: "ignore" });
+    const args = [self, name, "--child", ...flags];
+    const process_ = spawn(process.execPath, args, { env, stdio: "ignore" });
     process_.on("close", (code) => resolve(code));
   });
 }
@@ -445,6 +446,38 @@ const scenarios = {
     await pauseEnd();
     await sendEach("outage back");
   },
+};
+
+/** The parent prints the exit code of the child, with the SDK and with no SDK. */
+function crash(name, fault) {
+  return async () => {
+    if (!process.argv.includes("--child")) {
+      output.native_exit_code = await child(name, "--native");
+      output.child_exit_code = await child(name);
+      return;
+    }
+    if (!process.argv.includes("--native")) init();
+    setTimeout(fault, 1);
+    await sleep(10_000);
+  };
+}
+scenarios.uncaught_exit_flush = crash("uncaught_exit_flush", () =>
+  contractFail("contract uncaught_exit_flush"),
+);
+scenarios.unhandled_rejection = crash("unhandled_rejection", () =>
+  Promise.reject(new Error("contract unhandled_rejection")),
+);
+scenarios.queue_overflow = async () => {
+  init({ maxQueueSize: 5 });
+  Mothtrap.captureMessage("queue 0");
+  void Mothtrap.flush(15_000);
+  await sleep(200);
+  const started = performance.now();
+  for (let n = 1; n < 30; n++) Mothtrap.captureMessage(`queue ${n}`);
+  output.capture_ms = performance.now() - started;
+  output.queue_size = 5;
+  output.captured = 30;
+  await flush();
 };
 
 // The steps are the same. Only the answers of the server are different.

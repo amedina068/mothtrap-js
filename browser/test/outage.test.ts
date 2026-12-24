@@ -259,21 +259,33 @@ describe("a server that does not answer", () => {
     expect(state.most).toBe(1);
   });
 
-  test("a pause that starts during the wait of a retry stops the retry", async () => {
-    vi.spyOn(Math, "random").mockReturnValue(0.9);
+  test("a pause that starts in the first half of a split batch stops the second half", async () => {
     const { client, sent } = makeClient(
       {},
-      [down4()[0]!, { status: 522 }].map((reply) => ({
+      [{ status: 413 }, html(522)].map((reply) => ({
         ...reply,
-        headers: {},
+        ...(reply.status === 413 ? { body: { error: { code: "body_too_large" } } } : {}),
       })),
     );
-    await send(client, "first");
-    client.captureMessage("the page goes away");
-    client.transport.flushQueue(true);
-    await vi.advanceTimersByTimeAsync(PAUSE - 1000);
-    expect(texts(sent)).toEqual(["first", "the page goes away"]);
-    expect(client.transport.dropped).toBeGreaterThan(0);
+    client.captureMessage("one");
+    client.captureMessage("two");
+    client.transport.flushQueue();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(texts(sent)).toEqual(["one", "two", "one"]);
+    expect(client.transport.dropped).toBe(2);
+  });
+
+  test("a batch that the server refuses for its size counts as lost, with one line", async () => {
+    const { client } = makeClient({}, [
+      { status: 413, body: { error: { code: "body_too_large" } } },
+      { status: 400, body: { error: { code: "bad_request" } } },
+    ]);
+    await send(client, "too large");
+    expect(client.transport.dropped).toBe(1);
+    expect(error.mock.calls.map(String)).toEqual([expect.stringContaining("413 body_too_large")]);
+    await send(client, "bad");
+    expect(client.transport.dropped).toBe(2);
+    expect(client.transport.paused).toBe(false);
   });
 
   test("flush resolves false at once when the next retry is after its time limit", async () => {
@@ -318,18 +330,77 @@ describe("a server that does not answer", () => {
     });
   }
 
-  test("a body that stops in the middle ends at the time limit", async () => {
-    const fetch = (async () =>
-      new Response(new ReadableStream({ start() {} }), {
-        status: 403,
-      })) as unknown as typeof globalThis.fetch;
-    const { client } = makeClient({ fetch, timeout: 3000 });
+  for (const [name, start, line] of [
+    ["stops", () => {}, "the request timed out."],
+    [
+      "breaks",
+      (controller: ReadableStreamDefaultController) => controller.error(new TypeError("reset")),
+      "the connection failed (network error).",
+    ],
+  ] as const) {
+    test(`a body that ${name} in the middle is a failed send, with its retries`, async () => {
+      const fetch = vi.fn(async () => new Response(new ReadableStream({ start }), { status: 202 }));
+      const { client } = makeClient({
+        fetch: fetch as unknown as typeof globalThis.fetch,
+        timeout: 3000,
+      });
+      client.captureMessage("x");
+      const done = vi.fn();
+      void client.flush(60_000).then(done);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(done).toHaveBeenCalledWith(true);
+      expect(fetch).toHaveBeenCalledTimes(4);
+      expect(warn.mock.calls.map(String)).toEqual([
+        `[mothtrap] errors.example.com: ${line} The SDK drops the events and sends nothing for 60 seconds.`,
+      ]);
+    });
+  }
+
+  test("a body that has no end does not change a rate limit", async () => {
+    const fetch = vi.fn(
+      async () =>
+        new Response(new ReadableStream({ start() {} }), {
+          status: 429,
+          headers: { "retry-after": "7200" },
+        }),
+    );
+    const { client } = makeClient({ fetch: fetch as unknown as typeof globalThis.fetch });
     client.captureMessage("x");
-    const done = vi.fn();
-    void client.flush(60_000).then(done);
-    await vi.advanceTimersByTimeAsync(3100);
-    expect(done).toHaveBeenCalledWith(true);
-    expect(client.enabled).toBe(true);
+    client.transport.flushQueue();
+    await vi.advanceTimersByTimeAsync(3_000_000);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(client.transport.isBlocked("event")).toBe(true);
+    expect(client.transport.paused).toBe(false);
+  });
+
+  test("no batch goes out with 0 items when the page hide takes the queue", async () => {
+    const batches: string[][] = [];
+    const fetch = (async (_url: string, init: RequestInit) => {
+      const { items } = JSON.parse(init.body as string);
+      batches.push(
+        items.map(
+          (item: { data: { message: { formatted: string } } }) => item.data.message.formatted,
+        ),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return new Response('{"items":[]}', { status: 202 });
+    }) as typeof globalThis.fetch;
+    const { client } = makeClient({ fetch });
+    client.install();
+    client.captureMessage("one");
+    client.transport.flushQueue();
+    window.dispatchEvent(new Event("pagehide"));
+    await vi.advanceTimersByTimeAsync(1000);
+    // The first batch sends, and the page hide takes the event of the second one.
+    client.captureMessage("two");
+    client.transport.flushQueue();
+    await vi.advanceTimersByTimeAsync(10);
+    client.captureMessage("three");
+    client.transport.flushQueue();
+    window.dispatchEvent(new Event("pagehide"));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(batches).toEqual([["one"], ["two"], ["three"]]);
+    await client.close(0);
   });
 
   test("one request takes 10 seconds at most, for each value of the timeout option", async () => {
@@ -389,10 +460,213 @@ describe("the page hide", () => {
     hide();
     await vi.advanceTimersByTimeAsync(3100);
     expect(signals[0]?.aborted).toBe(true);
+    expect(client.transport.paused).toBe(false);
+    // The usual sender sends the event again, and the next page hide has its own request.
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(signals).toHaveLength(2);
     client.captureMessage("two");
     hide();
-    expect(signals).toHaveLength(1);
+    expect(signals).toHaveLength(3);
     await client.close(0);
+  });
+
+  const crumb = (n: number, size = 1000) => ({ message: `crumb ${n} ${"x".repeat(size)}` });
+  const crumbs = (request: ReturnType<typeof makeClient>["sent"][0], index: number) =>
+    request.batch.items[index]!.data.breadcrumbs!.map((item) => item.message!.split(" ")[1]);
+
+  test("a large event goes out with its newest breadcrumbs, and the older events too", async () => {
+    const { client, sent } = makeClient();
+    client.install();
+    for (let n = 0; n < 4; n++) client.captureMessage(`m${n}`, "info", big);
+    for (let n = 0; n < 50; n++) client.addBreadcrumb(crumb(n));
+    client.captureMessage("large");
+    hide();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(texts(sent)).toEqual(["m0", "m1", "m2", "m3", "large"]);
+    expect(sizeOf(sent[0]!)).toBeLessThanOrEqual(30 * 1024);
+    const kept = crumbs(sent[0]!, 4);
+    expect(kept.length).toBeGreaterThan(5);
+    expect(kept).toEqual(Array.from({ length: 50 }, (_, n) => `${n}`).slice(-kept.length));
+    await client.close(0);
+  });
+
+  test("an event that is too large with no breadcrumbs does not stop the other events", async () => {
+    const { client, sent } = makeClient();
+    client.install();
+    for (let n = 0; n < 3; n++) client.captureMessage(`m${n}`);
+    const extra = Object.fromEntries(
+      Array.from({ length: 40 }, (_, n) => [`k${n}`, "x".repeat(1000)]),
+    );
+    client.captureMessage("huge", "info", { extra });
+    hide();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(texts(sent)).toEqual(["m0", "m1", "m2"]);
+    // The page lives: the large event goes out in the usual batch.
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(texts(sent)).toEqual(["m0", "m1", "m2", "huge"]);
+    await client.close(0);
+  });
+
+  test("breadcrumbs that are not a list do not stop the send", async () => {
+    const { client, sent } = makeClient({
+      beforeSend: (event) =>
+        event.message?.formatted === "bad"
+          ? Object.assign(event, { breadcrumbs: "x".repeat(40_000) })
+          : event,
+    });
+    client.install();
+    client.captureMessage("good");
+    client.captureMessage("bad");
+    hide();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(texts(sent)).toEqual(["good", "bad"]);
+    await client.close(0);
+  });
+
+  test("one page hide sends 100 events at most", async () => {
+    const { client, sent } = makeClient({ maxQueueSize: 1000, maxEventsPerPage: 1000 });
+    const { transport } = client;
+    // The usual sender is busy, so the queue has more than one batch.
+    for (let n = 0; n < 150; n++) {
+      const event = {
+        timestamp: "2026-12-23T00:00:00.000Z",
+        platform: "javascript",
+        level: "info",
+        message: { formatted: "x" },
+      };
+      const json = JSON.stringify(event);
+      const id = `0190a5b0-0000-7000-8000-${String(n).padStart(12, "0")}`;
+      transport.add({ type: "event", id, json, size: json.length });
+    }
+    transport.flushQueue(true);
+    await vi.advanceTimersByTimeAsync(0);
+    const [first] = sent.filter((request) => request.init.keepalive);
+    expect(first!.batch.items).toHaveLength(100);
+    expect(first!.batch.items.at(-1)!.id).toContain("000149");
+  });
+
+  const ids = (request: ReturnType<typeof makeClient>["sent"][0]) =>
+    request.batch.items.map((item) => item.id);
+
+  for (const [name, reply, wait] of [
+    ["503", { status: 503 }, 1000],
+    ["503 with Retry-After", { status: 503, headers: { "retry-after": "20" } }, 20_000],
+    ["429", { status: 429, headers: { "retry-after": "20" } }, 20_000],
+    ["413", { status: 413, body: { error: { code: "body_too_large" } } }, 1000],
+    ["an HTML page", html(200), 1000],
+  ] as const) {
+    test(`after ${name}, the events go back to the front of the queue with the same ids`, async () => {
+      const { client, sent } = makeClient({}, [reply as never]);
+      client.install();
+      client.captureMessage("one");
+      client.captureMessage("two");
+      hide();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(sent).toHaveLength(1);
+      expect(client.transport.waiting).toBe(2);
+      expect(client.transport.paused).toBe(false);
+      client.captureMessage("three");
+      await vi.advanceTimersByTimeAsync(wait - 100);
+      if (wait > 1000) expect(sent).toHaveLength(1);
+      hide();
+      if (wait > 1000) expect(sent).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(5200);
+      expect(texts(sent).slice(2, 4)).toEqual(["one", "two"]);
+      expect(sent.slice(1).flatMap(ids).slice(0, 2)).toEqual(ids(sent[0]!));
+      expect(client.transport.dropped).toBe(name === "429" ? 1 : 0);
+      expect(warn).toHaveBeenCalledTimes(name === "429" ? 1 : 0);
+      await client.close(0);
+    });
+  }
+
+  test("a network error does not pause, and the usual sender sends the events again", async () => {
+    let up = false;
+    const good = makeClient();
+    const { fetch: ok } = good.client.options as { fetch: typeof globalThis.fetch };
+    const fetch = (async (url: string, init: RequestInit) => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      if (!up) throw new TypeError("Failed to fetch");
+      return ok(url, init);
+    }) as typeof globalThis.fetch;
+    const { client } = makeClient({ fetch });
+    client.install();
+    client.captureMessage("one");
+    hide();
+    client.captureMessage("two");
+    await vi.advanceTimersByTimeAsync(60);
+    up = true;
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(texts(good.sent)).toEqual(["one", "two"]);
+    expect(warn).not.toHaveBeenCalled();
+    await client.close(0);
+  });
+
+  test("the events of an open page-hide request count in the limits of the queue", async () => {
+    const fetch = vi.fn(() => new Promise<Response>(() => {}));
+    const { client } = makeClient({ fetch, maxQueueSize: 5, maxQueueBytes: 4000 });
+    client.install();
+    for (let n = 0; n < 4; n++) client.captureMessage(`m${n}`);
+    hide();
+    expect(client.captureMessage("m4")).toBeDefined();
+    expect(client.captureMessage("too many")).toBeUndefined();
+    await client.close(0);
+    const small = makeClient({ fetch, maxQueueBytes: 4000 }).client;
+    small.captureMessage("x", "info", {
+      extra: { a: "x".repeat(1000), b: "x".repeat(1000), c: "x".repeat(1000) },
+    });
+    small.transport.flushQueue(true);
+    expect(small.captureMessage("y", "info", { extra: { a: "x".repeat(1000) } })).toBeUndefined();
+  });
+
+  test("the events that went back count in the bytes of the queue", async () => {
+    const { client } = makeClient({ maxQueueBytes: 4500 }, [
+      { status: 503, headers: { "retry-after": "20" } },
+    ]);
+    client.captureMessage("one", "info", big);
+    client.transport.flushQueue(true);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(client.captureMessage("two", "info", big)).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(client.captureMessage("three", "info", big)).toBeDefined();
+  });
+
+  test("the events of a page-hide request that fails after close or after a pause are lost", async () => {
+    for (const end of ["close", "pause"]) {
+      const { client, sent } = makeClient({}, [{ status: 503, headers: { "retry-after": "0" } }]);
+      client.captureMessage("one");
+      client.transport.flushQueue(true);
+      if (end === "close") client.transport.close();
+      else (client.transport as unknown as { pause(why: string): void }).pause("a test.");
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(sent).toHaveLength(1);
+      expect(client.transport.dropped).toBe(1);
+      expect(client.transport.waiting).toBe(0);
+    }
+  });
+
+  test("a page that closes sends a refused request one time, with sendBeacon", async () => {
+    const beacon = vi.fn(() => true);
+    Object.defineProperty(navigator, "sendBeacon", { value: beacon, configurable: true });
+    try {
+      const { client, sent } = makeClient({}, [new TypeError("keepalive quota")]);
+      client.install();
+      client.captureMessage("last");
+      hide();
+      // Only microtasks run between the two events of a page that closes.
+      for (let n = 0; n < 50; n++) await Promise.resolve();
+      expect(beacon).toHaveBeenCalledTimes(1);
+      hide();
+      for (let n = 0; n < 50; n++) await Promise.resolve();
+      expect(sent).toHaveLength(1);
+      expect(beacon).toHaveBeenCalledTimes(1);
+      // The page did not close. The result of the beacon is not known.
+      await vi.advanceTimersByTimeAsync(2100);
+      expect(sent).toHaveLength(2);
+      expect(ids(sent[1]!)).toEqual(ids(sent[0]!));
+      await client.close(0);
+    } finally {
+      delete (navigator as { sendBeacon?: unknown }).sendBeacon;
+    }
   });
 
   test("the SDK sends nothing on page hide during a pause", async () => {

@@ -27,6 +27,8 @@ interface Reporter {
   captureException(error: unknown, context?: CaptureContext): string | undefined;
   /** Sends the queue with no retry, before the process ends. */
   finish(timeoutMs: number): Promise<void>;
+  /** Logs one line to the console. */
+  warn(message: string): void;
 }
 
 /** The --unhandled-rejections mode of Node: throw (the default), strict, warn, none or warn-with-error-code. */
@@ -77,21 +79,59 @@ export function installHandlers(client: Reporter, mode: ExitMode, timeoutMs: num
         throw error;
       });
     };
-    client.finish(timeoutMs).then(done, done);
+    const finish = () => void client.finish(timeoutMs).then(done, done);
+    if (late) late = finish;
+    else finish();
   };
+
+  const captureRejection = (reason: unknown) =>
+    client.captureException(reason, {
+      mechanism: { type: "onunhandledrejection", handled: false },
+    });
+
+  // For a reason that is not an Error, Node raises an error with the text
+  // "#<Object>". Only process.emit() gets the reason itself, also when no
+  // listener exists. In the mode throw, Node calls it before it raises the
+  // error. In the mode strict, Node calls it at once after the listeners.
+  let raised: { reason: unknown } | undefined;
+  /** In the mode strict: what runs after the capture of the reason. */
+  let late: (() => void) | undefined;
+  const { emit } = process;
+  const spy = function (this: NodeJS.Process, ...args: unknown[]): boolean {
+    if (args[0] !== REJECTION) return Reflect.apply(emit, this, args);
+    if (late) {
+      const next = late;
+      late = undefined;
+      captureRejection(args[1]);
+      next();
+    }
+    if (rejections === "throw") raised = { reason: args[1] };
+    const handled = Reflect.apply(emit, this, args);
+    if (handled) raised = undefined;
+    return handled;
+  } as typeof emit;
 
   // The monitor runs before the listeners. So the SDK captures the crash before
   // a listener of the app does it as a handled error. The monitor also sees a
   // listener of the app that process.once() removes.
   const onMonitor = (error: unknown, origin?: string) => {
     alone = process.listeners("uncaughtException").every((listener) => listener === onException);
+    const { reason } = raised ?? { reason: error };
+    raised = undefined;
     if (exiting || process.hasUncaughtExceptionCaptureCallback()) return;
-    client.captureException(
-      error,
-      origin === REJECTION
-        ? { mechanism: { type: "onunhandledrejection", handled: false } }
-        : { level: "fatal", mechanism: { type: "onuncaughtexception", handled: false } },
-    );
+    if (origin !== REJECTION) {
+      client.captureException(error, {
+        level: "fatal",
+        mechanism: { type: "onuncaughtexception", handled: false },
+      });
+    } else if (
+      rejections === "strict" &&
+      (error as { code?: unknown } | null)?.code === "ERR_UNHANDLED_REJECTION"
+    ) {
+      late = () => {};
+    } else {
+      captureRejection(reason);
+    }
   };
 
   const onException = (error: unknown) => {
@@ -101,9 +141,7 @@ export function installHandlers(client: Reporter, mode: ExitMode, timeoutMs: num
 
   const onRejection = (reason: unknown) => {
     if (exiting) return;
-    client.captureException(reason, {
-      mechanism: { type: "onunhandledrejection", handled: false },
-    });
+    captureRejection(reason);
     if (mode === "always") exit(reason);
   };
 
@@ -123,12 +161,22 @@ export function installHandlers(client: Reporter, mode: ExitMode, timeoutMs: num
   process.on("uncaughtException", onException);
   if (rejections === "warn" || rejections === "none") {
     process.prependListener(REJECTION, onRejection);
-  } else if (rejections !== "strict") {
+  } else if (rejections !== "warn-with-error-code") {
+    process.emit = spy;
+  }
+  if (rejections === "throw" || rejections === "warn-with-error-code") {
     if (process.listenerCount(REJECTION)) process.prependListener(REJECTION, onRejection);
     process.on("newListener", watch);
     process.on("removeListener", unwatch);
   }
+  if (rejections === "warn-with-error-code" && !process.listenerCount(REJECTION)) {
+    client.warn(
+      "Node runs with --unhandled-rejections=warn-with-error-code. In this mode, the SDK sends an unhandled rejection only when the app has its own unhandledRejection listener. Now the app has none.",
+    );
+  }
   return () => {
+    // If another library changed process.emit later, the function stays and does nothing.
+    if (process.emit === spy) process.emit = emit;
     process.off("removeListener", unwatch);
     process.off("newListener", watch);
     process.off(REJECTION, onRejection);

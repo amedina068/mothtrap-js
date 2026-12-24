@@ -489,6 +489,18 @@ describe("the request of an event (J8)", () => {
 test("a sensitive key in a parameter of a message is filtered in the text also", async () => {
   const { client, sent } = makeClient();
   client.captureMessage("login {user}", "info", { params: { user: { password: "hunter2" } } });
-  const [event] = await sentEvents(client, sent);
+  client.captureMessage("{password} {user.api_key} {order}", "info", {
+    params: { password: "hunter2", "user.api_key": "hunter2", order: 42 },
+  });
+  const [event, named] = await sentEvents(client, sent);
   expect(event!.message!.formatted).toBe('login {"password":"[Filtered]"}');
+  expect(named!.message).toEqual({
+    formatted: "[Filtered] [Filtered] 42",
+    template: "{password} {user.api_key} {order}",
+    params: ["[Filtered]", "[Filtered]", 42],
+  });
+  const raw = makeClient({ scrub: false });
+  raw.client.captureMessage("{token}", "info", { params: { token: "visible" } });
+  const [plain] = await sentEvents(raw.client, raw.sent);
+  expect(plain!.message!.formatted).toBe("visible");
 });

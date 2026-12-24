@@ -10,7 +10,7 @@ A Mothtrap server that is down, slow or behind a broken proxy does not affect th
 
 - The outage pause (PROTOCOL.md, section 7). When a send fails and no retry remains, the SDK drops the events and opens no connection for 60 seconds. Then one request is the probe. The option `outagePause` sets the length. One log line gives the host, the cause and the length.
 - The option `maxQueueBytes` (default 10 MiB) limits the bytes of the events that wait to send.
-- One log line tells about a rate limit, and one about a full queue. One log line gives the count of the events that the process did not send.
+- One log line tells about a rate limit, and one about a full queue. One log line at the end of the process, or at `close`, gives the count of all the lost events and the cause.
 - The contract suite uses the `mothtrap-protocol` tag `protocol-v1.3.2` (`.protocol-ref`). The driver runs the scenarios `outage_*` with the capabilities `outage_pause` and `background_queue`.
 
 ### Changed
@@ -23,7 +23,11 @@ A Mothtrap server that is down, slow or behind a broken proxy does not affect th
 - `flush` resolves `false` at once when the next retry comes after its time limit.
 - The SDK sends with `node:http` or `node:https`, not with the global `fetch`. Thus `setGlobalDispatcher` of `undici` has no effect on the SDK. On Node 24 and later, `NODE_USE_ENV_PROXY=1` still applies. The option `fetch` still replaces the sender.
 - A request does not keep the process alive. At the end of the process, the SDK sends the queue with no retry. It waits at most `shutdownTimeout` (2 seconds), or 0 seconds during a pause. Before, a server that did not answer held a script for 5 to 30 seconds.
-- With `--unhandled-rejections=warn-with-error-code`, the SDK sends a rejection only when the app has its own `unhandledRejection` listener. A listener of the SDK removes the warning and the exit code of Node.
+- `shutdownTimeout` is 2000 at most (PROTOCOL.md, section 2). To wait longer, call `await Mothtrap.flush(timeoutMs)`.
+- The SDK sends with `node:http` or `node:https`, not with the global `fetch`. A mock of the global `fetch` has no effect now: give it to the SDK with the option `fetch`. With this option, a request can keep the process alive until `timeout`.
+- A header value that is a URL goes out with no query string, no fragment and no user info, for example `Referer`. Before, a token in the `Referer` went out.
+- With `debug: true`, the line of a dropped event names the true cause: a pause or a rate limit with the seconds that remain, a full queue, a client that is off, or a filter of the app.
+- With `--unhandled-rejections=warn-with-error-code`, the SDK sends a rejection only when the app has its own `unhandledRejection` listener. A listener of the SDK removes the warning and the exit code of Node. This applies to each `exitMode`. If the app has no listener at `init`, the SDK writes one line.
 
 ### Fixed
 
@@ -36,7 +40,11 @@ A Mothtrap server that is down, slow or behind a broken proxy does not affect th
 - A stack line with many parentheses does not take seconds.
 - A key with a space, a line break or another bad character turns the SDK off with one setup line. The SDK also removes the key from each line that it logs. In v0.4.1, the text of an error can show the key.
 - `captureException(null)` and a promise that is rejected with no reason make an event. Before, the SDK lost them.
-- The text of `captureMessage` filters the sensitive keys in an object parameter. Before, only `params` had the filter.
+- The text of `captureMessage` filters the sensitive keys in an object parameter. Before, only `params` had the filter. A text parameter with a sensitive name, for example `{password}`, is `[Filtered]` in the text and in `params`. Before, its value went out.
+- With `requestBody`, a text body or a JSON body that does not parse becomes `[Filtered]` when it contains a sensitive word. Before, it went out as it was.
+- A proxy of `NODE_USE_ENV_PROXY` that opens no good tunnel does not hold the process or a socket.
+- A closed client removes its listeners from the process when its last batch ends.
+- A batch that the server refuses with `413` after the split writes one line. Before, the SDK dropped it in silence.
 - A capture on a full stack does not stop the process. Before, it stopped Node 24 when the app used an `AsyncLocalStorage`.
 - An uncaught error stays an unhandled event when a listener of the app captures the same error first.
 - A secret at the end of a long source line does not go out in part. The SDK scrubs the line before it cuts the line.

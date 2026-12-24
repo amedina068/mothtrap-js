@@ -156,35 +156,12 @@ export class NodeClient extends BaseClient<NodeOptions> {
   /** Installs the process handlers. */
   install(): void {
     if (this.transport.disabled) return;
-    // A request and a timer of the SDK do not keep the process alive. When the
-    // event loop is empty, send the queue. Node emits beforeExit again after
-    // each flush, so the time limit is for all of them together.
-    let left = atLeast(this.options.shutdownTimeout, 2000);
-    const onBeforeExit = () => {
-      if (this.transport.idle || left <= 0) return;
-      const started = performance.now();
-      void this.transport.finish(left).then(() => {
-        left -= performance.now() - started;
-      });
-    };
-    // The app can call process.exit() while events wait to send.
-    const onExit = () => this.transport.tellLost(this.transport.waiting);
-    process.on("beforeExit", onBeforeExit);
-    process.on("exit", onExit);
-    this.cleanups.push(() => {
-      // A closed client can still send its last batch.
-      if (!this.transport.idle) return;
-      process.off("beforeExit", onBeforeExit);
-      process.off("exit", onExit);
-    });
+    // The protocol permits 2 seconds at the end of a process.
+    const limit = Math.min(atLeast(this.options.shutdownTimeout, 2000), 2000);
+    this.transport.watchExit(limit);
+    this.cleanups.push(() => this.transport.release());
     if (this.options.globalHandlers !== false) {
-      this.cleanups.push(
-        installHandlers(
-          this,
-          this.options.exitMode ?? "node",
-          atLeast(this.options.shutdownTimeout, 2000),
-        ),
-      );
+      this.cleanups.push(installHandlers(this, this.options.exitMode ?? "node", limit));
     }
   }
 
@@ -213,7 +190,7 @@ export class NodeClient extends BaseClient<NodeOptions> {
   }
 
   override captureException(error: unknown, context?: CaptureContext): string | undefined {
-    return this.debug(super.captureException(error, context));
+    return this.debug(() => super.captureException(error, context));
   }
 
   override captureMessage(
@@ -221,7 +198,7 @@ export class NodeClient extends BaseClient<NodeOptions> {
     level?: Level,
     context?: CaptureContext,
   ): string | undefined {
-    return this.debug(super.captureMessage(message, level, context));
+    return this.debug(() => super.captureMessage(message, level, context));
   }
 
   protected override current(): Scope {
@@ -279,12 +256,22 @@ export class NodeClient extends BaseClient<NodeOptions> {
     return false;
   }
 
-  private debug(id: string | undefined): string | undefined {
+  private debug(capture: () => string | undefined): string | undefined {
+    const { transport } = this;
+    const before = transport.dropped + transport.overflow;
+    const id = capture();
     if (this.options.debug) {
+      // The transport counts only the events that it refuses.
+      const refused = transport.dropped + transport.overflow > before;
+      const cause = !this.enabled
+        ? "the client is off or closed"
+        : refused
+          ? transport.refusal
+          : "ignoreErrors, sampleRate, beforeSend, or an error object that the SDK got before";
       console.debug(
         id
           ? `[mothtrap] debug: the SDK captured the event ${id}.`
-          : "[mothtrap] debug: the SDK dropped the event. The cause is ignoreErrors, sampleRate, beforeSend, an error object that it sent before, or a disabled client.",
+          : `[mothtrap] debug: the SDK dropped the event. The cause is ${cause}.`,
       );
     }
     return id;
