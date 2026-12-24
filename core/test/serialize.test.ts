@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, test, vi } from "vitest";
-import { isSensitiveKey, normalize, normalizeMap, safeText } from "../src/serialize";
+import { bareUrl, isSensitiveKey, normalize, normalizeMap, safeText } from "../src/serialize";
 
 describe("normalize", () => {
   test("strings stop at 1,024 characters", () => {
@@ -176,8 +176,154 @@ describe("normalize", () => {
     expect(isSensitiveKey("order_id")).toBe(false);
   });
 
+  test.each([
+    ...["pass", "user_pass", "userPass", "PASS", "passphrase", "pass-phrase", "passPhrase"],
+    ...["cardnumber", "cardNumber", "card-number", "card number", "cc-number", "ccnumber"],
+    ...["cvc", "card_cvc", "cvv", "otp", "sms-otp", "smsOtp", "pin", "card.pin", "userPIN"],
+    ...["signature", "X-Signature", "encryption_key", "encryptionKey"],
+  ])("the key %s is sensitive", (key) => {
+    expect(isSensitiveKey(key)).toBe(true);
+  });
+
+  test.each([
+    ...["passenger", "passengers", "pinned", "shipping", "compass", "opinion", "opinions"],
+    ...["spin", "Spin", "bypass", "encompass", "pass_count", "pinCount", "pins", "code"],
+    ...["errorCode", "card", "design", "assign", "account"],
+  ])("the key %s is not sensitive", (key) => {
+    expect(isSensitiveKey(key)).toBe(false);
+  });
+
   test("normalizeMap returns undefined for an empty map", () => {
     expect(normalizeMap({})).toBeUndefined();
     expect(normalizeMap(undefined)).toBeUndefined();
+  });
+});
+
+describe("values with no fields of their own", () => {
+  test("a collection keeps its entries, and the scrub filters its keys", () => {
+    const form = new FormData();
+    form.set("city", "Oaxaca");
+    form.set("password", "hunter2");
+    expect(
+      normalize({
+        map: new Map<string, unknown>([
+          ["a", { b: 1 }],
+          ["api_key", "k"],
+        ]),
+        set: new Set([1, "two"]),
+        headers: new Headers({ Authorization: "Bearer x", Accept: "text/html" }),
+        form,
+        params: new URLSearchParams("page=2&token=SECRET"),
+      }),
+    ).toEqual({
+      map: { a: { b: 1 }, api_key: "[Filtered]" },
+      set: [1, "two"],
+      headers: { authorization: "[Filtered]", accept: "text/html" },
+      form: { city: "Oaxaca", password: "[Filtered]" },
+      params: { page: "2", token: "[Filtered]" },
+    });
+  });
+
+  test("a URL has no query string, and another native object gives its type", () => {
+    expect(
+      normalize({
+        url: new URL("https://me:pw@api.example/x?token=SECRET#y"),
+        promise: Promise.resolve(1),
+        weak: new WeakMap(),
+        empty: {},
+        list: [],
+      }),
+    ).toEqual({
+      url: "https://api.example/x",
+      promise: "[Promise]",
+      weak: "[WeakMap]",
+      empty: {},
+      list: [],
+    });
+  });
+
+  test("a large Map stops at the limit, and a Map in itself is circular", () => {
+    let reads = 0;
+    const large = new Map(Array.from({ length: 1000 }, (_, n) => [`k${n}`, n]));
+    const entries = large.entries.bind(large);
+    large.entries = function* () {
+      for (const entry of entries()) {
+        reads++;
+        yield entry;
+      }
+    } as typeof large.entries;
+    expect(Object.keys(normalize(large) as object)).toHaveLength(100);
+    expect(reads).toBeLessThanOrEqual(100);
+    const self = new Map<string, unknown>();
+    self.set("self", self);
+    expect(normalize(self)).toEqual({ self: "[Circular]" });
+  });
+});
+
+test("a value with a trap that throws does not lose the other values", () => {
+  const fail = () => {
+    throw new Error("trap");
+  };
+  const out = normalizeMap({
+    get: new Proxy({ a: 1 }, { get: fail }),
+    keys: new Proxy({ a: 1 }, { ownKeys: fail }),
+    list: [new Proxy({}, { ownKeys: fail }), 2],
+    kept: "yes",
+  });
+  expect(out).toEqual({
+    get: "[Unreadable]",
+    keys: "[Unreadable]",
+    list: ["[Unreadable]", 2],
+    kept: "yes",
+  });
+});
+
+describe("the privacy and the budget of native objects", () => {
+  test("a URL in Headers has no query string", () => {
+    const headers = new Headers({
+      referer: "https://app.example/reset?token=abc",
+      location: "/next?code=1#x",
+      "x-note": "what? yes",
+    });
+    expect(normalize(headers)).toEqual({
+      referer: "https://app.example/reset",
+      location: "/next",
+      "x-note": "what? yes",
+    });
+  });
+
+  test("code is a secret in URLSearchParams only", () => {
+    expect(normalize(new URLSearchParams("code=abc&page=2"))).toEqual({
+      code: "[Filtered]",
+      page: "2",
+    });
+    expect(normalize({ code: "E42", map: new Map([["code", "E42"]]) })).toEqual({
+      code: "E42",
+      map: { code: "E42" },
+    });
+    expect(normalize(new URLSearchParams("code=abc"), false)).toEqual({ code: "abc" });
+  });
+
+  test.each<[string, () => object]>([
+    ["URL", () => new URL(`https://a.example/${"x".repeat(2000)}`)],
+    ["Response", () => ({ [Symbol.toStringTag]: "Response", url: `/${"x".repeat(2000)}` })],
+    ["Event", () => ({ [Symbol.toStringTag]: "Event", type: "x".repeat(2000) })],
+    ["Error", () => new Error("x".repeat(2000))],
+    ["Error name", () => Object.assign(new Error("a"), { name: "x".repeat(2000) })],
+    ["Symbol", () => Symbol("x".repeat(2000)) as unknown as object],
+    ["function name", () => Object.defineProperty(() => {}, "name", { value: "x".repeat(2000) })],
+  ])("the text of a %s counts in the budget of the characters", (_, make) => {
+    const size = (value: unknown) => JSON.stringify(normalize(value)).length;
+    const list = Array.from({ length: 50 }, () => Array.from({ length: 100 }, () => make()));
+    expect(size(list)).toBeLessThan(300 * 1024);
+  });
+
+  test("bareUrl removes the user info of the host only", () => {
+    expect(bareUrl("https://ana:pw@h.example/a?b#c")).toBe("https://h.example/a");
+    expect(bareUrl("//ana@h.example/a")).toBe("//h.example/a");
+    expect(bareUrl("/files//ana@h.example/a")).toBe("/files//ana@h.example/a");
+    expect(bareUrl("https://h.example/users/ana@h.example")).toBe(
+      "https://h.example/users/ana@h.example",
+    );
   });
 });

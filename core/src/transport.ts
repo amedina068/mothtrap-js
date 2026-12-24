@@ -475,7 +475,7 @@ export class Transport {
     const why = `the server answered ${status || "with a redirect"}${target && ` with a redirect to ${target}`}.`;
     const down = status >= 500 || status === 408;
     const final = !down && status !== 429;
-    let json: { items?: unknown; error?: { code?: unknown } } | null | undefined;
+    let json: { items?: unknown; error?: { code?: unknown } | null } | null | undefined;
     // The body of an outage tells nothing, except who asks for a long wait.
     if (final || (wait ?? 0) > MAX_WAIT_SECONDS) {
       let text: string | undefined;
@@ -516,7 +516,19 @@ export class Transport {
     if (status === 413 || code === "too_many_items") return { next: "split", note };
     if (refusal) this.turnOff(status, code);
     else if (status >= 400 && status !== 422) return { next: "drop", note };
+    else if (!limited) this.tellRejected(status, code, json?.items);
     return { next: "done" };
+  }
+
+  /** Writes one line for each reason why the server refused an item. A rate limit has its own line. */
+  private tellRejected(status: number, code: string, items: unknown): void {
+    const list = Array.isArray(items) ? items : [];
+    const item = list.find((one) => one?.status === "rejected");
+    if (!item && status < 400) return;
+    const reason = safeText(item?.error?.code ?? (code || "no code"));
+    this.options.log(
+      `The server refused an event (${status} ${reason}), so the event is lost. The README has the fix for each code.`,
+    );
   }
 
   /** Writes one line for a rate limit. A retry with the same wait writes no line. */

@@ -10,13 +10,23 @@ export { SDK_VERSION } from "./version";
 let current: Client | undefined;
 
 /**
- * Starts the SDK. On a server (SSR) or with enabled: false, it does nothing
- * and returns undefined. A second call replaces the first client.
+ * Starts the SDK. On a server (SSR), in a worker or with enabled: false, it
+ * does nothing and returns undefined. A second call replaces the first client.
  */
 export function init(options: Options): Client | undefined {
-  if (typeof window === "undefined" || typeof document === "undefined") return undefined;
+  const page = typeof window !== "undefined" && typeof document !== "undefined";
+  // Only a web worker and a service worker have this function. A server has no line.
+  const worker = "importScripts" in globalThis;
+  if (options?.enabled === false || !(page || worker)) return undefined;
+  if (!page || !options?.url || !options.key) {
+    console.error(
+      page
+        ? "[mothtrap] The SDK has no URL or no key, so it sends nothing. Set the url and key options."
+        : "[mothtrap] The SDK does not run in a worker, so it sends nothing. Send the errors to the page.",
+    );
+    return undefined;
+  }
   try {
-    if (options.enabled === false) return undefined;
     if (current) void current.close(0);
     current = new Client(options);
     current.install();

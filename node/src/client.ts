@@ -22,6 +22,7 @@ import { NO_SCOPE } from "./fault";
 import { prepareFrames, SourceReader } from "./frames";
 import { installHandlers } from "./process";
 import { collectRequest, type RequestLike, type RequestOptions, slimRequest } from "./request";
+import { routeName } from "./route";
 import { httpSend } from "./send";
 import { type Events, findServer, makeRoom, watchRequests, watchServers } from "./server";
 import { NodeTransport } from "./transport";
@@ -438,6 +439,8 @@ export class NodeClient extends BaseClient<NodeOptions> {
     }
     const collected = collectRequest(req, this.requestOptions());
     event.request = collected.request;
+    const transaction = routeName(req);
+    if (transaction) event.transaction ??= cutString(transaction, 200);
     if (options.sendUserIp && collected.ip && !event.user?.ip_address) {
       event.user = { ...event.user, ip_address: collected.ip };
     }

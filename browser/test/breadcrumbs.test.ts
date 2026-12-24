@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, inject, test, vi } from "vitest";
-import { selector } from "../src/breadcrumbs";
+import { isWrapper, selector } from "../src/breadcrumbs";
+import { parseStack } from "../src/index";
 import { makeClient, sentEvents } from "./helpers";
 
 let close: (() => Promise<unknown>) | undefined;
@@ -98,24 +99,46 @@ describe("automatic breadcrumbs", () => {
     });
   });
 
-  test("one XMLHttpRequest object with many requests makes one breadcrumb for each", () => {
-    const { client } = makeClient({ breadcrumbs: { console: false, clicks: false } });
+  test("one XMLHttpRequest object with many requests makes one breadcrumb for each", async () => {
+    const url = inject("serverUrl");
+    const { client } = installed({ console: false, clicks: false });
     const add = vi.spyOn(client, "addBreadcrumb");
-    const send = vi.spyOn(XMLHttpRequest.prototype, "send").mockImplementation(function (
-      this: XMLHttpRequest,
-    ) {
-      this.dispatchEvent(new ProgressEvent("loadend"));
-    });
-    client.install();
     const request = new XMLHttpRequest();
-    for (let n = 0; n < 10; n++) {
-      request.open("GET", "/api/poll");
-      request.send();
+    for (let n = 0; n < 5; n++) {
+      request.open("GET", `${url}/other`);
+      request.open("GET", `${url}/poll${n}`);
+      await new Promise((resolve) => {
+        request.onloadend = resolve;
+        request.send();
+      });
     }
-    expect(add).toHaveBeenCalledTimes(10);
-    void client.close(0);
-    send.mockRestore();
+    expect(add.mock.calls.map(([crumb]) => crumb.data?.url)).toEqual(
+      [0, 1, 2, 3, 4].map((n) => `${url}/poll${n}`),
+    );
   });
+
+  test.each(["readystatechange", "load", "loadend"])(
+    "the breadcrumb of an XMLHttpRequest is there in the %s listener of the app",
+    async (type) => {
+      const url = inject("serverUrl");
+      const { client, sent } = installed({ console: false, clicks: false });
+      await new Promise<void>((resolve) => {
+        const request = new XMLHttpRequest();
+        // Before open(), as many old examples do.
+        request.addEventListener(type, () => {
+          if (request.readyState !== 4) return;
+          client.captureException(new Error("Request failed"));
+          resolve();
+        });
+        request.open("GET", `${url}/nothing`);
+        request.send();
+      });
+      const [event] = await sentEvents(client, sent);
+      expect(event.breadcrumbs?.map((crumb) => crumb.data)).toEqual([
+        { method: "GET", url: `${url}/nothing`, status_code: 404 },
+      ]);
+    },
+  );
 
   test("a getter that logs does not call the console wrapper again", () => {
     const { client } = makeClient({ breadcrumbs: { fetch: false, xhr: false, clicks: false } });
@@ -179,6 +202,18 @@ describe("automatic breadcrumbs", () => {
     expect(globalThis.fetch).toBe(original.fetch);
     expect(console.warn).toBe(original.warn);
     expect(history.pushState).toBe(original.push);
+  });
+
+  test("breadcrumbs: false installs no wrapper", async () => {
+    const original = globalThis.fetch;
+    const made = makeClient({ breadcrumbs: false });
+    made.client.install();
+    expect(globalThis.fetch).toBe(original);
+    made.client.addBreadcrumb({ message: "my own" });
+    made.client.captureMessage("x");
+    const [event] = await sentEvents(made.client, made.sent);
+    expect(event.breadcrumbs).toHaveLength(1);
+    await made.client.close(0);
   });
 
   test("selector stops at an id", () => {
@@ -358,5 +393,106 @@ describe("console breadcrumbs normalize before they encode (J2, J9)", () => {
     console.error(object);
     expect(reads.count).toBeLessThanOrEqual(100);
     expect(client).toBeDefined();
+  });
+});
+
+describe("the wrappers of other code", () => {
+  const targets = [
+    ["fetch", globalThis, "fetch"],
+    ["console", console, "warn"],
+    ["XMLHttpRequest", XMLHttpRequest.prototype, "open"],
+    ["history", history, "pushState"],
+  ] as const;
+
+  test.each(targets)("close and a second init keep a later wrapper of %s", (_, object, name) => {
+    const target = object as unknown as Record<string, (...args: unknown[]) => unknown>;
+    const native = target[name];
+    const base = vi.fn();
+    target[name] = base;
+    try {
+      const first = makeClient({ breadcrumbs: { console: true } }).client;
+      first.install();
+      const below = target[name];
+      const theirs = vi.fn(function (this: unknown, ...args: unknown[]) {
+        return below!.apply(this, args);
+      });
+      target[name] = theirs;
+      const add = vi.spyOn(first, "addBreadcrumb");
+      void first.close(0);
+      expect(target[name]).toBe(theirs);
+
+      const second = makeClient({ breadcrumbs: { console: true } }).client;
+      second.install();
+      target[name]!.call(name === "open" ? new XMLHttpRequest() : object, "GET", "/a");
+      expect(theirs).toHaveBeenCalledTimes(1);
+      expect(base).toHaveBeenCalledTimes(1);
+      expect(base).toHaveBeenCalledWith("GET", "/a");
+      expect(add).not.toHaveBeenCalled();
+      void second.close(0);
+      expect(target[name]).toBe(theirs);
+    } finally {
+      target[name] = native!;
+    }
+  });
+});
+
+describe("the frames of the SDK", () => {
+  test.each([
+    ["Chrome", "    at window.mothtrapWrapper (https://a.example/m.js:2:9)", true],
+    ["Chrome, strict", "    at mothtrapWrapper (https://a.example/m.js:2:9)", true],
+    ["Chrome, history", "    at History.mothtrapWrapper [as pushState] (https://a/m.js:2:9)", true],
+    ["Firefox", "mothtrapWrapper@https://a.example/m.js:2:9", true],
+    ["Safari", "mothtrapWrapper@https://a.example/m.js:2:9", true],
+    ["a function of the app", "    at mothtrapWrapperTest (https://a.example/m.js:2:9)", false],
+  ])("the stack text of a wrapper: %s", (_, line, wrapper) => {
+    const [frame] = parseStack(`Error: x\n${line}`);
+    expect(isWrapper(frame!)).toBe(wrapper);
+  });
+
+  test("a wrapper has no frame in an event, and the URL filters look at the app", async () => {
+    const native = globalThis.fetch;
+    const push = history.pushState;
+    globalThis.fetch = (() => {
+      throw new TypeError("Failed to fetch");
+    }) as typeof fetch;
+    history.pushState = () => {
+      throw new Error("SecurityError");
+    };
+    try {
+      const { client, sent } = installed({ console: false });
+      const allowed = makeClient({ allowUrls: ["breadcrumbs.test"] });
+      for (const run of [() => fetch("/api"), () => history.pushState({}, "", "/x")]) {
+        try {
+          run();
+        } catch (error) {
+          // The test function that replaces the native function is not there in a browser.
+          const lines = (error as Error).stack!.split("\n");
+          (error as Error).stack = [lines[0], ...lines.slice(2)].join("\n");
+          expect(lines[2]).toContain("breadcrumbs.ts");
+          client.captureException(error);
+          allowed.client.captureException(error);
+        }
+      }
+      const events = await sentEvents(client, sent);
+      expect(events).toHaveLength(2);
+      for (const event of events) {
+        const files = event.exceptions![0]!.frames!.map((frame) => frame.file);
+        expect(files[0]).toContain("breadcrumbs.test.ts");
+        expect(files.join()).not.toContain("src/breadcrumbs.ts");
+      }
+      expect(await sentEvents(allowed.client, allowed.sent)).toHaveLength(2);
+    } finally {
+      await close?.();
+      close = undefined;
+      globalThis.fetch = native;
+      history.pushState = push;
+    }
+  });
+
+  test("the start of the SDK calls no function of the app", () => {
+    const calls = [vi.spyOn(console, "warn"), vi.spyOn(history, "pushState")];
+    const { client } = installed({});
+    expect(client).toBeDefined();
+    for (const call of calls) expect(call).not.toHaveBeenCalled();
   });
 });

@@ -50,6 +50,9 @@
     "check:package": "publint --strict"
   },
   "devDependencies": {
-    "@mothtrap/core": "0.0.0"
+    "@mothtrap/core": "0.0.0",
+    "express": "^5.3.0",
+    "express4": "npm:express@^4.22.3",
+    "fastify": "^5.12.10"
   }
 }

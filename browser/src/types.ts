@@ -44,7 +44,7 @@ export interface Options extends BaseOptions {
   allowUrls?: (string | RegExp)[];
   /** Drop an error when the URL of its newest frame matches. */
   denyUrls?: (string | RegExp)[];
-  /** Default: 100. */
+  /** The most events that the page sends in one hour. Default: 100. */
   maxEventsPerPage?: number;
   /** Compress with gzip. This adds a preflight. Default: false. */
   compress?: boolean;
@@ -52,5 +52,6 @@ export interface Options extends BaseOptions {
   timeout?: number;
   /** Install the error and unhandledrejection handlers. Default: true. */
   globalHandlers?: boolean;
-  breadcrumbs?: BreadcrumbOptions;
+  /** false turns off all the automatic breadcrumbs. Default: all on. */
+  breadcrumbs?: boolean | BreadcrumbOptions;
 }

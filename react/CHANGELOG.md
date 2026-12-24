@@ -4,6 +4,19 @@ All notable changes to `@mothtrap/react` are in this file. The format is based o
 
 ## [Unreleased]
 
+### Added
+
+- The README tells how to use the package with Next.js, and how to upload source maps.
+
+### Changed
+
+- The changes of `@mothtrap/browser`: `maxEventsPerPage` is a limit for one hour, the events have no frame of the SDK, and `scrub` filters more keys. If `beforeSend` or `beforeBreadcrumb` returns a promise, the value is lost. Read its changelog.
+
+### Fixed
+
+- A Next.js server component can import `ErrorBoundary`. The built files start with `"use client"`. Before, the build stopped with "Class extends value undefined is not a constructor or null".
+- In Safari 15.2 and 15.3, the SDK sent no extra, no contexts and no breadcrumb data. This fault is also in 0.5.0. Read the changelog of `@mothtrap/browser`.
+
 ## [0.5.0] - 2026-12-23
 
 ### Changed

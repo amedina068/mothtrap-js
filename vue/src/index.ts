@@ -1,8 +1,10 @@
 import { SDK_VERSION as BROWSER_VERSION, getClient, init, type Options } from "@mothtrap/browser";
 import type { App, ComponentPublicInstance } from "vue";
+import { type VueRouter, watchRouter } from "./router";
 import { SDK_VERSION } from "./version";
 
 export * from "@mothtrap/browser";
+export type { VueRouter } from "./router";
 export { SDK_VERSION as VUE_SDK_VERSION } from "./version";
 
 export interface VueOptions extends Options {
@@ -13,6 +15,11 @@ export interface VueOptions extends Options {
    * as Vue does. Default: true.
    */
   logErrors?: boolean;
+  /**
+   * The router of vue-router. The plugin sends the errors of the navigation,
+   * and sets the transaction to the path of the route, for example /orders/:id.
+   */
+  router?: VueRouter;
 }
 
 const MAX_PARENTS = 5;
@@ -49,7 +56,7 @@ export function createMothtrap(options: VueOptions): { install(app: App): void }
   return {
     install(app: App): void {
       if (typeof window === "undefined") return;
-      const { attachProps = false, logErrors = true, ...browserOptions } = options ?? {};
+      const { attachProps = false, logErrors = true, router, ...browserOptions } = options ?? {};
       const client = init({
         ...browserOptions,
         sdk: {
@@ -63,6 +70,7 @@ export function createMothtrap(options: VueOptions): { install(app: App): void }
         },
       });
       if (!client) return;
+      if (router) watchRouter(client, router, logErrors);
       const previous = app.config.errorHandler;
       app.config.errorHandler = (error, instance, info) => {
         try {

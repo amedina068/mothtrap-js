@@ -4,6 +4,19 @@ All notable changes to `@rustybar/vue` are in this file. The format is based on 
 
 ## [Unreleased]
 
+### Added
+
+- The option `router` sends the errors of vue-router: a lazy page that does not load, and a guard that throws. vue-router catches these errors, so the SDK did not see them before. The option also sets the transaction to the path template of the page, for example `/orders/:id`.
+- The README tells how to upload source maps.
+
+### Changed
+
+- The changes of `@mothtrap/browser`: `maxEventsPerPage` is a limit for one hour, the events have no frame of the SDK, and `scrub` filters more keys. If `beforeSend` or `beforeBreadcrumb` returns a promise, the value is lost. Read its changelog.
+
+### Fixed
+
+- In Safari 15.2 and 15.3, the SDK sent no extra, no contexts and no breadcrumb data. This fault is also in 0.5.0. Read the changelog of `@mothtrap/browser`.
+
 ## [0.5.0] - 2026-12-23
 
 ### Changed

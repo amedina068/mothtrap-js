@@ -146,6 +146,33 @@ class ErrorFilter extends BaseExceptionFilter {
 }
 ```
 
+### The transaction of a request
+
+The transaction of an event is the method and the route template, for example `GET /orders/:id`. If your code calls `setTransaction`, that name wins.
+
+| Framework | Transaction |
+|---|---|
+| Express 4 and 5 | Automatic, after Express finds the route. |
+| Fastify and the other frameworks | Call `setTransaction` in a hook. |
+
+```js
+// Fastify 4 and 5
+app.addHook("onRequest", async (request) => {
+  const { url } = request.routeOptions;
+  if (url) Mothtrap.setTransaction(`${request.method} ${url}`);
+});
+```
+
+For Express, the name includes the path of each router above the route, for example `GET /shops/:shop/orders/:id`. If the SDK is not certain of the full template, the event has no transaction. Thus a name never has the value of a parameter. These are the usual cases:
+
+- The path of the route is a regular expression or a list of paths, or the path of a router is a regular expression.
+- The path of a router has a parameter, and the app uses Express 5 before 5.3. These versions do not keep the template of the router.
+- In Express 4, the path of a router is a list, or it has text and a parameter in one part, for example `/shop-:id`.
+- One app has two mount paths, and the request uses the first one.
+- The app of the route is in a router (`router.use(otherApp)`), or an error leaves the app of the route.
+
+To give a name in these cases, call `setTransaction`.
+
 ### Callbacks that run in the scope of another request
 
 This is a limit of `AsyncLocalStorage`. Some objects start in one request and then serve other requests. Their callbacks run in the scope of the first request:
@@ -318,8 +345,8 @@ Mothtrap.captureMessage("Order {order} failed", "error", { params: { order: 42 }
 | `dist` | none | The build of the release. |
 | `serverName` | the host name | The `server_name` of the events. `false` sends no `server_name`. |
 | `sampleRate` | `1` | The share of events to send, from 0 to 1. |
-| `beforeSend` | none | `(event, hint) => event \| null`. Changes or drops each event. `hint.originalException` is the error. |
-| `beforeBreadcrumb` | none | `(breadcrumb) => breadcrumb \| null`. Changes or drops each breadcrumb. |
+| `beforeSend` | none | `(event, hint) => event \| null`. Changes or drops each event. `hint.originalException` is the error. See "The hooks". |
+| `beforeBreadcrumb` | none | `(breadcrumb) => breadcrumb \| null`. Changes or drops each breadcrumb. See "The hooks". |
 | `ignoreErrors` | `[]` | Strings or patterns. The SDK drops an error when `"Type: message"` contains the string or matches the pattern. |
 | `maxBreadcrumbs` | `50` | The breadcrumbs that each scope keeps. The maximum is 100. |
 | `sendUserEmail` | `false` | Sends `user.email`. |
@@ -339,9 +366,33 @@ Mothtrap.captureMessage("Order {order} failed", "error", { params: { order: 42 }
 | `maxQueueBytes` | `10485760` | The most bytes of the events that wait to send, retries included. |
 | `timeout` | `5000` | The time limit of one request with its answer, in milliseconds. The maximum is 10000. |
 | `fetch` | none | A function with the form of `fetch` that sends the requests. Without it, the SDK uses `node:http` or `node:https`. See "How the SDK sends" for its effect on the end of the process. |
-| `scrub` | `true` | Replaces the values of sensitive keys (`password`, `token`, `secret`, `cookie`, `session` and more) with `[Filtered]`. See "Privacy defaults". |
+| `scrub` | `true` | Replaces the values of sensitive keys (`password`, `token`, `secret`, `cookie`, `session`, `card_number`, `cvc`, `otp`, `pin` and more) with `[Filtered]`. See "Privacy defaults". |
 | `enabled` | `true` | `false` turns off all sends, for tests. |
 | `debug` | `false` | Logs each capture, each dropped event and each answer of the server to the console. The logs never show the key. |
+
+### The hooks
+
+`beforeSend` and `beforeBreadcrumb` must return the value at once. They cannot be `async`.
+
+A hook can be the code that removes personal data. So the SDK never sends the value of before the hook. In these cases, the SDK writes one line, and the event or the breadcrumb is lost:
+
+- The hook returns a promise. The SDK cannot wait for it.
+- The hook throws.
+- The hook returns something that is not an event or a breadcrumb, for example `true`.
+
+To drop an event or a breadcrumb with no line, return `null`.
+
+## Source maps
+
+If you build the app with TypeScript or a bundler, start Node with `--enable-source-maps`:
+
+```sh
+node --enable-source-maps dist/server.js
+```
+
+Then Node reads the map next to the built file, and the frames have the file, the line and the function of your source. Deploy the `.map` files with the app. If the source files are also on the server, the frames have the source lines.
+
+Do not upload the maps of a Node app to Mothtrap. An uploaded map applies to the scripts of a web page only, so it has no effect here.
 
 ## Privacy defaults
 
@@ -353,7 +404,7 @@ The SDK sends little personal data by default:
 - No cookies. No request body (`body_omitted` is `policy`). The URL has no query string and no fragment.
 - A header value that is a URL or a path has no query string, no fragment and no user info, for example `Referer`, `Location` and `X-Original-URI`.
 - With `scrub`, a body that is only text becomes `[Filtered]` when it contains a sensitive word, for example `password`. This applies to `text/*` and to a JSON body that does not parse.
-- With `scrub`, these values become `[Filtered]`: the value of a sensitive key in the query, the body, extra, contexts, `user.data` and breadcrumb data, and a bearer token, a Mothtrap key, a JSON Web Token or a URL password in the source lines.
+- With `scrub`, these values become `[Filtered]`: the value of a sensitive key in the query, the body, extra, contexts, `user.data` and breadcrumb data, and a bearer token, a Mothtrap key, a JSON Web Token or a URL password in the source lines. The parameter `code` of a query is also `[Filtered]`, because it can be a login code.
 - No environment variables, no local variables and no frame arguments.
 
 The server also applies its PII rules to each event.
@@ -412,6 +463,7 @@ The SDK also writes one line in these cases, not one line for each event:
 
 - A rate limit starts. The line gives the status and the length of the wait.
 - The queue is full.
+- The server refuses an event, for example because it is too large. The line gives the status and the code.
 - The process ends, or the app closes the client, and events were not sent. The line gives the count and the cause. The count has each lost event one time, also the events that a pause, a rate limit or a full queue dropped.
 
 The option `outagePause` changes the length of the pause. If the server sends a longer `Retry-After`, the longer time applies.
@@ -492,11 +544,14 @@ The SDK logs one line for each problem, with the prefix `[mothtrap]`. Set `debug
 | `server_key_in_browser` | The request had an `Origin` header. | A Node app does not send `Origin`. Look for a proxy that adds it. |
 | `unknown_version` | The server is older than v0.4.0. | Upgrade Mothtrap. |
 | "The SDK drops the events and sends nothing for 60 seconds" | Mothtrap is down, a proxy answers in its place, or the URL is wrong. | Read the cause in the line. Make sure that `MOTHTRAP_URL` is the base URL of Mothtrap. |
+| `item_too_large` | The event has more than 1 MiB of JSON. | Put less data in `extra` and in the contexts. |
+| `invalid_item` | The event breaks a rule of the protocol. | Look at the changes that `beforeSend` makes in the event. |
 | `rate_limited` | The key is over its limit. | The SDK waits and sends again. Raise the limit of the key on the Keys page, or use `sampleRate`. |
 | "The SDK read RUSTYBAR_URL" | The app uses an old variable name. | Rename the variable to `MOTHTRAP_URL`. The old names work until Mothtrap v1.0.0. |
 | "The SDK ignored the data of a request or a job" | Code of a server called `setUser`, `addBreadcrumb` or a similar function outside of a scope. | Run the code in `withScope` (see "Code with no scope"). |
 | "The SDK ignored data, or sent an event with no request" | The SDK gives no automatic scope with this version of Node or Bun. | For a request, update Node or Bun, or use a wrapper (see "Requests"). For a job, a timer or a WebSocket message, use `withScope`. |
 | An event has few frames | Node keeps 10 frames by default. | Set `Error.stackTraceLimit = 50` at the start of the app. |
+| The frames show the built file, not the TypeScript source | Node does not read the source maps. | Start Node with `--enable-source-maps` (see "Source maps"). |
 | An event has no source lines | The frame is in `node_modules`, the file is larger than 1 MiB, or the file is not on the disk (for example a bundle with no copy of the source). | Deploy the source files, or use `inAppInclude`. |
 | Events are lost at the end of a script | The script calls `process.exit()`. | Call `await Mothtrap.flush()` before `process.exit()`. |
 

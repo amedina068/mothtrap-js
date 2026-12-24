@@ -57,7 +57,7 @@
     "build": "tsdown",
     "test": "vitest run",
     "typecheck": "tsc --noEmit && tsc --noEmit -p test",
-    "check:package": "publint --strict"
+    "check:package": "publint --strict && node ../scripts/check-use-client.mjs"
   },
   "dependencies": {
     "@mothtrap/browser": "0.5.0"
