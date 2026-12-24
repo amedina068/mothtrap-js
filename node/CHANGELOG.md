@@ -4,10 +4,11 @@ All notable changes to `@mothtrap/node` are in this file. The format is based on
 
 ## [Unreleased]
 
-A Mothtrap server that is down, slow or behind a broken proxy does not affect the app.
+A Mothtrap server that is down, slow or behind a broken proxy does not affect the app. Each HTTP request has its own scope, with no code in the app.
 
 ### Added
 
+- Each HTTP request has its own scope and its request data, in each framework on `node:http`, `node:https` and `node:http2`. The README has a table of the Node versions for HTTP/2. `requestHandler()` is not necessary now, and continues to work.
 - The outage pause (PROTOCOL.md, section 7). When a send fails and no retry remains, the SDK drops the events and opens no connection for 60 seconds. Then one request is the probe. The option `outagePause` sets the length. One log line gives the host, the cause and the length.
 - The option `maxQueueBytes` (default 10 MiB) limits the bytes of the events that wait to send.
 - One log line tells about a rate limit, and one about a full queue. One log line at the end of the process, or at `close`, gives the count of all the lost events and the cause.
@@ -15,6 +16,8 @@ A Mothtrap server that is down, slow or behind a broken proxy does not affect th
 
 ### Changed
 
+- In a process that listens for connections, the SDK ignores `setUser` and `addBreadcrumb` outside of a scope, and writes one line. Run the code of a timer, a queue job or a WebSocket message in `withScope`.
+- The first event after 5 seconds with no send goes out after 100 ms, not after 5 seconds. The events that follow wait for the batch as before.
 - The SDK sends one request at a time. Before, each full batch opened one more connection to a slow server.
 - An answer that is not from Mothtrap starts a pause with no retry: a `2xx` or `3xx` with no valid body, or a `401`, `403`, `404` or `405` with no Mothtrap error code. A `5xx` that is not in the retry list does the same. Before, a `404` page of a proxy turned the SDK off for the process.
 - The SDK does not follow a redirect.
@@ -32,6 +35,9 @@ A Mothtrap server that is down, slow or behind a broken proxy does not affect th
 
 ### Fixed
 
+- The user, the tags and the breadcrumbs of one request do not go into the events of another request. Before, this occurred in an app with no `requestHandler` or `wrapRequestHandler`, for example with Fastify.
+- A stop of the process, for example by `SIGTERM`, does not lose an error that came one second before. Before, the first event waited for 5 seconds.
+- The URL of an HTTP/2 request has the host of `:authority`, not `localhost`.
 - The time limit of a request covers the body of the answer, and the SDK reads 64 KiB at most. Before, a body with no end used the memory and the connection of the app with no limit.
 - The limit of the queue counts the events that wait for a retry.
 - The SDK does no work for an event that it drops, for example during a pause or after `429`. The app can capture the same error object again after the pause.

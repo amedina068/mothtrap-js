@@ -16,6 +16,7 @@ export {
   type Answer,
   answerHeader,
   atLeast,
+  BATCH_DELAY_MS,
   type Body,
   fetchSend,
   type Item,

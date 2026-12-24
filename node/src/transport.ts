@@ -1,5 +1,8 @@
 import { AsyncResource } from "node:async_hooks";
-import { Transport, type TransportOptions } from "@mothtrap/core";
+import { BATCH_DELAY_MS, Transport, type TransportOptions } from "@mothtrap/core";
+
+// The wait of the first event after a quiet time.
+const FIRST_DELAY_MS = 100;
 
 // The transport of a process: it can end.
 export class NodeTransport extends Transport {
@@ -42,8 +45,20 @@ export class NodeTransport extends Transport {
     process.off("exit", onExit);
   }
 
+  // When the last send ended.
+  private sentAt = Number.NEGATIVE_INFINITY;
+
+  // A stop of the process, for example SIGTERM, loses the queue. So the first
+  // event after a quiet time goes out soon. The events that follow wait for
+  // the batch, so a burst makes only one more request.
+  protected override schedule(ms: number): void {
+    const quiet = !this.held.length && performance.now() - this.sentAt >= BATCH_DELAY_MS;
+    super.schedule(quiet ? Math.min(ms, FIRST_DELAY_MS) : ms);
+  }
+
   protected override async run(): Promise<void> {
     await super.run();
+    this.sentAt = performance.now();
     if (this.released) this.release();
   }
 

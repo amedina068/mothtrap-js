@@ -45,6 +45,8 @@ export interface RequestLike {
   ip?: string | undefined;
   /** The parsed body, for example from express.json(). */
   body?: unknown;
+  /** HTTP/2: the stream of the request. */
+  stream?: object | undefined;
 }
 
 export interface RequestOptions {
@@ -60,12 +62,12 @@ export interface CollectedRequest {
   trace?: Trace;
 }
 
-/** The headers that hold a URL or a path. */
+// The headers that hold a URL or a path.
 const URL_HEADERS = /^(referer|origin|(content-)?location|destination|x-([\w-]+-)?ur[il])$/;
-/** A value that starts as a URL or as a path. */
+// A value that starts as a URL or as a path.
 const URL_VALUE = /^([a-z][\w+.-]*:\/)?\//i;
 
-/** The URL rule of the event: no user info, no query string and no fragment. */
+// The URL rule of the event: no user info, no query string and no fragment.
 function cleanUrl(url: string): string {
   return url.split(/[?#]/)[0]!.replace(/^([a-z][\w+.-]*:)?\/\/[^/\\]*@/i, "$1//");
 }
@@ -75,7 +77,7 @@ function headerValue(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value.join(", ") : value;
 }
 
-/** user-agent becomes User-Agent. */
+// user-agent becomes User-Agent.
 function headerCase(name: string): string {
   return name.replace(
     /(^|-)([a-z])/g,
@@ -190,7 +192,7 @@ export function collectRequest(req: RequestLike, options: RequestOptions): Colle
   const mark = raw.indexOf("?");
   const path = mark < 0 ? raw : raw.slice(0, mark);
   const search = mark < 0 ? "" : raw.slice(mark + 1);
-  const host = headerValue(req.headers.host) ?? "localhost";
+  const host = headerValue(req.headers.host ?? req.headers[":authority"]) ?? "localhost";
   const scheme = req.protocol ?? (req.socket?.encrypted ? "https" : "http");
   const request: RequestData = {
     method: (req.method ?? "GET").toUpperCase(),

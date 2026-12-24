@@ -1,0 +1,471 @@
+// Each HTTP request has its own scope, with no code of the developer.
+
+import { AsyncLocalStorage } from "node:async_hooks";
+import { execFileSync } from "node:child_process";
+import cluster from "node:cluster";
+import { channel } from "node:diagnostics_channel";
+import { EventEmitter, once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer, type RequestListener, type Server } from "node:http";
+import {
+  connect as connectHttp2,
+  createServer as createHttp2,
+  type Http2Server,
+  type Http2ServerRequest,
+  type Http2ServerResponse,
+  type OutgoingHttpHeaders,
+} from "node:http2";
+import { createServer as createTls } from "node:https";
+import { type AddressInfo, connect, createServer as createTcp, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { connect as connectTls } from "node:tls";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import * as Mothtrap from "../src/index";
+import type { MothtrapEvent, NodeOptions } from "../src/types";
+import { fakeFetch, KEYS, type Sent } from "./helpers";
+
+const closers: (() => unknown)[] = [];
+afterEach(async () => {
+  await Mothtrap.close(0);
+  for (const close of closers.splice(0)) await close();
+  // The SDK reads this list to know if the process is a server.
+  await vi.waitFor(() => expect(process.getActiveResourcesInfo()).not.toContain("TCPServerWrap"));
+  vi.restoreAllMocks();
+});
+
+function start(options: NodeOptions = {}): Sent[] {
+  const { fetch, sent } = fakeFetch();
+  Mothtrap.init({
+    url: "https://errors.example.com",
+    key: KEYS.server,
+    fetch,
+    globalHandlers: false,
+    ...options,
+  });
+  return sent;
+}
+
+async function port(server: Server | Http2Server | ReturnType<typeof createTcp>): Promise<number> {
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  closers.push(() => {
+    server.close();
+    (server as Server).closeAllConnections?.();
+  });
+  return (server.address() as AddressInfo).port;
+}
+
+/** The events by their message. */
+async function events(sent: Sent[]): Promise<Record<string, MothtrapEvent>> {
+  await Mothtrap.flush(2000);
+  const all = sent.flatMap((request) => request.batch.items.map((item) => item.data));
+  return Object.fromEntries(all.map((event) => [event.message!.formatted, event]));
+}
+
+const crumbs = (event: MothtrapEvent | undefined) => event?.breadcrumbs?.map((one) => one.message);
+
+/** Sends raw text, and waits until the answer has this count of heads. */
+async function talk(socket: Socket, parts: string[], answers: number): Promise<string> {
+  let text = "";
+  socket.on("error", () => {});
+  socket.on("data", (chunk) => {
+    text += chunk;
+  });
+  for (const part of parts) {
+    socket.write(part);
+    await sleep(20);
+  }
+  await vi.waitFor(() => expect(text.split("HTTP/1.1 ").length - 1).toBe(answers));
+  return text;
+}
+
+/** /alice sets a user and waits. The other paths fail with no user. */
+const app: RequestListener = async (req, res) => {
+  const name = req.url!.slice(1);
+  if (name.startsWith("alice")) {
+    Mothtrap.setUser({ id: "alice" });
+    Mothtrap.setTag("plan", "gold");
+    Mothtrap.addBreadcrumb({ message: "alice pays" });
+  }
+  await sleep(10);
+  Mothtrap.captureMessage(name);
+  res.end(name);
+};
+
+function expectSeparate(all: Record<string, MothtrapEvent>, alice = "alice", other = "bob"): void {
+  expect(all[alice]!.user).toEqual({ id: "alice" });
+  expect(crumbs(all[alice])).toEqual(["alice pays"]);
+  expect(all[alice]!.request!.url).toMatch(new RegExp(`/${alice}$`));
+  expect(all[other]!.user).toBeUndefined();
+  expect(all[other]!.tags).toBeUndefined();
+  expect(all[other]!.breadcrumbs).toBeUndefined();
+  expect(all[other]!.request!.url).toMatch(new RegExp(`/${other}$`));
+}
+
+const get = (path: string) => `GET /${path} HTTP/1.1\r\nHost: a\r\n\r\n`;
+
+describe("node:http with no wrapper", () => {
+  test("requests at the same time have separate scopes", async () => {
+    const sent = start();
+    const url = `http://127.0.0.1:${await port(createServer(app))}`;
+    await Promise.all(["alice", "bob"].map((path) => fetch(`${url}/${path}`)));
+    Mothtrap.captureMessage("global");
+    const all = await events(sent);
+    expectSeparate(all);
+    expect(all.global!.user).toBeUndefined();
+    expect(all.global!.breadcrumbs).toBeUndefined();
+  });
+
+  test("two requests on one socket have separate scopes, also in one packet", async () => {
+    const sent = start();
+    const server = await port(createServer(app));
+    const socket = connect(server, "127.0.0.1");
+    closers.push(() => socket.destroy());
+    await talk(socket, [get("alice"), get("bob"), get("alice2") + get("bob2")], 4);
+    const all = await events(sent);
+    expectSeparate(all);
+    expectSeparate(all, "alice2", "bob2");
+  });
+
+  test("init can run after the server starts, and a connection is open", async () => {
+    const server = await port(createServer(app));
+    const socket = connect(server, "127.0.0.1");
+    closers.push(() => socket.destroy());
+    await once(socket, "connect");
+    await sleep(20);
+    const sent = start();
+    await talk(socket, [get("alice"), get("bob")], 2);
+    expectSeparate(await events(sent));
+  });
+
+  test("a request copies the global scope of the start", async () => {
+    const sent = start();
+    Mothtrap.setTag("service", "api");
+    Mothtrap.addBreadcrumb({ message: "startup" });
+    const url = `http://127.0.0.1:${await port(createServer(app))}`;
+    await fetch(`${url}/bob`);
+    const { bob } = await events(sent);
+    expect(bob!.tags).toEqual({ service: "api" });
+    expect(crumbs(bob)).toEqual(["startup"]);
+  });
+
+  test("a body that comes later keeps the scope in the end listener", async () => {
+    const sent = start();
+    const server = await port(
+      createServer((req, res) => {
+        Mothtrap.setUser({ id: "alice" });
+        req.resume();
+        req.on("end", () => {
+          Mothtrap.addBreadcrumb({ message: "body read" });
+          Mothtrap.captureMessage("end");
+          res.end();
+        });
+      }),
+    );
+    const socket = connect(server, "127.0.0.1");
+    closers.push(() => socket.destroy());
+    const head = "POST /post HTTP/1.1\r\nHost: a\r\nContent-Length: 4\r\n\r\n";
+    await talk(socket, [head, "ab", "cd"], 1);
+    const { end } = await events(sent);
+    expect(end!.user).toEqual({ id: "alice" });
+    expect(crumbs(end)).toEqual(["body read"]);
+    expect(end!.request!.url).toBe("http://a/post");
+  });
+
+  test("the end of a body does not replace a scope that the app made", async () => {
+    const sent = start();
+    const server = await port(
+      createServer(async (req, res) => {
+        Mothtrap.setUser({ id: "alice" });
+        // The body is here before the app reads it.
+        await sleep(40);
+        Mothtrap.withScope(() => {
+          Mothtrap.setUser({ id: "nested" });
+          req.resume();
+          req.on("end", () => {
+            Mothtrap.captureMessage("end");
+            res.end();
+          });
+        });
+      }),
+    );
+    const socket = connect(server, "127.0.0.1");
+    closers.push(() => socket.destroy());
+    await talk(socket, ["POST /a HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\n\r\nab"], 1);
+    const { end } = await events(sent);
+    expect(end!.user).toEqual({ id: "nested" });
+  });
+
+  test("a message with another form on the channel does not hurt the process", async () => {
+    start();
+    const thrown = vi.fn();
+    process.once("uncaughtException", thrown);
+    channel("http.server.request.start").publish({});
+    await sleep(5);
+    process.off("uncaughtException", thrown);
+    expect(thrown).not.toHaveBeenCalled();
+  });
+
+  test("the app keeps its own AsyncLocalStorage context", async () => {
+    start();
+    const own = new AsyncLocalStorage<string>();
+    const seen: (string | undefined)[] = [];
+    const url = `http://127.0.0.1:${await port(
+      createServer((_req, res) => {
+        seen.push(own.getStore());
+        own.run("inside", async () => {
+          await sleep(1);
+          seen.push(own.getStore());
+          res.end();
+        });
+      }),
+    )}`;
+    await fetch(url);
+    await fetch(url);
+    expect(seen).toEqual([undefined, "inside", undefined, "inside"]);
+  });
+
+  test("the wrappers use the scope of the request, and make no second one", async () => {
+    const sent = start();
+    const middleware = Mothtrap.requestHandler();
+    const url = `http://127.0.0.1:${await port(
+      createServer((req, res) => {
+        // A step before the middleware, for example the login.
+        Mothtrap.setUser({ id: "alice" });
+        middleware(
+          req,
+          res,
+          Mothtrap.wrapRequestHandler(() => {
+            Mothtrap.setTag("inner", "yes");
+          }).bind(undefined, req, res),
+        );
+        Mothtrap.captureMessage("wrapped");
+        res.end();
+      }),
+    )}`;
+    await fetch(url);
+    const { wrapped } = await events(sent);
+    expect(wrapped!.user).toEqual({ id: "alice" });
+    expect(wrapped!.tags).toEqual({ inner: "yes" });
+  });
+
+  test("close stops the isolation", async () => {
+    start();
+    const url = `http://127.0.0.1:${await port(createServer(app))}`;
+    const client = Mothtrap.getClient()!;
+    await Mothtrap.close(0);
+    const fork = vi.spyOn(client, "currentRequest");
+    let request: unknown;
+    const again = `http://127.0.0.1:${await port(
+      createServer((_req, res) => {
+        request = client.currentRequest();
+        res.end();
+      }),
+    )}`;
+    await fetch(url);
+    await fetch(again);
+    expect(request).toBeUndefined();
+    expect(fork).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("node:https and node:http2", () => {
+  test("https requests on one socket have separate scopes", async () => {
+    const sent = start();
+    const { key, cert } = certificate();
+    const server = await port(createTls({ key, cert }, app));
+    const socket = connectTls({ port: server, host: "127.0.0.1", rejectUnauthorized: false });
+    closers.push(() => socket.destroy());
+    await once(socket, "secureConnect");
+    await talk(socket, [get("alice"), get("bob")], 2);
+    const all = await events(sent);
+    expectSeparate(all);
+    expect(all.bob!.request!.url).toBe("https://a/bob");
+  });
+
+  // The versions with the diagnostics channel of the http2 server.
+  const [major, minor] = process.versions.node.split(".").map(Number) as [number, number];
+  const auto = major > 24 || (major === 24 && minor >= 2) || (major === 22 && minor >= 17);
+
+  test("http2 streams of one session have separate scopes, or the SDK keeps no user", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const sent = start();
+    const all = await http2Events(sent, createHttp2(app as never));
+    if (auto) {
+      expectSeparate(all);
+      expect(log).not.toHaveBeenCalled();
+      return;
+    }
+    expect(all.bob!.user).toBeUndefined();
+    expect(all.bob!.breadcrumbs).toBeUndefined();
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls[0]![0]).toContain("withScope");
+  });
+
+  test("wrapRequestHandler uses the automatic scope of an http2 request", async () => {
+    const sent = start({ requestBody: "always" });
+    const handler = Mothtrap.wrapRequestHandler((req: Http2ServerRequest & { body?: unknown }) => {
+      Mothtrap.setTag("inner", "yes");
+      req.headers["content-type"] = "application/json";
+      req.body = { cart: 7 };
+    });
+    const all = await http2Events(
+      sent,
+      createHttp2((req, res) => {
+        if (auto) handler(req, res);
+        Mothtrap.captureMessage(req.url.slice(1));
+        res.end();
+      }),
+    );
+    if (!auto) return;
+    expect(all.bob!.tags).toEqual({ inner: "yes" });
+    expect(all.bob!.request!.body).toEqual({ cart: 7 });
+  });
+
+  test("wrapRequestHandler isolates http2 on each version of Node", async () => {
+    const sent = start();
+    const handler = Mothtrap.wrapRequestHandler((req: Http2ServerRequest, res: never) => {
+      if (req.url === "/alice") {
+        Mothtrap.setUser({ id: "alice" });
+        Mothtrap.addBreadcrumb({ message: "alice pays" });
+      }
+      // The body comes after the headers.
+      req.resume();
+      req.on("end", () => {
+        Mothtrap.captureMessage(req.url.slice(1));
+        (res as Http2ServerResponse).end();
+      });
+    });
+    const all = await http2Events(sent, createHttp2(handler as never));
+    expectSeparate(all);
+    expect(all.bob!.request!.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/bob$/);
+  });
+});
+
+describe("code with no scope in a server process", () => {
+  test("a user and a breadcrumb do not go into the global scope, and one line tells it", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const sent = start();
+    await port(createTcp());
+    Mothtrap.setUser({ id: "alice" });
+    Mothtrap.addBreadcrumb({ message: "alice pays" });
+    Mothtrap.setUser({ id: "bob" });
+    Mothtrap.setTag("region", "mx");
+    Mothtrap.captureMessage("global");
+    const { global } = await events(sent);
+    expect(global!.user).toBeUndefined();
+    expect(global!.breadcrumbs).toBeUndefined();
+    expect(global!.tags).toEqual({ region: "mx" });
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls[0]![0]).toContain("withScope");
+  });
+
+  test("a server on a Unix socket is a server after its first request", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const sent = start();
+    const folder = mkdtempSync(join(tmpdir(), "mothtrap-"));
+    const path = join(folder, "app.sock");
+    const server = createServer((_req, res) => void res.end());
+    server.listen(path);
+    await once(server, "listening");
+    closers.push(() => {
+      server.close();
+      rmSync(folder, { recursive: true });
+    });
+    const socket = connect(path);
+    closers.push(() => socket.destroy());
+    await talk(socket, [get("a")], 1);
+    Mothtrap.setUser({ id: "alice" });
+    Mothtrap.captureMessage("global");
+    expect((await events(sent)).global!.user).toBeUndefined();
+  });
+
+  test("a worker of a cluster is a server", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const sent = start();
+    const { isWorker } = cluster;
+    closers.push(() => Object.assign(cluster, { isWorker }));
+    Object.assign(cluster, { isWorker: true });
+    Mothtrap.setUser({ id: "alice" });
+    Mothtrap.captureMessage("global");
+    expect((await events(sent)).global!.user).toBeUndefined();
+  });
+
+  test("a script keeps the user of the global scope", async () => {
+    const sent = start();
+    Mothtrap.setUser({ id: "alice" });
+    Mothtrap.captureMessage("global");
+    expect((await events(sent)).global!.user).toEqual({ id: "alice" });
+  });
+
+  test("withScope keeps them", async () => {
+    const sent = start();
+    await port(createTcp());
+    Mothtrap.withScope(() => {
+      Mothtrap.setUser({ id: "alice" });
+      Mothtrap.addBreadcrumb({ message: "alice pays" });
+      Mothtrap.captureMessage("job");
+    });
+    const { job } = await events(sent);
+    expect(job!.user).toEqual({ id: "alice" });
+    expect(crumbs(job)).toEqual(["alice pays"]);
+  });
+
+  test("the messages of a WebSocket do not have the user of a request", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const sent = start();
+    const server = createServer(app);
+    const done = new EventEmitter();
+    server.on("upgrade", (_req, socket) => {
+      Mothtrap.captureMessage("upgrade");
+      Mothtrap.setUser({ id: "carol" });
+      socket.write("HTTP/1.1 101 X\r\nUpgrade: x\r\nConnection: upgrade\r\n\r\n");
+      socket.on("data", () => {
+        Mothtrap.captureMessage("message");
+        done.emit("message");
+      });
+    });
+    const socket = connect(await port(server), "127.0.0.1");
+    closers.push(() => socket.destroy());
+    const upgrade = "GET /ws HTTP/1.1\r\nHost: a\r\nConnection: upgrade\r\nUpgrade: x\r\n\r\n";
+    await talk(socket, [get("alice"), upgrade], 2);
+    socket.write("hello");
+    await once(done, "message");
+    const all = await events(sent);
+    for (const name of ["upgrade", "message"]) {
+      expect(all[name]!.user).toBeUndefined();
+      expect(all[name]!.breadcrumbs).toBeUndefined();
+    }
+  });
+});
+
+async function http2Events(sent: Sent[], server: Http2Server) {
+  const session = connectHttp2(`http://127.0.0.1:${await port(server)}`);
+  closers.unshift(() => session.destroy());
+  const ask = async (headers: OutgoingHttpHeaders) => {
+    const stream = session.request({ ":method": "POST", ...headers });
+    stream.resume();
+    const end = once(stream, "end");
+    await sleep(20);
+    stream.end("body");
+    await end;
+  };
+  await Promise.all([ask({ ":path": "/alice" }), ask({ ":path": "/bob" })]);
+  return events(sent);
+}
+
+let pair: { key: Buffer; cert: Buffer } | undefined;
+function certificate() {
+  if (pair) return pair;
+  const pem = execFileSync(
+    "openssl",
+    "req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout - -out - -days 2 -subj /CN=a".split(
+      " ",
+    ),
+    { stdio: ["ignore", "pipe", "ignore"] },
+  );
+  pair = { key: pem, cert: pem };
+  return pair;
+}

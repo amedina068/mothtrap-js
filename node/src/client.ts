@@ -1,10 +1,12 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import type { EventEmitter } from "node:events";
 import { hostname, release, type } from "node:os";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import {
   atLeast,
   BaseClient,
+  type Breadcrumb,
   type CaptureContext,
   cutString,
   type ExceptionValue,
@@ -15,11 +17,13 @@ import {
   type MothtrapEvent,
   type Scope,
   type Send,
+  type User,
 } from "@mothtrap/core";
 import { prepareFrames, SourceReader } from "./frames";
 import { installHandlers } from "./process";
 import { collectRequest, type RequestLike } from "./request";
 import { httpSend } from "./send";
+import { isServer, watchRequests } from "./server";
 import { NodeTransport } from "./transport";
 import type { NodeOptions } from "./types";
 import { urlProblem } from "./url";
@@ -37,7 +41,7 @@ const QUEUE_BYTES = 10 * 1024 * 1024;
 const compress = promisify(gzip);
 const START_TIME = new Date(Date.now() - process.uptime() * 1000).toISOString();
 
-/** Reads MOTHTRAP_<name>, else the old name RUSTYBAR_<name>. */
+// Reads MOTHTRAP_<name>, else the old name RUSTYBAR_<name>.
 function env(name: string, old: string[]): string | undefined {
   const value = process.env[`MOTHTRAP_${name}`];
   if (value) return value;
@@ -46,7 +50,7 @@ function env(name: string, old: string[]): string | undefined {
   return legacy || undefined;
 }
 
-/** The options with the values of the environment variables. */
+// The options with the values of the environment variables.
 function resolve(options: NodeOptions, old: string[]): NodeOptions {
   const out = { ...options };
   const url = out.url ?? env("URL", old);
@@ -87,6 +91,8 @@ export class NodeClient extends BaseClient<NodeOptions> {
   protected readonly platform: string = "node";
   private readonly storage = new AsyncLocalStorage<NodeScope>();
   private readonly reader = new SourceReader();
+  // True after the process got a request or listened for connections.
+  private serves = false;
 
   constructor(options: NodeOptions) {
     const old: string[] = [];
@@ -159,7 +165,10 @@ export class NodeClient extends BaseClient<NodeOptions> {
     // The protocol permits 2 seconds at the end of a process.
     const limit = Math.min(atLeast(this.options.shutdownTimeout, 2000), 2000);
     this.transport.watchExit(limit);
-    this.cleanups.push(() => this.transport.release());
+    this.cleanups.push(
+      () => this.transport.release(),
+      watchRequests((request, body) => this.enter(request, body)),
+    );
     if (this.options.globalHandlers !== false) {
       this.cleanups.push(installHandlers(this, this.options.exitMode ?? "node", limit));
     }
@@ -179,9 +188,41 @@ export class NodeClient extends BaseClient<NodeOptions> {
     return this.storage.run(forkScope(this.current() as NodeScope), callback);
   }
 
-  /** Runs the callback in a copy of the current scope that holds the request. */
+  // Gives the request a copy of the global scope. The current scope can be the
+  // one of an earlier request on the same connection.
+  private enter(request: RequestLike, body: EventEmitter): void {
+    this.serves = true;
+    const scope: NodeScope = { ...forkScope(this.scope), request };
+    this.storage.enterWith(scope);
+    this.giveBack(scope, body);
+  }
+
+  // A body that comes after the headers can have the async context of the
+  // connection, for example from Node 24. So give the scope back at the end of
+  // the body, before the listeners of the app.
+  private giveBack(scope: NodeScope, body: Partial<EventEmitter>): void {
+    const { headers = {}, stream } = scope.request as RequestLike;
+    if (!stream && !headers["transfer-encoding"] && !Number(headers["content-length"])) return;
+    body.prependListener?.("end", () => {
+      if (this.storage.getStore()?.request !== scope.request) this.storage.enterWith(scope);
+    });
+  }
+
+  /**
+   * Runs the callback in a copy of the current scope that holds the request.
+   * If the current scope is the scope of this request, it makes no copy.
+   */
   withRequest<T>(request: RequestLike, callback: () => T): T {
-    return this.storage.run({ ...forkScope(this.current() as NodeScope), request }, callback);
+    let scope = this.storage.getStore();
+    const own = scope?.request;
+    if (scope && own && (own === request || (own.stream && own.stream === request.stream))) {
+      // The request of a framework has more fields, for example the body.
+      scope.request = request;
+      return callback();
+    }
+    scope = { ...forkScope(this.current() as NodeScope), request };
+    this.giveBack(scope, request as Partial<EventEmitter>);
+    return this.storage.run(scope, callback);
   }
 
   /** The request of the current scope. */
@@ -199,6 +240,28 @@ export class NodeClient extends BaseClient<NodeOptions> {
     context?: CaptureContext,
   ): string | undefined {
     return this.debug(() => super.captureMessage(message, level, context));
+  }
+
+  override setUser(user: User | null): void {
+    if (!user || this.owned()) super.setUser(user);
+  }
+
+  override addBreadcrumb(breadcrumb: Breadcrumb): void {
+    if (this.owned()) super.addBreadcrumb(breadcrumb);
+  }
+
+  // In a server, the global scope goes into the events of all the requests. So
+  // it does not take the data of one person.
+  private owned(): boolean {
+    if (this.storage.getStore()) return true;
+    this.serves ||= isServer();
+    if (this.serves) {
+      // The console gets each text one time.
+      this.warn(
+        "The SDK ignored a user or a breadcrumb, because this process is a server and the code has no scope. The data can go into the events of other requests. Run the code in withScope().",
+      );
+    }
+    return !this.serves;
   }
 
   protected override current(): Scope {

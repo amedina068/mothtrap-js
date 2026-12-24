@@ -10,7 +10,7 @@ Mothtrap (formerly rustybar) is a self-hosted error tracker. This package is the
 
 - Node 18 and later. The SDK uses `node:http` and `node:https` and has no dependencies.
 - ES modules and CommonJS.
-- Express and Connect middleware, and `node:http`. The helpers need no framework package.
+- Each framework on `node:http`, `node:https` or `node:http2`, for example Express, Fastify, Koa, Nest and Hono. The SDK needs no framework package.
 
 ## Install
 
@@ -50,9 +50,48 @@ The SDK reads `MOTHTRAP_URL`, `MOTHTRAP_KEY`, `MOTHTRAP_ENVIRONMENT` and `MOTHTR
 
 CAUTION: The server key is a secret. Keep it in the environment of the server. Do not put it into a front-end bundle. A web page uses the browser key (`mtp_...`) with `@mothtrap/browser`.
 
+## Requests
+
+Each HTTP request has its own scope. You do not add code for this. The user, the tags and the breadcrumbs that one request sets do not go into the events of another request. The events of a request also have the request data.
+
+```js
+import Fastify from "fastify";
+import * as Mothtrap from "@mothtrap/node";
+
+Mothtrap.init();
+
+const app = Fastify();
+app.get("/orders/:id", async (request) => {
+  Mothtrap.setUser({ id: request.user.id });
+  return loadOrder(request.params.id);
+});
+await app.listen({ port: 3000 });
+```
+
+- The scope starts as a copy of the global scope. Set the data for all events, for example a tag with the region, before the server starts.
+- `init` can run before or after the server starts.
+- The scope stays with the async work that the request starts. A timer or a connection pool that starts in a request keeps the scope of this request. Start them outside of the requests.
+- The SDK uses an `AsyncLocalStorage` of its own. It does not change a server, a function of Node or the `AsyncLocalStorage` of the app.
+
+| Node | HTTP/1.1 and HTTPS | HTTP/2 |
+|---|---|---|
+| 18, 20, 22.0 to 22.16, 24.0, 24.1 | Automatic | Use `wrapRequestHandler` |
+| 22.17 and later, 24.2 and later, 26 | Automatic | Automatic |
+
+In these cases, the code has no scope of its own:
+
+- HTTP/2 with a version of Node that does not have the automatic scope.
+- A WebSocket or another connection after an HTTP upgrade. The `upgrade` listener and each message have no scope.
+- A `data` listener of a request body on Node 24 and later. The `end` listener and `for await` have the scope.
+- A cron job, a `setInterval` or a queue consumer.
+
+In a process that listens for connections, the SDK then ignores `setUser` and `addBreadcrumb`, and writes one line to the console. Without this rule, the data of one person can go into the events of another person. Run this code in `withScope` (see "Queue jobs, timers and WebSockets"). `setTag`, `setContext` and the other functions still change the global scope, so do not give them personal data outside of a scope.
+
+CAUTION: Before Node 20.20.0 and 22.22.0, and in all versions of Node 18, an active `AsyncLocalStorage` has a fault (CVE-2025-59466). If the app makes a promise when its stack is full, for example in an endless recursion, the process stops. No `catch` can prevent it. Use a version of Node that has the correction.
+
 ## Express
 
-Add `requestHandler()` before the routes and `errorHandler()` after the routes:
+The scopes of the requests are automatic. To send the errors of the routes, add `errorHandler()` after the routes:
 
 ```js
 import express from "express";
@@ -61,7 +100,6 @@ import * as Mothtrap from "@mothtrap/node";
 Mothtrap.init();
 
 const app = express();
-app.use(Mothtrap.requestHandler());
 app.use(express.json());
 
 app.get("/orders/:id", async (req, res) => {
@@ -79,7 +117,7 @@ app.use((error, req, res, next) => {
 app.listen(3000);
 ```
 
-- `requestHandler()` runs each request in its own scope. The user, the tags and the breadcrumbs of one request do not go into the events of another request.
+- `requestHandler()` is not necessary now. An app that has it continues to work, and the request gets no second scope.
 - `errorHandler()` sends the error with the request data. Then it gives the error to the next error middleware.
 - By default, `errorHandler()` sends an error with no HTTP status or with a status of 500 or more. It does not send an error with a 4xx status. To change this rule, give `shouldHandle`:
 
@@ -105,11 +143,11 @@ const server = createServer(
 server.listen(3000);
 ```
 
-The listener runs in its own scope that holds the request. If the listener throws an error, or returns a promise that rejects, the SDK sends the error with the request data. Then the wrapper throws the error again, so the behavior of the app does not change.
+If the listener throws an error, or returns a promise that rejects, the SDK sends the error with the request data. Then the wrapper throws the error again, so the behavior of the app does not change.
 
-## Queue jobs and tasks
+## Queue jobs, timers and WebSockets
 
-Run each job in its own scope with `withScope`:
+The SDK does not know where a job starts. With no scope, the user and the breadcrumbs of one job go into the events of the next job. In a process that is also a server, the SDK ignores them. So run each job in its own scope with `withScope`:
 
 ```js
 worker.process(async (job) =>
@@ -123,6 +161,24 @@ worker.process(async (job) =>
 
 The breadcrumbs, the user, the tags and the contexts that the job sets stay in its scope, also in its async work. They do not go into the events of another job.
 
+Do the same for each run of a timer or a cron job, and for each message of a WebSocket:
+
+```js
+setInterval(() => {
+  Mothtrap.withScope(async () => {
+    Mothtrap.addBreadcrumb({ category: "cron", message: "Delete the old carts" });
+    await deleteOldCarts().catch(Mothtrap.captureException);
+  });
+}, 60_000);
+
+socket.on("message", (data) => {
+  Mothtrap.withScope(() => {
+    Mothtrap.setUser({ id: socket.userId });
+    handleMessage(data);
+  });
+});
+```
+
 ## The API
 
 | Function | Effect |
@@ -130,17 +186,17 @@ The breadcrumbs, the user, the tags and the contexts that the job sets stay in i
 | `init(options?)` | Starts the SDK and installs the process handlers. Returns the client, or `undefined` with `enabled: false`. A second call replaces the first client. |
 | `captureException(error, context?)` | Sends an error. Returns the event id, or `undefined` when the SDK dropped it. |
 | `captureMessage(text, level?, context?)` | Sends a message. The default level is `info`. |
-| `addBreadcrumb(breadcrumb)` | Adds a breadcrumb: `{ type, category, message, level, data }`. |
-| `setUser(user \| null)` | Sets the user: `{ id, email, username, name, data }`. |
+| `addBreadcrumb(breadcrumb)` | Adds a breadcrumb: `{ type, category, message, level, data }`. A server ignores it outside of a scope (see "Requests"). |
+| `setUser(user \| null)` | Sets the user: `{ id, email, username, name, data }`. A server ignores it outside of a scope (see "Requests"). |
 | `setTag(key, value)`, `setTags(tags)` | Sets tags. A tag key has at most 64 characters, a value at most 200. |
 | `setContext(name, object \| null)` | Sets a context, for example `setContext("order", { id: 7 })`. |
 | `setExtra(key, value)` | Sets free-form data. |
 | `setFingerprint(parts \| null)` | Sets the grouping override. `{{ default }}` means the default hash. |
 | `setTransaction(name \| null)` | Sets the transaction, for example the route or the job name. |
 | `withScope(callback)` | Runs the callback in a copy of the current scope. Returns the value of the callback. |
-| `requestHandler()` | Express or Connect middleware. Each request gets its own scope with the request data. |
+| `requestHandler()` | Express or Connect middleware. It gives a scope to a request that has none. The automatic scopes make it unnecessary. |
 | `errorHandler(options?)` | Express error middleware. Sends the error with the request data. The option is `shouldHandle(error)`. |
-| `wrapRequestHandler(handler)` | Wraps a request listener of `node:http`. |
+| `wrapRequestHandler(handler)` | Wraps a request listener of `node:http` or `node:http2`. It sends the errors of the listener, and gives a scope to a request that has none. |
 | `flush(timeoutMs?)` | Sends the queue now. Resolves `true` when nothing waits to send. |
 | `close(timeoutMs?)` | Sends the queue, then removes the process handlers. |
 | `getClient()` | Returns the current client (`NodeClient`). |
@@ -215,14 +271,14 @@ The server also applies its PII rules to each event.
 - The stack frames, newest first: the function, `abs_path`, `file` relative to `projectRoot`, the line and the column. A `file://` URL of an ES module becomes a path.
 - The source lines around the line of a frame, read from disk. The SDK reads them only for an in-app frame: not for `node_modules`, not for the Node internals (`node:`). A file larger than 1 MiB gets no source lines. A line has at most 1,024 characters.
 - `server_name` (the host name) and the contexts `runtime` (`node` and its version), `os` (the name and the kernel version) and `app` (the start time and the memory of the process).
-- The request data in a scope of `requestHandler`, `errorHandler` or `wrapRequestHandler`: the method, the URL, the query, the headers of the allow list and the body by the body policy.
+- The request data in the scope of a request: the method, the URL, the query, the headers of the allow list and the body by the body policy.
 - `trace.trace_id` and `trace.parent_span_id` from the W3C `traceparent` header of the request.
 
 ## How the SDK sends
 
 - The SDK name in each batch is `mothtrap.javascript.node`, with the package `npm:@mothtrap/node`.
 - One `POST` to `/api/ingest/v1/batch` with `Authorization: Bearer mts_...`, `Content-Type: application/json`, `Mothtrap-Protocol: 1.3` and `User-Agent: mothtrap.javascript.node/<version>`. The key is never in the URL.
-- The SDK collects events and sends them together: after 50 events, or 1 MiB of JSON, or 5 seconds after the first event.
+- The first event after 5 seconds with no send goes out after 100 ms. The SDK collects the events that follow and sends them together: after 50 events, or 1 MiB of JSON, or 5 seconds.
 - The timers and the requests of the SDK do not keep the process alive. When the event loop of Node is empty (`beforeExit`), the SDK sends the queue with no retry. This takes at most `shutdownTimeout`.
 - After a network error, a timeout, or `408`, `500`, `502`, `503` or `504`, the SDK sends the same batch again, at most 3 times. The wait before each retry is random, up to 1, 2 and then 4 seconds. A retry keeps the event ids, so the server stores each event one time. If the last retry fails, an outage pause starts (see "When Mothtrap is down").
 - The SDK sends one request at a time.
@@ -300,6 +356,16 @@ With this listener, the SDK sends the object, with its sensitive keys filtered. 
 
 After an uncaught exception, the state of the process is not known. Use `never` only when another part of the app stops the process.
 
+A signal, for example the `SIGTERM` of a deploy, stops the process at once, and the events of the last 5 seconds can be lost. The SDK does not listen for signals, because a listener stops the default exit of Node. To send the queue, use the listener of your app:
+
+```js
+process.on("SIGTERM", async () => {
+  server.close();
+  await Mothtrap.close(2000);
+  process.exit(0);
+});
+```
+
 The SDK cannot send the queue after `process.exit()`. Before you call `process.exit()`, call `await Mothtrap.flush()`.
 
 ## HTTPS and internal hosts
@@ -334,6 +400,7 @@ The SDK logs one line for each problem, with the prefix `[mothtrap]`. Set `debug
 | "The SDK drops the events and sends nothing for 60 seconds" | Mothtrap is down, a proxy answers in its place, or the URL is wrong. | Read the cause in the line. Make sure that `MOTHTRAP_URL` is the base URL of Mothtrap. |
 | `rate_limited` | The key is over its limit. | The SDK waits and sends again. Raise the limit of the key on the Keys page, or use `sampleRate`. |
 | "The SDK read RUSTYBAR_URL" | The app uses an old variable name. | Rename the variable to `MOTHTRAP_URL`. The old names work until Mothtrap v1.0.0. |
+| "The SDK ignored a user or a breadcrumb" | Code of a server called `setUser` or `addBreadcrumb` outside of a scope. | Run the code in `withScope` (see "Requests"). |
 | An event has few frames | Node keeps 10 frames by default. | Set `Error.stackTraceLimit = 50` at the start of the app. |
 | An event has no source lines | The frame is in `node_modules`, the file is larger than 1 MiB, or the file is not on the disk (for example a bundle with no copy of the source). | Deploy the source files, or use `inAppInclude`. |
 | Events are lost at the end of a script | The script calls `process.exit()`. | Call `await Mothtrap.flush()` before `process.exit()`. |

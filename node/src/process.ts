@@ -58,7 +58,7 @@ const REJECTION = "unhandledRejection";
 export function installHandlers(client: Reporter, mode: ExitMode, timeoutMs: number): () => void {
   const rejections = rejectionMode();
   let exiting = false;
-  /** True when the app has no uncaughtException listener. */
+  // True when the app has no uncaughtException listener.
   let alone = true;
 
   const exit = (error: unknown) => {

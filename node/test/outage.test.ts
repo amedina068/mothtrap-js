@@ -236,6 +236,20 @@ describe("the end of a process", () => {
     });
   }
 
+  test("SIGTERM one second after an error loses nothing, and stops the process as before", async () => {
+    const server = await listen((socket) => socket.write(ACCEPTED));
+    const body = [
+      'Mothtrap.captureException(new Error("x"));',
+      "setInterval(() => {}, 1000);",
+      'setTimeout(() => process.kill(process.pid, "SIGTERM"), 1000);',
+    ].join("\n");
+    const result = await run("sigterm", server.url, body);
+    // No exit code: the signal stopped the process, and the exit event did not run.
+    expect(result.code).toBeNull();
+    expect(result.ms).toBe(Number.POSITIVE_INFINITY);
+    expect(server.requests).toBe(1);
+  });
+
   test("a request in progress does not keep the process alive", async () => {
     const server = await listen(() => {});
     const body = 'Mothtrap.captureException(new Error("x")); void Mothtrap.flush(0);';

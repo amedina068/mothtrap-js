@@ -93,6 +93,79 @@ describe("the queue bound", () => {
   });
 });
 
+describe("the time of a send", () => {
+  const FAKE = { toFake: ["Date", "performance", "setTimeout", "clearTimeout"] } as const;
+
+  /** Runs for this time in steps of 100 ms. It gives the time and the count of each batch. */
+  async function batches(ms: number, capture: (time: number) => boolean) {
+    vi.useFakeTimers({ toFake: [...FAKE.toFake] });
+    const { client, sent } = makeClient({ compress: false });
+    const out: [time: number, count: number][] = [];
+    for (let time = 0; time <= ms; time += 100) {
+      if (capture(time)) client.captureMessage(`m${time}`);
+      await vi.advanceTimersByTimeAsync(100);
+      for (const { batch } of sent.splice(0)) out.push([time + 100, batch.items.length]);
+    }
+    return out;
+  }
+
+  test("the first event after a quiet time goes out in 100 ms", async () => {
+    expect(await batches(20_000, (time) => time === 0 || time === 9000)).toEqual([
+      [100, 1],
+      [9100, 1],
+    ]);
+  });
+
+  test("the events that follow wait for the batch of 5 seconds", async () => {
+    expect(await batches(20_000, (time) => time <= 2000 && time % 1000 === 0)).toEqual([
+      [100, 1],
+      [6000, 2],
+    ]);
+  });
+
+  test("a long burst makes one more request than one request each 5 seconds", async () => {
+    const all = await batches(29_900, (time) => time % 200 === 0);
+    expect(all[0]).toEqual([100, 1]);
+    expect(all.length).toBeLessThanOrEqual(1 + 30 / 5);
+    for (const [index, [time]] of all.slice(2).entries()) {
+      expect(time - all[index + 1]![0]).toBeGreaterThanOrEqual(5000);
+    }
+  });
+
+  test("during a slow request, the next event waits for the batch", async () => {
+    vi.useFakeTimers({ toFake: [...FAKE.toFake] });
+    const times: number[] = [];
+    const started = performance.now();
+    const fetch = (async () => {
+      times.push(performance.now() - started);
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      return new Response('{"items":[]}', { status: 202 });
+    }) as typeof globalThis.fetch;
+    const { client } = makeClient({ compress: false, fetch });
+    client.captureMessage("one");
+    await vi.advanceTimersByTimeAsync(1000);
+    client.captureMessage("two");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(times).toEqual([100, 6000]);
+  });
+
+  test("a full batch does not wait", async () => {
+    vi.useFakeTimers({ toFake: [...FAKE.toFake] });
+    const { client, sent } = makeClient({ compress: false });
+    for (let n = 0; n < 50; n++) client.captureMessage(`m${n}`);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sent).toHaveLength(1);
+  });
+
+  test("events at the same time go out in one batch", async () => {
+    vi.useFakeTimers({ toFake: [...FAKE.toFake] });
+    const { client, sent } = makeClient({ compress: false });
+    for (let n = 0; n < 20; n++) client.captureMessage(`m${n}`);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(sent.map(({ batch }) => batch.items.length)).toEqual([20]);
+  });
+});
+
 describe("the answers", () => {
   test("429 with Retry-After drops new events until the time is over", async () => {
     vi.useFakeTimers({ toFake: ["Date", "performance"] });

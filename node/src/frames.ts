@@ -7,7 +7,7 @@ import { cutString, type ExceptionValue, type Frame } from "@mothtrap/core";
 export const MAX_SOURCE_BYTES: number = 1024 * 1024;
 const MAX_CACHED_FILES = 50;
 const MAX_CONTEXT_FRAMES = 50;
-/** The scrubber reads more of a line than the event gets. Else it misses a secret at the cut. */
+// The scrubber reads more of a line than the event gets. Else it misses a secret at the cut.
 const MAX_LINE_READ = 8192;
 const MAX_LINE = 1024;
 
@@ -148,7 +148,7 @@ function explicitInApp(path: string, options: FrameOptions): boolean | undefined
   return undefined;
 }
 
-/** Scrubs each line, then cuts it. */
+// Scrubs each line, then cuts it.
 function cleanContext(
   context: NonNullable<Frame["context"]>,
   scrub: boolean,
