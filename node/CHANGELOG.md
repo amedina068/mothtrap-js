@@ -4,6 +4,8 @@ All notable changes to `@mothtrap/node` are in this file. The format is based on
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-24
+
 ### Security
 
 - A text in the message of an error no longer makes a frame. Before, if a client of the app put `at x (/app/.env:1:1)` on a new line of a message, the event had the lines of this file. If the message of an error has the form of a frame, its issue gets new frames, so Mothtrap can make a new issue.

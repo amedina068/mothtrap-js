@@ -4,6 +4,12 @@ All notable changes to `@mothtrap/browser` are in this file. The format is based
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-24
+
+### Security
+
+- A secret after an empty parameter does not go out. Before, the SDK sent `hunter2` of `url="https://h.test/reset?token=" password="hunter2"`. A usual text after an empty parameter stays as it is.
+
 ### Fixed
 
 - A text in the message of an error can no longer make a frame. If the message of an error has the form of a frame, its issue gets new frames, so Mothtrap can make a new issue.
