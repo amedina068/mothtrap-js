@@ -135,7 +135,7 @@ A Mothtrap server that is down, slow or behind a broken proxy does not affect th
 ### Changed
 
 - The first version that `release.yml` publishes to npm with trusted publishing (OIDC) and provenance. The code does not change.
-- The README does not mention the Sentry SDKs. Mothtrap v0.9.0 and later accept only the Mothtrap SDKs.
+- The README does not mention the SDKs of another error tracker. Mothtrap v0.9.0 and later accept only the Mothtrap SDKs.
 
 ## [0.4.0] - 2026-12-21
 

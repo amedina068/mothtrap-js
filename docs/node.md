@@ -1,0 +1,75 @@
+# Node details
+
+This page is for `@mothtrap/node`. The [README](../node#readme) has the setup and the options.
+
+## Answers of the server
+
+The SDK sends after 50 events, 1 MiB of JSON or 5 seconds. It sends one request at a time.
+
+| Answer | What the SDK does |
+|---|---|
+| A network error, a timeout, `408`, `500`, `502`, `503`, `504` | Tries again 3 times at most, after a random wait of up to 1, 2 and 4 seconds. Then an outage pause starts. |
+| Another `5xx`, for example `522` of a proxy | Starts an outage pause. |
+| A `2xx` or `3xx` that is not from Mothtrap | Starts an outage pause. It does not follow a redirect. |
+| `401`, `403`, `404`, `405` with no Mothtrap error code | Starts an outage pause. |
+| `401`, `403`, `404`, `405` with a Mothtrap error code | Sends nothing more in this process, and logs the fix. |
+| `413` | Splits the batch in two halves one time. |
+| `429` | Drops the new events until the end of `Retry-After`. |
+
+A retry keeps the event ids, so the server stores each event one time. After a pause, the next event is one request with no retry. If it fails, a new pause starts. If the server sends a longer `Retry-After`, the longer time applies.
+
+If the process ends and events were not sent, the SDK logs one line with their number and the cause.
+
+The SDK does not use the global `fetch`, so a mock of `fetch` or a dispatcher of `undici` has no effect on it. Use the option `fetch` in place of them. With this option, a request can keep the process alive until `timeout`.
+
+## Uncaught errors
+
+| `exitMode` | After an uncaught exception | After an unhandled rejection |
+|---|---|---|
+| `node` | The SDK sends the error, prints it and exits with code 1. If the app has its own `uncaughtException` listener, the process does not exit. | The same. The process does not exit if the app has its own `unhandledRejection` or `uncaughtException` listener. The SDK obeys the flag `--unhandled-rejections`. |
+| `always` | The SDK sends the error and exits with code 1. | The same. |
+| `never` | The SDK sends the error. The process does not exit. | The same. |
+
+CAUTION: After an uncaught exception, the state of the process is not known. Use `never` only when another part of the app stops the process.
+
+- With `--unhandled-rejections=warn-with-error-code`, the SDK sends a rejection only when the app has its own `unhandledRejection` listener.
+- If the reason of a rejection is not an `Error`, Node hides the object, and the event has only `#<Object>`. Reject with an `Error`.
+- In a worker thread, the parent gets the `error` event.
+
+## Event data
+
+- The SDK sends the causes of an error (`error.cause`) and the members of an `AggregateError`, 10 errors at most.
+- The 10 newest in-app frames have source lines. Files in `node_modules` and files of more than 1 MiB have none.
+- An event has the host name, the version of Node, the operating system, and the start time and the memory of the process.
+- The trace ids come from the header `traceparent` of the request.
+- Automatic breadcrumbs exist only inside a request or `withScope`. A breadcrumb of an outgoing request has the method, the URL with no query string, the status and the time.
+- Without `sendErrorProperties`, only short values of `code`, `errno`, `syscall`, `status` and `statusCode` go out.
+- With `sendErrorProperties`, these fields and the names with these words never go out: `request`, `response`, `header`, `body`, `config`, `content`, `doc`, `history` and `args`.
+
+## Scrub rules
+
+`scrub` has two groups of rules.
+
+**The names of the keys.** The value of a sensitive key becomes `[Filtered]`, for example `password`, `token`, `secret`, `cookie`, `session`, `card_number`, `cvc`, `otp` and `pin`. This applies to the query, the body, `extra`, the contexts, `user.data` and the data of the breadcrumbs. The keys `code` and `key` of a query are also sensitive.
+
+**The text.** These rules apply to the text of an error, of a message and of a console breadcrumb:
+
+- Card numbers, tokens with a known form, and the password of a URL become `[Filtered]`.
+- The value after a sensitive key becomes `[Filtered]`, for example in `password=x`, `{ password: 'x' }` and JSON.
+- In `password: x`, the value must have 6 or more characters with a letter and a digit. A token must have 16 or more characters.
+
+Other places have a part of the text rules:
+
+- A body that is only text and contains a sensitive word, for example `password`, becomes `[Filtered]`. In each other body, the card numbers and the tokens with a known form become `[Filtered]`.
+- In the source lines, a bearer token, a Mothtrap key, a JSON Web Token and a URL password become `[Filtered]`.
+- In the URL of an outgoing request, a part of the path that looks like a key or an email address becomes `[Filtered]`.
+
+These values go out:
+
+- A secret in the text of a value in your tags, `extra`, contexts and breadcrumbs. There, the SDK reads only the names of the keys.
+- A secret in usual text, for example `the password is x` or `password: Mark`.
+- The `name` of a team, a plan, a company or a product.
+
+`Authorization`, `Cookie`, `Set-Cookie` and `Proxy-Authorization` go out only if you add them to `requestHeaders`. With `scrub`, their values are still `[Filtered]`. A header that is a URL, for example `Referer`, has no query string.
+
+`scrubAllow` does not count upper case, `-` and `_`. The rules for card numbers and tokens still apply to an allowed key. The Mothtrap server applies its own rules to each event.
