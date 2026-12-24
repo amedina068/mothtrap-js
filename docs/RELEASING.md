@@ -37,6 +37,7 @@ The repo has no npm token. The publish job gets a short-lived token through OIDC
    - `vue/package.json`, `vue/src/version.ts`, and the dependency of `@mothtrap/vue` on `@mothtrap/browser`
    - `react/package.json`, `react/src/version.ts`, and the dependency of `@mothtrap/react` on `@mothtrap/browser`
    - `node/package.json` and `node/src/version.ts`
+   - the support table of each package README, if the release starts a new `0.x` line
 3. Run `npm install` to update `package-lock.json`.
 4. In the same pull request, move the `Unreleased` entries of each CHANGELOG to a new section `## [x.y.z] - YYYY-MM-DD`.
 5. Run `node scripts/check-versions.mjs x.y.z`.

@@ -28,13 +28,11 @@ function isInternalIpv6(address: string): boolean {
   return isInternalIpv4(`${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`);
 }
 
-/**
- * Tells if the host is internal: localhost, a name with no dot (a Docker
- * Compose service), a name that ends in .localhost, .test, .internal or
- * .local, a loopback or private IPv4 address, ::1 or a unique local IPv6
- * address. A link-local address is not internal, because cloud metadata
- * services use it.
- */
+// Tells if the host is internal: localhost, a name with no dot (a Docker
+// Compose service), a name that ends in .localhost, .test, .internal or
+// .local, a loopback or private IPv4 address, ::1 or a unique local IPv6
+// address. A link-local address is not internal, because cloud metadata
+// services use it.
 export function isInternalHost(hostname: string): boolean {
   let host = hostname.toLowerCase();
   if (host.startsWith("[") && host.endsWith("]")) return isInternalIpv6(host.slice(1, -1));
@@ -48,7 +46,7 @@ export function isInternalHost(hostname: string): boolean {
   return INTERNAL_NAMES.includes(labels[labels.length - 1]!);
 }
 
-/** Returns why the SDK must not send to the URL, or undefined when the URL is safe. */
+// Returns why the SDK must not send to the URL, or undefined when the URL is safe.
 export function urlProblem(raw: string): string | undefined {
   let url: URL;
   try {

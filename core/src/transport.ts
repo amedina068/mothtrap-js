@@ -70,7 +70,7 @@ export interface TransportOptions {
   refused: (status: number, code: string) => string;
 }
 
-const BATCH_DELAY_MS = 5000;
+export const BATCH_DELAY_MS = 5000;
 const MAX_RETRIES = 3;
 const TURN_OFF = [401, 403, 404, 405];
 const RETRY = [408, 500, 502, 503, 504];

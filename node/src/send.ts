@@ -11,12 +11,12 @@ import * as https from "node:https";
 import type { LookupFunction, Socket } from "node:net";
 import { type Answer, later, MAX_ANSWER_BYTES, type Send } from "@mothtrap/core";
 
-/** The time limit of the DNS lookup and the TCP connection. They keep the process alive. */
+// The time limit of the DNS lookup and the TCP connection. They keep the process alive.
 const CONNECT_MS = 1500;
 const DNS_MS = 1000;
 const tooSlow = () => Object.assign(new Error("The connection timed out."), { code: "ETIMEDOUT" });
 
-/** True when /etc/hosts has the host. Then no DNS server is necessary. */
+// True when /etc/hosts has the host. Then no DNS server is necessary.
 function inHostsFile(host: string): boolean {
   try {
     return readFileSync("/etc/hosts", "utf8").toLowerCase().split(/\s+/).includes(host);
@@ -48,7 +48,7 @@ export const lookup: LookupFunction = (host, options, callback) => {
   });
 };
 
-/** The answer that the transport reads. */
+// The answer that the transport reads.
 function toAnswer(response: http.IncomingMessage): Answer {
   return {
     status: response.statusCode ?? 0,
@@ -74,7 +74,7 @@ function toAnswer(response: http.IncomingMessage): Answer {
   };
 }
 
-/** A sender for the transport. It follows no redirect. */
+// A sender for the transport. It follows no redirect.
 export function httpSend(endpoint: string): Send {
   const { Agent, request, globalAgent } = endpoint.startsWith("https:") ? https : http;
   // The proxy of NODE_USE_ENV_PROXY, from Node 24.

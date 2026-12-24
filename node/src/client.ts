@@ -5,6 +5,7 @@ import { gzip } from "node:zlib";
 import {
   atLeast,
   BaseClient,
+  type Breadcrumb,
   type CaptureContext,
   cutString,
   type ExceptionValue,
@@ -15,11 +16,14 @@ import {
   type MothtrapEvent,
   type Scope,
   type Send,
+  type User,
 } from "@mothtrap/core";
+import { NO_SCOPE } from "./fault";
 import { prepareFrames, SourceReader } from "./frames";
 import { installHandlers } from "./process";
-import { collectRequest, type RequestLike } from "./request";
+import { collectRequest, type RequestLike, type RequestOptions, slimRequest } from "./request";
 import { httpSend } from "./send";
+import { type Events, findServer, makeRoom, watchRequests, watchServers } from "./server";
 import { NodeTransport } from "./transport";
 import type { NodeOptions } from "./types";
 import { urlProblem } from "./url";
@@ -27,8 +31,21 @@ import { PROTOCOL_VERSION, SDK_VERSION } from "./version";
 
 /** A scope of Node can hold the request that the code serves now. */
 interface NodeScope extends Scope {
-  request?: RequestLike;
+  held?: Held;
 }
+
+// The copies of a scope share this object. So the end of the response releases
+// the request in all of them.
+interface Held {
+  request: RequestLike;
+  /** True after the response. The request is then a small copy. */
+  done?: true;
+}
+
+// The stream is the same in each form of an HTTP/2 request. An HTTP/1 app can
+// put another object into this field, and only HTTP/2 has the header :method.
+const keyOf = (request: RequestLike): object =>
+  (request.headers?.[":method"] && request.stream) || request;
 
 const GZIP_OVER_BYTES = 1024;
 const BATCH_ITEMS = 50;
@@ -37,7 +54,7 @@ const QUEUE_BYTES = 10 * 1024 * 1024;
 const compress = promisify(gzip);
 const START_TIME = new Date(Date.now() - process.uptime() * 1000).toISOString();
 
-/** Reads MOTHTRAP_<name>, else the old name RUSTYBAR_<name>. */
+// Reads MOTHTRAP_<name>, else the old name RUSTYBAR_<name>.
 function env(name: string, old: string[]): string | undefined {
   const value = process.env[`MOTHTRAP_${name}`];
   if (value) return value;
@@ -46,7 +63,7 @@ function env(name: string, old: string[]): string | undefined {
   return legacy || undefined;
 }
 
-/** The options with the values of the environment variables. */
+// The options with the values of the environment variables.
 function resolve(options: NodeOptions, old: string[]): NodeOptions {
   const out = { ...options };
   const url = out.url ?? env("URL", old);
@@ -82,11 +99,29 @@ function refused(status: number, code: string): string {
   return `The server refused the key (${status} ${code || "no code"}). The SDK sends nothing more in this process. ${fix}`;
 }
 
+// The time between two searches for a server.
+const LOOK_MS = 1000;
+
+// True after the line about the version of Node. The process gets it one time.
+let told = false;
+
 export class NodeClient extends BaseClient<NodeOptions> {
   declare readonly transport: NodeTransport;
   protected readonly platform: string = "node";
-  private readonly storage = new AsyncLocalStorage<NodeScope>();
+  // It exists after the first scope. See fault.ts.
+  private storage: AsyncLocalStorage<NodeScope> | undefined;
+  // The scope of a capture that ends before any other code runs.
+  private syncScope: NodeScope | undefined;
+  // The scope of each request. The current scope can be the one of another
+  // request, for example in a callback of a connection pool.
+  private readonly owners = new WeakMap<object, NodeScope>();
   private readonly reader = new SourceReader();
+  // True after the process listened for connections.
+  private serves = false;
+  // True after the process accepted a connection.
+  private connected = false;
+  // No search for a server before this time.
+  private nextLook = 0;
 
   constructor(options: NodeOptions) {
     const old: string[] = [];
@@ -160,6 +195,25 @@ export class NodeClient extends BaseClient<NodeOptions> {
     const limit = Math.min(atLeast(this.options.shutdownTimeout, 2000), 2000);
     this.transport.watchExit(limit);
     this.cleanups.push(() => this.transport.release());
+    this.cleanups.push(
+      () => {
+        // An active storage makes each promise of the app slower on Node 20 and 22.
+        this.storage?.disable();
+        this.storage = undefined;
+      },
+      watchServers((connected) => {
+        this.serves = true;
+        this.connected ||= connected;
+      }),
+    );
+    if (!NO_SCOPE) {
+      this.cleanups.push(
+        watchRequests((request, body, response) => {
+          // The current scope can be the one of an earlier request on the same connection.
+          this.scopes.enterWith(this.own(request, this.scope, body, response));
+        }),
+      );
+    }
     if (this.options.globalHandlers !== false) {
       this.cleanups.push(installHandlers(this, this.options.exitMode ?? "node", limit));
     }
@@ -176,17 +230,93 @@ export class NodeClient extends BaseClient<NodeOptions> {
    * also in its async work.
    */
   withScope<T>(callback: () => T): T {
-    return this.storage.run(forkScope(this.current() as NodeScope), callback);
+    return this.scopes.run(forkScope(this.current()), callback);
   }
 
-  /** Runs the callback in a copy of the current scope that holds the request. */
-  withRequest<T>(request: RequestLike, callback: () => T): T {
-    return this.storage.run({ ...forkScope(this.current() as NodeScope), request }, callback);
+  private get scopes(): AsyncLocalStorage<NodeScope> {
+    this.storage ??= new AsyncLocalStorage();
+    return this.storage;
+  }
+
+  private get store(): NodeScope | undefined {
+    return this.syncScope ?? this.storage?.getStore();
+  }
+
+  // Makes the scope of a request, from a copy of the base.
+  private own(
+    request: RequestLike,
+    base: NodeScope,
+    body: Events,
+    response: Events | undefined,
+  ): NodeScope {
+    const held: Held = { request };
+    const scope: NodeScope = { ...forkScope(base), held };
+    this.owners.set(keyOf(request), scope);
+    // An event of the connection can have no scope, or the scope of another
+    // request: a body that comes after the headers from Node 24, and the end of
+    // a response with pipelining. So give the scope back before the listeners of the app.
+    const giveBack = () => {
+      if (this.store?.held !== held) this.storage?.enterWith(scope);
+    };
+    const { headers = {}, stream } = request;
+    makeRoom(response);
+    if (stream || headers["transfer-encoding"] || Number(headers["content-length"])) {
+      // An HTTP/2 stream is the body and the response.
+      if (body !== response) makeRoom(body);
+      body.prependListener?.("end", giveBack);
+    }
+    response?.prependListener?.("finish", giveBack);
+    // It also comes when the client stops the request.
+    response?.prependListener?.("close", () => {
+      giveBack();
+      held.done = true;
+      try {
+        held.request = slimRequest(held.request, this.requestOptions());
+      } catch {
+        // A getter of the framework failed.
+        held.request = { headers: {} };
+      }
+    });
+    return scope;
+  }
+
+  // The scope for a request that has none. The current scope can be the one of another request.
+  private base(): NodeScope {
+    return this.store?.held ? this.scope : this.current();
+  }
+
+  /**
+   * Runs the callback in the scope of the request. If the request has none, it
+   * gets a copy of the current scope.
+   */
+  withRequest<T>(request: RequestLike, callback: () => T, response?: unknown): T {
+    let scope = this.owners.get(keyOf(request));
+    if (scope?.held) {
+      // The request of a framework has more fields, for example the body.
+      if (!scope.held.done) scope.held.request = request;
+      if (this.store?.held === scope.held) return callback();
+    } else {
+      scope = this.own(request, this.base(), request as Events, response as Events | undefined);
+    }
+    return this.scopes.run(scope, callback);
+  }
+
+  /** Runs a synchronous capture with the data of the request. It needs no AsyncLocalStorage. */
+  captureRequest(request: RequestLike, capture: () => void): void {
+    const before = this.syncScope;
+    const own = this.owners.get(keyOf(request)) ?? this.base();
+    const scope = own.held && this.store?.held === own.held ? this.store : own;
+    this.syncScope = { ...forkScope(scope), held: { request } };
+    try {
+      capture();
+    } finally {
+      this.syncScope = before;
+    }
   }
 
   /** The request of the current scope. */
   currentRequest(): RequestLike | undefined {
-    return (this.current() as NodeScope).request;
+    return this.current().held?.request;
   }
 
   override captureException(error: unknown, context?: CaptureContext): string | undefined {
@@ -201,8 +331,72 @@ export class NodeClient extends BaseClient<NodeOptions> {
     return this.debug(() => super.captureMessage(message, level, context));
   }
 
-  protected override current(): Scope {
-    return this.storage.getStore() ?? this.scope;
+  override setUser(user: User | null): void {
+    if (!user || this.owned()) super.setUser(user);
+  }
+
+  override addBreadcrumb(breadcrumb: Breadcrumb): void {
+    if (this.owned()) super.addBreadcrumb(breadcrumb);
+  }
+
+  override setExtra(key: string, value: unknown): void {
+    if (this.owned()) super.setExtra(key, value);
+  }
+
+  override setFingerprint(fingerprint: string[] | null): void {
+    if (!fingerprint || this.owned()) super.setFingerprint(fingerprint);
+  }
+
+  override setTransaction(name: string | null): void {
+    if (!name || this.owned()) super.setTransaction(name);
+  }
+
+  override setTag(key: string, value: string): void {
+    if (this.owned(true)) super.setTag(key, value);
+  }
+
+  override setTags(tags: Record<string, string>): void {
+    if (this.owned(true)) super.setTags(tags);
+  }
+
+  override setContext(name: string, context: Record<string, unknown> | null): void {
+    if (!context || this.owned(true)) super.setContext(name, context);
+  }
+
+  // In a server, the global scope goes into the events of all the requests. So
+  // it does not take the data of one request. Tags and contexts can also be the
+  // data of the process. With no automatic scope, the global scope takes them
+  // only until the first connection.
+  private owned(shared = false): boolean {
+    if (this.store) return true;
+    const time = performance.now();
+    if (!this.connected && (!this.serves || NO_SCOPE) && time >= this.nextLook) {
+      this.nextLook = time + LOOK_MS;
+      const found = findServer();
+      this.serves ||= found.serves;
+      this.connected = found.connected;
+    }
+    if (shared ? !NO_SCOPE || !this.connected : !this.serves) return true;
+    this.tell();
+    return false;
+  }
+
+  // The console gets each text one time, and the line about the version one time in the process.
+  private tell(): void {
+    if (!NO_SCOPE) {
+      this.warn(
+        "The SDK ignored the data of a request or a job, for example a user or a breadcrumb. This process is a server, and the code has no scope, so the data can go into the events of other requests. Run the code in withScope().",
+      );
+    } else if (!told) {
+      told = true;
+      this.warn(
+        `The SDK ignored data, or sent an event with no request, because the code has no scope. ${NO_SCOPE}, or use requestHandler() or wrapRequestHandler(). For a job, a timer or a WebSocket message, use withScope().`,
+      );
+    }
+  }
+
+  protected override current(): NodeScope {
+    return this.store ?? this.scope;
   }
 
   protected override prepare(exceptions: ExceptionValue[]): void {
@@ -236,19 +430,28 @@ export class NodeClient extends BaseClient<NodeOptions> {
     const options = this.options;
     const name = options.serverName === undefined ? hostname() : options.serverName;
     if (name) event.server_name = cutString(name, 256);
-    const req = (scope as NodeScope).request;
-    if (!req) return;
-    const collected = collectRequest(req, {
-      requestBody: options.requestBody ?? "never",
-      requestHeaders: options.requestHeaders ?? [],
-      sendUserIp: options.sendUserIp === true,
-      scrub: options.scrub !== false,
-    });
+    const req = (scope as NodeScope).held?.request;
+    if (!req) {
+      // The app uses no wrapper, so the event of a request has no request data.
+      if (NO_SCOPE && this.connected && !this.storage) this.tell();
+      return;
+    }
+    const collected = collectRequest(req, this.requestOptions());
     event.request = collected.request;
     if (options.sendUserIp && collected.ip && !event.user?.ip_address) {
       event.user = { ...event.user, ip_address: collected.ip };
     }
     if (collected.trace) event.trace = collected.trace;
+  }
+
+  private requestOptions(): RequestOptions {
+    const options = this.options;
+    return {
+      requestBody: options.requestBody ?? "never",
+      requestHeaders: options.requestHeaders ?? [],
+      sendUserIp: options.sendUserIp === true,
+      scrub: options.scrub !== false,
+    };
   }
 
   /** A server SDK knows the client address of the request, so the server does not infer it. */

@@ -10,8 +10,8 @@ Status: the four packages are on npm. [`docs/RELEASING.md`](docs/RELEASING.md) g
 |---|---|---|
 | `@mothtrap/browser` | [`browser`](browser) | The browser core: global handlers, stack parser, breadcrumbs, transport with no preflight. |
 | `@mothtrap/vue` | [`vue`](vue) | The Vue 3 plugin and the Inertia helper. Safe for Inertia SSR. |
-| `@mothtrap/react` | [`react`](react) | The React error boundary, the React 19 root error handlers and the Inertia helper. Safe for Inertia SSR. Not released yet: it comes with the next version. |
-| `@mothtrap/node` | [`node`](node) | The SDK for Node.js 18 and later: process handlers, Node frames with source lines, Express and `node:http` helpers, a scope for each request. Not released yet: it comes with the next version. |
+| `@mothtrap/react` | [`react`](react) | The React error boundary, the React 19 root error handlers and the Inertia helper. Safe for Inertia SSR. |
+| `@mothtrap/node` | [`node`](node) | The SDK for Node.js 18 and later: process handlers, Node frames with source lines, Express and `node:http` helpers, a scope for each request. |
 
 Each package README has the install steps, all the options, the privacy defaults and the troubleshooting list.
 

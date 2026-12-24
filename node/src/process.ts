@@ -31,7 +31,7 @@ interface Reporter {
   warn(message: string): void;
 }
 
-/** The --unhandled-rejections mode of Node: throw (the default), strict, warn, none or warn-with-error-code. */
+// The --unhandled-rejections mode of Node: throw (the default), strict, warn, none or warn-with-error-code.
 export function rejectionMode(): string {
   // A flag of the command line wins over NODE_OPTIONS.
   const flags = [...(process.env.NODE_OPTIONS ?? "").split(/\s+/), ...process.execArgv];
@@ -54,11 +54,11 @@ function print(error: unknown): void {
 
 const REJECTION = "unhandledRejection";
 
-/** Installs the handlers and returns the function that removes them. */
+// Installs the handlers and returns the function that removes them.
 export function installHandlers(client: Reporter, mode: ExitMode, timeoutMs: number): () => void {
   const rejections = rejectionMode();
   let exiting = false;
-  /** True when the app has no uncaughtException listener. */
+  // True when the app has no uncaughtException listener.
   let alone = true;
 
   const exit = (error: unknown) => {
