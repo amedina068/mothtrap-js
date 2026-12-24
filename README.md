@@ -1,6 +1,6 @@
 # mothtrap-js
 
-Mothtrap (formerly rustybar) is a self-hosted error tracker. This repo has the JavaScript SDKs of [Mothtrap](https://github.com/amedina068/mothtrap). They send errors, messages and breadcrumbs with the Mothtrap ingest protocol v1.
+Mothtrap (formerly rustybar) is a self-hosted error tracker. This repo has the JavaScript SDKs of [Mothtrap](https://mothtrap.amedina.me). They send errors, messages and breadcrumbs with the Mothtrap ingest protocol v1.
 
 Status: the four packages are on npm. [`docs/RELEASING.md`](docs/RELEASING.md) gives the release steps.
 
@@ -8,10 +8,10 @@ Status: the four packages are on npm. [`docs/RELEASING.md`](docs/RELEASING.md) g
 
 | Package | Folder | Purpose |
 |---|---|---|
-| `@mothtrap/browser` | [`browser`](browser) | The browser core: global handlers, stack parser, breadcrumbs, transport with no preflight. |
-| `@mothtrap/vue` | [`vue`](vue) | The Vue 3 plugin and the Inertia helper. Safe for Inertia SSR. |
-| `@mothtrap/react` | [`react`](react) | The React error boundary, the React 19 root error handlers and the Inertia helper. Safe for Inertia SSR. |
-| `@mothtrap/node` | [`node`](node) | The SDK for Node.js 18 and later: process handlers, Node frames with source lines, Express and `node:http` helpers, a scope for each request. |
+| [`@mothtrap/browser`](https://www.npmjs.com/package/@mothtrap/browser) | [`browser`](browser) | The browser core: global handlers, stack parser, breadcrumbs, transport with no preflight. |
+| [`@mothtrap/vue`](https://www.npmjs.com/package/@mothtrap/vue) | [`vue`](vue) | The Vue 3 plugin and the Inertia helper. Safe for Inertia SSR. |
+| [`@mothtrap/react`](https://www.npmjs.com/package/@mothtrap/react) | [`react`](react) | The React error boundary, the React 19 root error handlers and the Inertia helper. Safe for Inertia SSR. |
+| [`@mothtrap/node`](https://www.npmjs.com/package/@mothtrap/node) | [`node`](node) | The SDK for Node.js 18 and later: process handlers, Node frames with source lines, Express and `node:http` helpers, a scope for each request. |
 
 Each package README has the install steps, all the options, the privacy defaults and the troubleshooting list.
 

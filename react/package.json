@@ -1,6 +1,6 @@
 {
   "name": "@mothtrap/react",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "The Mothtrap SDK for React: an error boundary, the React 19 root error handlers and an Inertia helper.",
   "keywords": [
     "mothtrap",
@@ -12,7 +12,7 @@
   ],
   "license": "MIT",
   "author": "Alejandro Medina (https://amedina.me)",
-  "homepage": "https://github.com/amedina068/mothtrap-js/tree/main/react#readme",
+  "homepage": "https://mothtrap.amedina.me",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/amedina068/mothtrap-js.git",
@@ -60,7 +60,7 @@
     "check:package": "publint --strict"
   },
   "dependencies": {
-    "@mothtrap/browser": "0.4.1"
+    "@mothtrap/browser": "0.5.0"
   },
   "peerDependencies": {
     "@inertiajs/react": ">=1.0.0",

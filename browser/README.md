@@ -1,6 +1,6 @@
 # @mothtrap/browser
 
-Mothtrap (formerly rustybar) is a self-hosted error tracker. This package is the Mothtrap SDK for browsers. It sends errors, messages and breadcrumbs from a web page to a self-hosted [Mothtrap](https://github.com/amedina068/mothtrap) instance.
+Mothtrap (formerly rustybar) is a self-hosted error tracker. This package is the Mothtrap SDK for browsers. It sends errors, messages and breadcrumbs from a web page to a self-hosted [Mothtrap](https://mothtrap.amedina.me) instance. It is on [npm](https://www.npmjs.com/package/@mothtrap/browser).
 
 For a Vue 3 app, use [`@mothtrap/vue`](https://github.com/amedina068/mothtrap-js/tree/main/vue). It uses this package.
 
@@ -13,7 +13,7 @@ For a Vue 3 app, use [`@mothtrap/vue`](https://github.com/amedina068/mothtrap-js
 | 0.3.0 | 1.1 | v0.4.0. The allowed origins of a browser key need v0.6.0. |
 | 0.2.0 | 1.1 | v0.4.0 |
 
-The SDK works in the browsers that have `fetch` and `Promise`: Chrome, Edge, Firefox and Safari of the last 5 years. The default entry is about 7 KiB with gzip.
+The SDK works in the browsers that have `fetch` and `Promise`: Chrome, Edge, Firefox and Safari of the last 5 years. The default entry is about 10 KiB with gzip.
 
 ## Install
 
@@ -25,7 +25,7 @@ Or load the IIFE build with a `<script>` tag. It defines the global `Mothtrap`:
 
 ```html
 <script
-  src="https://unpkg.com/@mothtrap/browser@0.4.1/dist/mothtrap.iife.js"
+  src="https://unpkg.com/@mothtrap/browser@0.5.0/dist/mothtrap.iife.js"
   integrity="sha384-HASH"
   crossorigin="anonymous"
 ></script>
@@ -36,8 +36,8 @@ A script from a CDN runs with the rights of your page. Pin the exact version, an
 The GitHub release of each version gives the hash. To get the hash yourself, get the file from npm and hash it:
 
 ```sh
-npm pack @mothtrap/browser@0.4.1
-tar -xzf mothtrap-browser-0.4.1.tgz package/dist/mothtrap.iife.js
+npm pack @mothtrap/browser@0.5.0
+tar -xzf mothtrap-browser-0.5.0.tgz package/dist/mothtrap.iife.js
 openssl dgst -sha384 -binary package/dist/mothtrap.iife.js | openssl base64 -A
 ```
 

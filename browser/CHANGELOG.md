@@ -4,6 +4,8 @@ All notable changes to `@rustybar/browser` are in this file. The format is based
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-23
+
 A Mothtrap server that is down, slow or behind a broken proxy does not affect the page.
 
 ### Added

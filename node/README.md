@@ -1,6 +1,6 @@
 # @mothtrap/node
 
-Mothtrap (formerly rustybar) is a self-hosted error tracker. This package is the Mothtrap SDK for Node.js. It sends errors, messages and breadcrumbs from a Node app to a self-hosted [Mothtrap](https://github.com/amedina068/mothtrap) instance.
+Mothtrap (formerly rustybar) is a self-hosted error tracker. This package is the Mothtrap SDK for Node.js. It sends errors, messages and breadcrumbs from a Node app to a self-hosted [Mothtrap](https://mothtrap.amedina.me) instance. It is on [npm](https://www.npmjs.com/package/@mothtrap/node).
 
 ## Support
 
