@@ -17,7 +17,7 @@ import type { ExceptionValue, Frame, Mechanism } from "./types";
 const MAX_FRAMES = 250;
 const MAX_CHAIN = 10;
 
-/** Parses "url:line:column" at the end of a location. */
+// Parses "url:line:column" at the end of a location.
 function location(value: string): Frame | undefined {
   const match = /^(.*?):(\d+)(?::(\d+))?$/.exec(value.trim());
   if (!match)
@@ -93,7 +93,7 @@ function parse(stack: string, sure?: boolean): Frame[] {
   return frames.length > MAX_FRAMES ? [...frames.slice(0, 200), ...frames.slice(-50)] : frames;
 }
 
-/** Parses a V8, SpiderMonkey or JavaScriptCore stack. The result is newest first. */
+// Parses a V8, SpiderMonkey or JavaScriptCore stack. The result is newest first.
 export function parseStack(stack: unknown): Frame[] {
   return typeof stack === "string" ? parse(stack) : [];
 }
@@ -145,7 +145,7 @@ function framesOf(error: Error, stack: unknown = attempt(() => error.stack)): Fr
   return frames.length ? frames : parse(stack);
 }
 
-/** The value, or undefined when a getter or a Proxy of the app throws. */
+// The value, or undefined when a getter or a Proxy of the app throws.
 export function attempt<T>(read: () => T): T | undefined {
   try {
     return read();
@@ -187,7 +187,7 @@ export function titleOf(
 }
 
 const SAFE_FIELDS = ["code", "errno", "syscall", "status", "statusCode"];
-/** The fields that the event has in another place. */
+// The fields that the event has in another place.
 const KNOWN_FIELDS = /^(name|message|stack|cause|errors)$/;
 /**
  * The words of a field that holds a request, an answer or a part of one, for

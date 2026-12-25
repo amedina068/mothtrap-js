@@ -53,7 +53,7 @@ describe("the reference server", () => {
     const events = await reference.control("events");
     expect(events[0].data).toMatchObject({
       platform: "node",
-      user: { id: 42, ip_address: "10.0.0.7" },
+      user: { id: "42", ip_address: "10.0.0.7" },
       request: {
         method: "POST",
         url: "http://shop.test/checkout",

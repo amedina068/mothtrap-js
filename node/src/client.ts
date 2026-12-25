@@ -26,7 +26,13 @@ import { watchConsole, watchHttp } from "./breadcrumbs";
 import { NO_SCOPE } from "./fault";
 import { prepareFrames, SourceReader } from "./frames";
 import { installHandlers } from "./process";
-import { collectRequest, type RequestLike, type RequestOptions, slimRequest } from "./request";
+import {
+  collectRequest,
+  type RequestLike,
+  type RequestOptions,
+  requestUser,
+  slimRequest,
+} from "./request";
 import { routeName } from "./route";
 import { httpSend } from "./send";
 import { type Events, findServer, makeRoom, watchRequests, watchServers } from "./server";
@@ -396,7 +402,11 @@ export class NodeClient extends BaseClient<NodeOptions> {
   }
 
   override setUser(user: User | null): void {
-    if (!user || this.owned()) super.setUser(user);
+    if (user && !this.owned()) return;
+    super.setUser(user);
+    // Outside of a request, null must not hide the user of the next requests.
+    const scope = this.current();
+    if (!user && !scope.held) scope.user = undefined;
   }
 
   override addBreadcrumb(breadcrumb: Breadcrumb): void {
@@ -517,7 +527,7 @@ export class NodeClient extends BaseClient<NodeOptions> {
     event.request = collected.request;
     const transaction = routeName(req);
     if (transaction) event.transaction ??= cutString(transaction, 200);
-    if (options.sendUserIp && collected.ip && !event.user?.ip_address) {
+    if (options.sendUserIp !== false && collected.ip && !event.user?.ip_address) {
       event.user = { ...event.user, ip_address: collected.ip };
     }
     if (collected.trace) event.trace = collected.trace;
@@ -528,14 +538,24 @@ export class NodeClient extends BaseClient<NodeOptions> {
     return {
       requestBody: options.requestBody ?? "never",
       requestHeaders: options.requestHeaders ?? [],
-      sendUserIp: options.sendUserIp === true,
+      sendUserEmail: options.sendUserEmail,
+      sendUserName: options.sendUserName,
       rule: this.rule,
     };
   }
 
-  /** A server SDK knows the client address of the request, so the server does not infer it. */
-  protected override inferIp(): boolean {
-    return false;
+  private toldUser = false;
+
+  /** The user that the app or its framework put on the request, for example req.user of Express. */
+  protected override foundUser(scope: NodeScope): User | undefined {
+    const user = scope.held && requestUser(scope.held.request, this.options);
+    if (user && user.id === undefined && !this.toldUser) {
+      this.toldUser = true;
+      this.debug(
+        "req.user has no plain id that the SDK can send. Call setUser({ id: String(req.user.id) }).",
+      );
+    }
+    return user;
   }
 
   private tellId(id: string | undefined): string | undefined {

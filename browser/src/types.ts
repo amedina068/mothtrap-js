@@ -37,7 +37,7 @@ export interface Options extends BaseOptions {
   url: string;
   /** The browser key of the project (mtp_..., or rbp_... from an older server). */
   key: string;
-  /** Ask the server to fill user.ip_address from the client address. Default: false. */
+  /** Ask the server to add the address of the request, when setUser() gave no ip_address. Default: true. */
   sendUserIp?: boolean;
   /** Send an error only when the URL of its newest frame with a URL matches. */
   allowUrls?: (string | RegExp)[];

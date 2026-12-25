@@ -12,7 +12,10 @@ export interface InertiaRouter {
 }
 
 export interface InertiaOptions {
-  /** Returns the user of a page, or null. For example: (page) => page.props.auth?.user ?? null. */
+  /**
+   * Returns the user of a page, or null. Each field that it returns goes out, so choose
+   * them. For example: ({ props: { auth } }) => auth?.user && { id: auth.user.id }.
+   */
   user?: (page: InertiaPage) => User | null | undefined;
   /** Set the transaction to the Inertia component name. Default: true. */
   transaction?: boolean;
@@ -46,8 +49,9 @@ export function instrumentInertia(router: InertiaRouter, options: InertiaOptions
         from = to;
         if (options.transaction !== false) setTransaction(page.component);
         if (options.user) {
-          const user = options.user(page);
-          setUser(user && user.id !== undefined ? user : null);
+          // If the function of the app throws, the user of the page before must not stay.
+          setUser(null);
+          setUser(options.user(page) ?? null);
         }
       } catch {
         // A breadcrumb never breaks a visit.

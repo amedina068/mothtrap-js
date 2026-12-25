@@ -50,6 +50,89 @@ await Mothtrap.flush();
 
 The console shows `the server answered 202`, and the message is in the issues of the project after some seconds. For another answer, read [Troubleshooting](#troubleshooting). A new key works after about 10 seconds.
 
+## Identify the user
+
+Call `setUser` in each request, after your authentication:
+
+```js
+// Express
+app.use((req, res, next) => {
+  if (req.user) Mothtrap.setUser({ id: req.user.id, username: req.user.username });
+  next();
+});
+
+// Fastify
+app.addHook("preHandler", async (request) => {
+  const { user } = request;
+  if (user) Mothtrap.setUser({ id: user.id, username: user.username });
+});
+
+// Koa
+app.use(async (ctx, next) => {
+  const { user } = ctx.state;
+  if (user) Mothtrap.setUser({ id: user.id, username: user.username });
+  await next();
+});
+
+// Hono
+app.use(async (c, next) => {
+  const user = c.get("user");
+  if (user) Mothtrap.setUser({ id: user.id, username: user.username });
+  await next();
+});
+```
+
+Your code decides. Each field that you give goes out: `id`, `email`, `username`, `name`, `ip_address` and your own fields, for example `plan` or `phone`. Your own fields go into `user.data`. No option is necessary.
+
+- Passwords, tokens and other credentials become `[Filtered]`, also in nested fields. The SDK finds them by the name of the field, and by the form of the value.
+- If you give an object of a class, only its `id` goes out. Give a plain object with the fields that you choose.
+- `setUser(null)` removes the user. The event keeps the IP address of the request.
+
+CAUTION: Do not give a full row of a database. Prisma, Drizzle, `pg`, Knex and `lean()` of Mongoose return a row as a plain object, and then each column goes out. The SDK cannot know that a column with the name `pw_digest` is a secret. Select the fields:
+
+```js
+// Not safe: each column of the row goes out.
+Mothtrap.setUser(row);
+
+// Safe: only these two fields go out.
+Mothtrap.setUser({ id: row.id, username: row.username });
+```
+
+If your code gives no user, the SDK looks at `req.user` of Express, which Passport sets. It then sends only the `id`. The options `sendUserEmail` and `sendUserName` add the other fields. They do not change a user that you give. The SDK does not find the user of Fastify, Koa, Hono or Nest.
+
+The SDK runs no code of your app, so it does not read a getter. The `id` of a Mongoose or Sequelize model is a getter, so the SDK does not find this user. Call `setUser` in a middleware after the sign-in:
+
+```js
+app.use((req, res, next) => {
+  if (req.user) Mothtrap.setUser({ id: String(req.user.id) });
+  next();
+});
+```
+
+With `debug`, the console tells one time that the SDK found a user with no plain `id`. If the `id` of `req.user` is an email address, the SDK sends it only with `sendUserEmail`. If this `id` is a secret, the SDK does not send it. An `id` that you give has no such rule.
+
+### The IP address behind a proxy
+
+If a proxy or a load balancer is in front of your app, the address of the connection is the address of the proxy. The SDK does not read `X-Forwarded-For`, because any client can write it. Tell your framework which proxy it can trust:
+
+```js
+// Express, with one proxy. The SDK then reads req.ip.
+app.set("trust proxy", 1);
+
+// Fastify, with trustProxy: true. Give the address to the SDK.
+app.addHook("preHandler", async (request) => {
+  const { ip, user } = request;
+  Mothtrap.setUser({ id: user?.id, username: user?.username, ip_address: ip });
+});
+
+// Koa, with app.proxy = true. Give the address to the SDK.
+app.use(async (ctx, next) => {
+  const { user } = ctx.state;
+  Mothtrap.setUser({ id: user?.id, username: user?.username, ip_address: ctx.ip });
+  await next();
+});
+```
+
 ## Frameworks
 
 Each HTTP request has its own scope: the user, the tags and the breadcrumbs of one request do not go into the events of another request. The events also have the request data.
@@ -69,7 +152,6 @@ Mothtrap.init();
 const app = express();
 
 app.get("/orders/:id", async (req, res) => {
-  Mothtrap.setUser({ id: req.get("x-user-id") });
   res.json(await loadOrder(req.params.id));
 });
 
@@ -175,6 +257,18 @@ worker.process(async (job) =>
 );
 ```
 
+A timer or a queue worker that starts during a request keeps the URL, the user and the IP address of this request. To start it with no request, use a snapshot from the start of your app:
+
+```js
+import { AsyncLocalStorage } from "node:async_hooks";
+
+// In a file that your app loads at start, not in a request. Node 18.16 or later.
+const outside = AsyncLocalStorage.snapshot();
+
+// In a request.
+outside(() => setInterval(() => Mothtrap.withScope(cleanCarts), 60_000));
+```
+
 CAUTION: The callback API of a connection pool, for example `pool.query(sql, callback)`, can run in the scope of another request. Then an event has the data of the wrong user. Use the promise API: `await pool.query(sql)`. [Requests and scopes](https://github.com/amedina068/mothtrap-js/blob/main/docs/node-requests.md) has the other cases.
 
 ## Send events
@@ -197,7 +291,7 @@ Mothtrap.captureMessage("Order {order} failed", "error", { params: { order: 42 }
 | `captureException(error, context?)` | Sends an error. Returns the event id, or `undefined` when the SDK dropped it. |
 | `captureMessage(text, level?, context?)` | Sends a message. The default level is `info`. |
 | `addBreadcrumb(breadcrumb)` | Adds a breadcrumb: `{ type, category, message, level, data }`. |
-| `setUser(user \| null)` | Sets the user: `{ id, email, username, name, data }`. Other fields go into `data`. |
+| `setUser(user \| null)` | Sets the user, or removes it. See [Identify the user](#identify-the-user). |
 | `setTag(key, value)`, `setTags(tags)` | Sets tags. A key has 64 characters at most, a value 200. |
 | `setContext(name, object \| null)` | Sets a context, for example `setContext("order", { id: 7 })`. |
 | `setExtra(key, value)` | Sets other data. |
@@ -247,9 +341,9 @@ process.on("SIGTERM", async () => {
 | `beforeBreadcrumb` | none | `(breadcrumb) => breadcrumb \| null`. Changes or drops each breadcrumb. |
 | `breadcrumbs` | all on | `false`, or `{ console, http }`. `console` is a list of methods, by default `["warn", "error"]`. `http` is the outgoing requests. |
 | `maxBreadcrumbs` | `50` | The breadcrumbs that each scope keeps. The maximum is 100. |
-| `sendUserEmail` | `false` | Sends the email of the user. |
-| `sendUserName` | `false` | Sends the names of the user. |
-| `sendUserIp` | `false` | Sends the client address and the header `X-Forwarded-For`. |
+| `sendUserEmail` | `false` | Adds the `email` of the user that the SDK finds. |
+| `sendUserName` | `false` | Adds the `username` and the `name` of the user that the SDK finds. |
+| `sendUserIp` | `true` | Adds the [IP address](#the-ip-address-behind-a-proxy) of the client to the user. `false` sends no address. |
 | `sendErrorProperties` | `false` | Sends all the own fields of an error, but no request, answer, header, body or config. |
 | `requestBody` | `never` | `never`, `small` (10 KiB or less) or `always` (64 KiB or less). The SDK reads `req.body`, and never sends a file. |
 | `requestHeaders` | `[]` | More request headers to send. |
@@ -299,18 +393,20 @@ Each list takes texts and `RegExp` values. If an event is missing, set `debug: t
 
 ## Privacy
 
+The events of a request have the IP address of the client. To turn it off, set `sendUserIp: false`.
+
 By default, the SDK does not send:
 
-- The email, the names and the IP address of the user.
+- The email and the names of the user that it finds. The user of `setUser` goes out as you give it, with no credentials.
 - The query string, the cookies and the body of a request.
 - The environment variables, the local variables and the arguments of the calls.
-- Request headers that are not in this list: `Accept`, `Accept-Language`, `Content-Type`, `Content-Length`, `Host`, `Origin`, `Referer`, `User-Agent` and `X-Request-Id`.
+- Request headers that are not in this list: `Accept`, `Accept-Language`, `Content-Type`, `Content-Length`, `Host`, `Origin`, `Referer`, `User-Agent` and `X-Request-Id`. `X-Forwarded-For` goes out only if you add it to `requestHeaders`.
 
 `scrub` replaces the values of sensitive keys, such as `password` and `token`, with `[Filtered]`. It also replaces card numbers, known tokens and passwords in URLs, in the text of an error, a message or a console breadcrumb.
 
 - In your tags, `extra`, contexts and breadcrumbs, `scrub` reads only the names of the keys. A secret in the text of a value goes out. Remove it in `beforeSend`.
 - `scrub` cannot find each secret in a text, for example `the password is x`.
-- A field of the user such as `work_email`, `customerName` or `last_login_ip` needs its `sendUser...` option. A phone number, an address and a birth date become `[Filtered]`. The SDK does not apply these rules to the `data` object that you give in the user.
+- In the user, `scrub` also reads the values. A card number, a known token or the password of a URL becomes `[Filtered]`.
 - `scrubAllow` applies everywhere. Never give it the name of a credential.
 
 [Node details](https://github.com/amedina068/mothtrap-js/blob/main/docs/node.md#scrub-rules) has all the rules.
@@ -363,7 +459,7 @@ After a refused key, the SDK sends nothing more in this process. Correct the cau
 
 | SDK | Node | Protocol | Oldest Mothtrap server |
 |---|---|---|---|
-| 0.4 to 0.7 | 18 and later | 1.3 | v0.4.0 |
+| 0.4 to 0.8 | 18 and later | 1.3 | v0.4.0 |
 
 The SDK works with ES modules, CommonJS and Bun, and has no dependencies.
 

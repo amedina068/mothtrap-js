@@ -57,6 +57,35 @@ Mothtrap.captureException(new Error("Mothtrap works"));
 
 The error is in the issues of the project after some seconds. If it is not there, read the lines with `[mothtrap]` in the browser console. A new key works after about 10 seconds.
 
+## Identify the user
+
+Call `setUser` when you know the user, and again after a sign-in or a sign-out:
+
+```js
+Mothtrap.setUser({ id: user.id, username: user.username });
+
+// After the sign-out:
+Mothtrap.setUser(null);
+```
+
+Your code decides. Each field that you give goes out: `id`, `email`, `username`, `name`, `ip_address` and your own fields, for example `plan` or `phone`. Your own fields go into `user.data`. No option is necessary.
+
+- Passwords, tokens and other credentials become `[Filtered]`, also in nested fields. The SDK finds them by the name of the field.
+- If you give an object of a class, only its `id` goes out. Give a plain object with the fields that you choose.
+- `setUser(null)` removes the user. The event keeps the IP address of the request.
+
+CAUTION: Do not give a full row of a database. Usually, a row in the browser is a plain object, and then each column goes out. The SDK cannot know that a column with the name `pw_digest` is a secret. Select the fields:
+
+```js
+// Not safe: each column of the row goes out.
+Mothtrap.setUser(row);
+
+// Safe: only these two fields go out.
+Mothtrap.setUser({ id: row.id, username: row.username });
+```
+
+The SDK itself finds no user. An `ip_address` that you give wins over the address that the server adds.
+
 ## Protect the browser key
 
 The browser key is public. Each visitor can copy it and send fake errors with it. To limit this:
@@ -87,7 +116,7 @@ Mothtrap.captureMessage("Order {order} failed", "error", { params: { order: 42 }
 | `captureException(error, context?)` | Sends an error. Returns the event id, or `undefined` when the SDK dropped it. |
 | `captureMessage(text, level?, context?)` | Sends a message. The default level is `info`. |
 | `addBreadcrumb(breadcrumb)` | Adds a breadcrumb: `{ type, category, message, level, data }`. |
-| `setUser(user \| null)` | Sets the user: `{ id, email, username, name, data }`. Other fields go into `data`. |
+| `setUser(user \| null)` | Sets the user, or removes it. See [Identify the user](#identify-the-user). |
 | `setTag(key, value)`, `setTags(tags)` | Sets tags. A key has 64 characters at most, a value 200. |
 | `setContext(name, object \| null)` | Sets a context, for example `setContext("order", { id: 7 })`. |
 | `setExtra(key, value)` | Sets other data. |
@@ -122,9 +151,8 @@ Mothtrap.captureMessage("Order {order} failed", "error", { params: { order: 42 }
 | `beforeBreadcrumb` | none | `(breadcrumb) => breadcrumb \| null`. Changes or drops each breadcrumb. |
 | `breadcrumbs` | all on | `false`, or `{ console, fetch, xhr, navigation, clicks, urlQuery }`. See [Breadcrumbs](#breadcrumbs). |
 | `maxBreadcrumbs` | `50` | The breadcrumbs that an event keeps. The maximum is 100. |
-| `sendUserEmail` | `false` | Sends the email of the user. |
-| `sendUserName` | `false` | Sends the names of the user. |
-| `sendUserIp` | `false` | Asks the server to add the IP address of the request. |
+| `sendUserIp` | `true` | Asks the server to add the IP address of the visitor to the user. `false` sends no address. |
+| `sendUserEmail`, `sendUserName` | `false` | No effect in a browser. They are for a user that the SDK finds by itself, as in Node. |
 | `sendErrorProperties` | `false` | Sends all the own fields of an error, but no request, answer, header, body or config. |
 | `scrub` | `true` | Replaces the values of sensitive keys, such as `password` and `token`, with `[Filtered]`. |
 | `scrubAllow` | `[]` | Exact key names that `scrub` keeps, for example `max_tokens`. |
@@ -162,10 +190,10 @@ If an event is missing, set `debug: true` and read the cause in the console. If 
 
 ## Privacy
 
-By default, the SDK sends the page URL and the referrer with no query string, the `User-Agent`, and the id of the user. It does not send the email, the names or the IP address of the user.
+By default, the SDK sends the page URL and the referrer with no query string, and the `User-Agent`. It sends no user until your code calls `setUser`.
 
-- A field of the user such as `work_email`, `first_name` or `last_login_ip` needs its `sendUser...` option. A phone number, an address and a birth date become `[Filtered]`.
-- The SDK does not apply these rules to the `data` object that you give in the user.
+- The server adds the IP address of the visitor. To turn it off, set `sendUserIp: false`.
+- Each field that you give to `setUser` goes out, except the credentials. If a field must not go out, do not give it.
 - `scrub` reads the names of the keys. It does not read text. So `console.error("Bearer abc")` sends the token in a breadcrumb. To prevent this, use `beforeBreadcrumb` or set `breadcrumbs: { console: false }`.
 - `scrubAllow` applies everywhere. Never give it the name of a credential.
 
@@ -256,7 +284,7 @@ After a refused key or origin, the SDK sends nothing more on this page. Correct 
 
 | SDK | Protocol | Oldest Mothtrap server |
 |---|---|---|
-| 0.4 to 0.7 | 1.3 | v0.4.0. The allowed origins of a key need v0.6.0. |
+| 0.4 to 0.8 | 1.3 | v0.4.0. The allowed origins of a key need v0.6.0. |
 | 0.3 | 1.1 | v0.4.0. The allowed origins of a key need v0.6.0. |
 | 0.2 | 1.1 | v0.4.0 |
 

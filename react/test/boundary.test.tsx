@@ -1,6 +1,15 @@
-import { act, Component, forwardRef, memo, version as reactVersion, useState } from "react";
+import {
+  act,
+  Component,
+  forwardRef,
+  memo,
+  version as reactVersion,
+  useEffect,
+  useState,
+} from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
+  addBreadcrumb,
   captureMessage,
   close,
   componentName,
@@ -9,6 +18,7 @@ import {
   getClient,
   init,
   setTag,
+  setUser,
   withErrorBoundary,
 } from "../src/index";
 import { SDK_VERSION } from "../src/version";
@@ -36,6 +46,21 @@ function Price({ amount }: { amount: number }) {
 }
 
 describe("ErrorBoundary", () => {
+  test("an event has the user and the breadcrumbs from before the first render", async () => {
+    const sent = start();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    setUser({ id: 7, username: "ana", plan: "pro" });
+    addBreadcrumb({ message: "before the first render" });
+    await render(
+      <ErrorBoundary fallback={<p>Something went wrong.</p>}>
+        <CheckoutForm />
+      </ErrorBoundary>,
+    );
+    const [event] = await events(sent);
+    expect(event.user).toMatchObject({ id: "7", username: "ana", data: { plan: "pro" } });
+    expect(event.breadcrumbs?.map(({ message }) => message)).toContain("before the first render");
+  });
+
   test("an error in a child makes an event with the component stack, and the fallback renders", async () => {
     const sent = start();
     vi.spyOn(console, "error").mockImplementation(() => {});
@@ -309,4 +334,28 @@ describe("a fallback that is a component", () => {
     const messages = (await events(sent)).map((event) => event.exceptions?.[0].message);
     expect(messages).toContain("fallback failed");
   });
+});
+
+type Account = { id: number; username: string } | null;
+// The hook of the README.
+function App({ user }: { user: Account }) {
+  useEffect(() => {
+    setUser(user ? { id: user.id, username: user.username } : null);
+  }, [user]);
+  return null;
+}
+
+test("a guest, a login and a logout keep the address with the hook of the README", async () => {
+  const sent = start();
+  const { root } = await render(<App user={null} />);
+  captureMessage("guest");
+  await act(async () => root.render(<App user={{ id: 1, username: "ana" }} />));
+  captureMessage("login");
+  await act(async () => root.render(<App user={null} />));
+  captureMessage("logout");
+  expect((await events(sent)).map((event) => event.user)).toEqual([
+    { infer_ip: true },
+    { id: "1", username: "ana", infer_ip: true },
+    { infer_ip: true },
+  ]);
 });

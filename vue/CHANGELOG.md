@@ -4,6 +4,24 @@ All notable changes to `@mothtrap/vue` are in this file. The format is based on 
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-24
+
+### Changed
+
+- CAUTION: Each field that your code gives to `setUser()` now goes out, for example `email`, `name` and `phone`. No option is necessary. Before you upgrade, read each call of `setUser()` in your code, and the changelog of `@mothtrap/browser`.
+- CAUTION: The function `user` of `instrumentInertia` decides which fields go out. If it returns `page.props.auth.user`, each field of this object now goes out, except the credentials. Return only the fields that you want, for example `{ id, username }`.
+- The events now have the IP address of the client by default. To turn it off, set `sendUserIp: false`.
+- `instrumentInertia` keeps a user with no `id`. Before, it removed this user.
+
+### Added
+
+- `init(options)` of this package starts the SDK before the Vue app. Then `app.use(createMothtrap())` with no options uses this client, with its user and its breadcrumbs. Before, `createMothtrap` always started a new client, and the early user and breadcrumbs were lost.
+
+### Fixed
+
+- The Inertia example of the README calls `init` before `createInertiaApp`. With the example of the versions before, the errors before `setup` were lost. Change your `app.js` as the README shows.
+- If the function `user` of `instrumentInertia` throws, the events have no user. Before, they had the user of the page before.
+
 ## [0.7.1] - 2026-12-24
 
 ### Fixed

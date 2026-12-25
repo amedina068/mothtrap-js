@@ -121,7 +121,7 @@ describe("scrubAllow", () => {
     const rule = keyRule(["session"]);
     const text = `see postgres://app:hunter2@db/app and ${card}, thanks`;
     const out = normalize({ session: text }, rule) as { session: string };
-    expect(out.session).toBe("see postgres[Filtered]db/app and [Filtered], thanks");
+    expect(out.session).toBe("see postgres://[Filtered]@db/app and [Filtered], thanks");
   });
 
   test("a usual word that the old rule filtered also has the rules for the values", () => {

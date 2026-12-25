@@ -120,7 +120,10 @@ describe("captureException", () => {
       'headers: { Authorization: "Bearer [Filtered]" }',
     );
     expect(scrubText(`const key = "${KEYS.server}";`)).toBe('const key = "[Filtered]";');
-    expect(scrubText("postgres://app:hunter2@db/app")).toBe("postgres://app:[Filtered]@db/app");
+    expect(scrubText("postgres://app:hunter2@db/app")).toBe("postgres://[Filtered]@db/app");
+    expect(scrubText("git clone https://TOKEN@github.com/a")).toBe(
+      "git clone https://[Filtered]@github.com/a",
+    );
     expect(scrubText("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig")).toBe("[Filtered]");
     expect(scrubText("const bearer = true;")).toBe("const bearer = true;");
   });
@@ -155,27 +158,23 @@ describe("captureException", () => {
 });
 
 describe("the scope and the privacy defaults", () => {
-  test("the user has only the id by default", async () => {
+  test("the user of the app goes out with no option, and null removes it", async () => {
     const { client, sent } = makeClient();
-    client.setUser({ id: 42, email: "user@example.com", name: "A Name", ip_address: "10.0.0.1" });
-    client.captureMessage("hello");
-    const [event] = await sentEvents(client, sent);
-    expect(event!.user).toEqual({ id: 42 });
-  });
-
-  test("sendUserEmail and sendUserName add the fields, and sendUserIp never infers the IP", async () => {
-    const { client, sent } = makeClient({
-      sendUserEmail: true,
-      sendUserName: true,
-      sendUserIp: true,
-    });
-    client.setUser({ id: 42, email: "user@example.com", name: "A Name" });
+    const user = { email: "user@example.com", name: "A Name", ip_address: "10.0.0.1" };
+    client.setUser({ id: 42, ...user });
     client.captureMessage("hello");
     client.setUser(null);
     client.captureMessage("no user");
     const [first, second] = await sentEvents(client, sent);
-    expect(first!.user).toEqual({ id: 42, email: "user@example.com", name: "A Name" });
-    expect(second!.user).toBeUndefined();
+    expect(first!.user).toEqual({ id: "42", ...user });
+    expect(second).not.toHaveProperty("user");
+  });
+
+  test("sendUserIp never asks the server for the address", async () => {
+    const { client, sent } = makeClient({ sendUserIp: true });
+    client.setUser({ id: 42 });
+    client.captureMessage("hello");
+    expect((await sentEvents(client, sent))[0]!.user).toEqual({ id: "42" });
   });
 
   test("tags, contexts, extra, breadcrumbs, the transaction and the fingerprint go into the event", async () => {
@@ -337,7 +336,7 @@ describe("init and the environment", () => {
     expect(Mothtrap.captureException(thrown("module"))).toBeDefined();
     expect(await Mothtrap.flush(1000)).toBe(true);
     expect(sent[0]!.batch.items[0]!.data).toMatchObject({
-      user: { id: 1 },
+      user: { id: "1" },
       tags: { a: "1" },
       breadcrumbs: [{ message: "crumb" }],
     });

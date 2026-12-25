@@ -49,13 +49,14 @@ export interface Breadcrumb {
   data?: Record<string, unknown>;
 }
 
+/** The user of an event. Each field that the app gives goes out, also its own fields. */
 export interface User {
-  id?: string | number;
-  email?: string;
-  username?: string;
-  name?: string;
-  ip_address?: string;
-  data?: Record<string, unknown>;
+  id?: string | number | undefined;
+  email?: string | undefined;
+  username?: string | undefined;
+  name?: string | undefined;
+  ip_address?: string | undefined;
+  data?: Record<string, unknown> | undefined;
   /** Each other field goes into `data`. */
   [field: string]: any;
 }
@@ -152,11 +153,17 @@ export interface BaseOptions {
   stackTraceLimit?: number | false;
   /** Default: 50. Maximum: 100. */
   maxBreadcrumbs?: number;
-  /** Send the IP address of the user. Default: false. */
+  /** Add the IP address of the request to the user. Default: true. */
   sendUserIp?: boolean;
-  /** Send user.email. Default: false. */
+  /**
+   * Node: send the email of the user that the SDK finds on the request. It does not
+   * change the user of setUser(). In a browser, it has no effect. Default: false.
+   */
   sendUserEmail?: boolean;
-  /** Send user.username and user.name. Default: false. */
+  /**
+   * Node: send the names of the user that the SDK finds on the request. It does not
+   * change the user of setUser(). In a browser, it has no effect. Default: false.
+   */
   sendUserName?: boolean;
   /** false turns off all sends. Default: true. */
   enabled?: boolean;

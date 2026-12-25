@@ -7,12 +7,12 @@ import { defineConfig } from "tsdown";
  * a browser function that the SDK calls.
  */
 const PRIVATE = [
-  "change|current|drop|events|extend|fail|hidden|hook|inferIp|inHook|isLoop|logged|matches",
+  "change|current|drop|events|extend|fail|hook|inHook|isLoop|logged|matches",
   "maxEvents|prepare|print|raiseStackLimit|recent|record|refusal|rule|seen|since",
   "accepts|away|batchBytes|batchItems|block|blocked|busy|bytes|closed|delay|deliver|disabled",
   "dropped|due|endpoint|ending|flushQueue|full|handle|held|idle|isBlocked|lose|maxQueue|note|overflow",
   "pause|paused|pausedUntil|probe|queue|refused|remove|resumeAt|retryAt|run|schedule|space|stop",
-  "sendKeepalive|serverProtocol|take|tell|tellRejected|tellWait|timer|timerAt|turnOff|wait",
+  "sendKeepalive|serverProtocol|take|tell|tellRejected|tellWait|timer|timerAt|turnOff|userData|wait",
   "waiting|waitLogged|wake|why",
   "chars|guard|nodes|quiet|automatic|lighten|strict|culprit|ignore|fault|raised",
 ];

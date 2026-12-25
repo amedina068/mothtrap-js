@@ -37,6 +37,42 @@ throw new Error('Mothtrap works')
 
 The error is in the issues of the project after some seconds. If it is not there, read [Troubleshooting](#troubleshooting). A new key works after about 10 seconds.
 
+## Identify the user
+
+Call `setUser` when you know the user, and again after a sign-in or a sign-out:
+
+```js
+import { watch } from 'vue'
+import { setUser } from '@mothtrap/vue'
+
+// auth is the store of your app.
+watch(
+  () => auth.user,
+  (user) => setUser(user ? { id: user.id, username: user.username } : null),
+  { immediate: true },
+)
+```
+
+With Inertia, use the `user` option of [`instrumentInertia`](#inertia).
+
+Your code decides. Each field that you give goes out: `id`, `email`, `username`, `name`, `ip_address` and your own fields, for example `plan` or `phone`. Your own fields go into `user.data`. No option is necessary.
+
+- Passwords, tokens and other credentials become `[Filtered]`, also in nested fields. The SDK finds them by the name of the field.
+- If you give an object of a class, only its `id` goes out. Give a plain object with the fields that you choose.
+- `setUser(null)` removes the user. The event keeps the IP address of the request.
+
+CAUTION: Do not give a full row of a database. Usually, a row in the browser is a plain object, and then each column goes out. The SDK cannot know that a column with the name `pw_digest` is a secret. Select the fields:
+
+```js
+// Not safe: each column of the row goes out.
+setUser(row)
+
+// Safe: only these two fields go out.
+setUser({ id: row.id, username: row.username })
+```
+
+The SDK itself finds no user.
+
 ## Inertia
 
 1. Add the values to `.env`:
@@ -47,26 +83,39 @@ The error is in the issues of the project after some seconds. If it is not there
    VITE_MOTHTRAP_RELEASE="${MOTHTRAP_RELEASE}"
    ```
 
-2. In `resources/js/app.js`, add the plugin in `setup` of `createInertiaApp`:
+2. Change `resources/js/app.js`. Call `init` before `createInertiaApp`, and add the plugin with no options in `setup`:
 
    ```js
-   import { createMothtrap } from '@mothtrap/vue'
+   import { createInertiaApp, router } from '@inertiajs/vue3'
+   import { createApp, h } from 'vue'
+   import { createMothtrap, init } from '@mothtrap/vue'
    import { instrumentInertia } from '@mothtrap/vue/inertia'
-   import { router } from '@inertiajs/vue3'
 
-   // in setup({ el, App, props, plugin }):
-   const app = createApp({ render: () => h(App, props) }).use(plugin)
-   app.use(createMothtrap({
+   init({
      url: import.meta.env.VITE_MOTHTRAP_URL,
      key: import.meta.env.VITE_MOTHTRAP_BROWSER_KEY,
      environment: import.meta.env.MODE,
      release: import.meta.env.VITE_MOTHTRAP_RELEASE,
-   }))
-   instrumentInertia(router, {
-     user: (page) => (page.props.auth?.user ? { id: page.props.auth.user.id } : null),
    })
-   app.mount(el)
+   instrumentInertia(router, {
+     user: ({ props: { auth } }) =>
+       auth?.user ? { id: auth.user.id, username: auth.user.username } : null,
+   })
+
+   createInertiaApp({
+     resolve: (name) => import.meta.glob('./pages/**/*.vue', { eager: true })[`./pages/${name}.vue`],
+     setup({ el, App, props, plugin }) {
+       createApp({ render: () => h(App, props) })
+         .use(plugin)
+         .use(createMothtrap())
+         .mount(el)
+     },
+   })
    ```
+
+With this order, the SDK also sends an error that occurs before `setup`, for example a page that does not load. `createMothtrap()` uses the client of `init`, with its user and its breadcrumbs.
+
+CAUTION: Do not return `page.props.auth.user` as it is. Then each field that the server put in the props goes out, for example the email and the phone number.
 
 The SSR entry (`resources/js/ssr.js`) needs no change.
 
@@ -74,7 +123,7 @@ The SSR entry (`resources/js/ssr.js`) needs no change.
 
 | Option | Default | Effect |
 |---|---|---|
-| `user` | none | `(page) => ({ id }) \| null`. Sets the user of each page. |
+| `user` | none | `(page) => user \| null`. Sets the user of each page. |
 | `transaction` | `true` | Sets the transaction to the page component, for example `Checkout/Show`. |
 
 An error in the first render of the first page has no user and no transaction.
@@ -97,7 +146,7 @@ If your own `router.onError` handler logs the error, the console shows it two ti
 
 ## Options
 
-`createMothtrap` takes each option of [`@mothtrap/browser`](https://github.com/amedina068/mothtrap-js/tree/main/browser#options), and these three:
+`createMothtrap` takes each option of [`@mothtrap/browser`](https://github.com/amedina068/mothtrap-js/tree/main/browser#options), and the three options of this table. If your code called `init` before, give only these three. Then the plugin uses the running client. With a `url` or a `key`, it starts a new client, which has no user and no breadcrumbs.
 
 | Option | Default | Effect |
 |---|---|---|
@@ -109,7 +158,7 @@ CAUTION: Do not set `attachProps` to `true` if the props can have personal data.
 
 If your app has its own `app.config.errorHandler`, set it before `app.use`. The plugin sends the error, then calls your handler.
 
-The package also exports the other functions of `@mothtrap/browser`, for example `captureMessage`, `addBreadcrumb`, `setUser`, `setTag` and `flush`:
+The package also exports the other functions of `@mothtrap/browser`, for example `init`, `captureMessage`, `addBreadcrumb`, `setUser`, `setTag` and `flush`:
 
 ```js
 import { captureException } from '@mothtrap/vue'
@@ -138,7 +187,7 @@ If a component error makes no event:
 
 | SDK | Vue | Protocol | Oldest Mothtrap server |
 |---|---|---|---|
-| 0.4 to 0.7 | 3.3 and later | 1.3 | v0.4.0. The allowed origins of a key need v0.6.0. |
+| 0.4 to 0.8 | 3.3 and later | 1.3 | v0.4.0. The allowed origins of a key need v0.6.0. |
 | 0.3 | 3.3 and later | 1.1 | v0.4.0. The allowed origins of a key need v0.6.0. |
 | 0.2 | 3.3 and later | 1.1 | v0.4.0 |
 

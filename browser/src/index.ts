@@ -9,11 +9,15 @@ export { SDK_VERSION } from "./version";
 
 let current: Client | undefined;
 
+/** True after the first call of init(), also when it started no client. @internal */
+export let initialized = false;
+
 /**
  * Starts the SDK. On a server (SSR), in a worker or with enabled: false, it
  * does nothing and returns undefined. A second call replaces the first client.
  */
 export function init(options: Options): Client | undefined {
+  initialized = true;
   const page = typeof window !== "undefined" && typeof document !== "undefined";
   // Only a web worker and a service worker have this function. A server has no line.
   const worker = "importScripts" in globalThis;

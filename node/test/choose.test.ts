@@ -247,67 +247,127 @@ test("ignoreTransactions uses the route of Express, for an automatic and a manua
   expect(all.map((event) => event.message?.formatted)).toEqual(["keep"]);
 });
 
-describe("a name at a depth of the user", () => {
+describe("the user that the app gives", () => {
   const send = async (user: object, options: NodeOptions = {}) => {
     const { client, sent } = makeClient(options);
     client.setUser({ id: 1, ...user });
     client.captureMessage("x");
     return (await sentEvents(client, sent))[0]?.user;
   };
-  const words = ["team", "plan", "company", "organization", "organisation", "tenant", "role"];
-  const plurals = ["companies", "teams", "stores"];
-  test.each([
-    ...[...words, "group", "project", "store", "shop", ...plurals],
-    ...["current_team", "currentTeam", "billing-plan"],
-  ])("%s.name stays, also in a list", async (parent) => {
-    for (const value of [{ name: "ACME" }, [{ name: "ACME" }, [{ name: "B" }]]])
-      expect(await send({ [parent]: value })).toEqual({ id: 1, data: { [parent]: value } });
+  const card = "4111 1111 1111 1111";
+
+  test("goes out complete at each depth, with no option", async () => {
+    const known = { email: "a@b.c", username: "ana", name: "Ana", ip_address: "1.2.3.4" };
+    const own = {
+      ...{ first_name: "Ana", customerName: "B", backup_email_raw: "x@b.c", plan: "pro" },
+      ...{ phone: "+52 55 1234 5678", address: { street: "Main 1" }, last_login_ip: "1.2.3.4" },
+      profile: { name: "Ana", contacts: [{ email: "c@b.c", dob: "1990-01-01" }] },
+    };
+    expect(await send({ ...known, ...own })).toEqual({ id: "1", ...known, data: own });
+    expect(await send({ data: own })).toEqual({ id: "1", data: own });
   });
-  test.each([...["profile", "emergency_contact", "team_owner", "steam", "planner", "owners"]])(
-    "%s.name needs sendUserName, also in a list",
-    async (parent) => {
-      const list = [{ name: "Ana", age: 3 }];
-      for (const value of [list[0], list]) {
-        expect(JSON.stringify(await send({ [parent]: value }))).not.toContain("Ana");
-        expect(await send({ [parent]: value }, { sendUserName: true })).toEqual({
-          id: 1,
-          data: { [parent]: value },
-        });
-      }
-    },
-  );
-  test.each([
-    ...[
-      "contact_name",
-      "customerName",
-      "emergency-contact-name",
-      "team_lead_name",
-      "ownerNames",
-      "account_holder_name",
-      "cardholderName",
-    ],
-  ])("%s needs sendUserName", async (key) => {
-    expect(await send({ [key]: "Ana" })).toEqual({ id: 1 });
-    expect(await send({ [key]: "Ana" }, { sendUserName: true })).toEqual({
-      ...{ id: 1, data: { [key]: "Ana" } },
+  test("a credential is filtered by its key and by its value", async () => {
+    const secrets = { password: "x", api_key: "x", card_number: card, session: { a: 1 } };
+    const texts = {
+      note: `card ${card}`,
+      card: 4111111111111111,
+      link: "https://ana:hunter2@h.test/",
+      header: "Bearer abc.def-123456",
+      text: "password=hunter2",
+    };
+    const hidden = Object.fromEntries(Object.keys(secrets).map((key) => [key, "[Filtered]"]));
+    const clean = {
+      note: "card [Filtered]",
+      card: "[Filtered]",
+      link: "https://[Filtered]@h.test/",
+      header: "[Filtered]",
+      text: "password=[Filtered]",
+    };
+    const all = { ...secrets, ...texts };
+    const out = { ...hidden, ...clean };
+    expect(await send({ ...all, more: [{ in: all }], data: { mine: all } })).toEqual({
+      ...{ id: "1", data: { ...out, more: [{ in: out }], mine: out } },
+    });
+    expect(await send({ username: "sk-0123456789abcdef0123", name: "Ana" })).toEqual({
+      ...{ id: "1", username: "[Filtered]", name: "Ana" },
     });
   });
-  test.each(["primaryEmailValue", "email_1_text", "backup_email_raw"])(
-    "%s needs sendUserEmail",
-    async (key) => {
-      expect(await send({ [key]: "a@b.c" })).toEqual({ id: 1 });
-      expect((await send({ [key]: "a@b.c" }, { sendUserEmail: true }))?.data).toEqual({
-        [key]: "a@b.c",
-      });
-    },
-  );
-  test("the name of a group and a fact about an email address stay", async () => {
-    const names = { company_name: "ACME", planName: "pro", billing_team_name: "Core" };
-    const facts = { email_verified: true, emailVerifiedAt: "x", email_count: 1, voicemail: true };
-    const things = { product_name: "a", fileName: "b", country_name: "c", domain_name: "d" };
-    const other = { workspace_name: "e", email_provider: "f", emailTemplate: "g" };
-    const data = { ...names, ...facts, ...things, ...other, rename: true, namespace: "a" };
-    expect(await send(data)).toEqual({ id: 1, data });
+  test("the digits of a phone number or of an id are not a card number", async () => {
+    // These digits pass the check of a card number.
+    const digits = "5215512345678";
+    const { client, sent } = makeClient();
+    client.setUser({ id: digits, username: digits, phone: digits, home: { cellPhone: +digits } });
+    client.captureMessage("x");
+    expect((await sentEvents(client, sent))[0]?.user).toEqual({
+      ...{ id: digits, username: digits },
+      data: { phone: digits, home: { cellPhone: +digits } },
+    });
+    expect((await send({ note: digits }))?.data).toEqual({ note: "[Filtered]" });
+    const phones = ["phone", "phoneNumber", "mobile_phone", "homephone", "cell", "tel2", "phones"];
+    for (const key of [...phones, "whatsapp", "telefono", "celular", "phone_home", "móvil"])
+      expect((await send({ [key]: [`+${digits}`] }))?.data, key).toEqual({ [key]: [`+${digits}`] });
+  });
+  test("a name with phone or mobile keeps the other rules", async () => {
+    const token = "sk_live_0123456789abcdef0123";
+    const texts = {
+      url: "https://x.test/login?token=hunter2",
+      key: token,
+      header: "Bearer hunter2.hunter2.hunter2",
+      json: '{"password":"hunter2","pin":4321}',
+      card: `card ${card}`,
+      number: card,
+      amount: 4111111111111111,
+    };
+    const names = ["mobile_login_link", "phone_webhook", "mobile_app_key2", "mobile_devices"];
+    for (const name of [...names, "microphone_config", "iphone", "mobile_payment", "phone"]) {
+      const values = Object.entries(texts).map(([key, text]) => [`${key}_${name}`, text]);
+      const own = {
+        [name]: texts,
+        ...Object.fromEntries(values),
+        [`${name}s`]: Object.values(texts),
+      };
+      for (const user of [own, { data: own }]) {
+        const sent = JSON.stringify(await send(user));
+        expect(sent, name).not.toMatch(/hunter2|sk_live|4321|4111/);
+      }
+    }
+    // These 15 digits are a card, and the names are not the name of a phone number.
+    const amex = "378282246310005";
+    for (const key of ["mobile_payment", "iphone", "microphone", "mobile_app", "note"])
+      expect((await send({ [key]: amex }))?.data, key).toEqual({ [key]: "[Filtered]" });
+  });
+  test("a card number stays only in id and username", async () => {
+    expect(
+      await send({ id: card, username: card, name: card, email: card, ip_address: card }),
+    ).toEqual({
+      ...{ id: card, username: card, name: "[Filtered]", email: "[Filtered]" },
+      ip_address: "[Filtered]",
+    });
+  });
+  test("the user info of a URL is filtered in each field, and an email address stays", async () => {
+    const link = "admin:hunter2@proxy:8080";
+    const sent = await send({
+      id: link,
+      username: link,
+      name: link,
+      email: link,
+      ip_address: link,
+      site: link,
+    });
+    expect(JSON.stringify(sent)).not.toContain("hunter2");
+    const mail = "ana@example.com";
+    expect(await send({ username: mail, email: mail, note: `Write to ${mail}` })).toEqual({
+      ...{ id: "1", username: mail, email: mail, data: { note: `Write to ${mail}` } },
+    });
+  });
+  test("an email address in a message or in extra obeys the rules as before", async () => {
+    const { client, sent } = makeClient();
+    client.setUser({ id: 1, email: "a@b.c" });
+    client.setExtra("login", { password: "x", token: "y" });
+    client.captureMessage(`paid with ${card}`);
+    const [event] = await sentEvents(client, sent);
+    expect(event?.message?.formatted).toBe("paid with [Filtered]");
+    expect(event?.extra).toEqual({ login: { password: "[Filtered]", token: "[Filtered]" } });
   });
   test("a long name of a field costs linear time", () => {
     // With beforeSend, the queue stays empty, so the SDK reads each event.
@@ -316,16 +376,17 @@ describe("a name at a depth of the user", () => {
     const time = (key: string): number => {
       let best = Number.POSITIVE_INFINITY;
       for (let i = 0; i < 5; i++) {
-        client?.setUser({ id: 1, [`${key}!`]: "a", data: { b: 1 }, more: { [key]: "a" } });
+        client?.setUser({
+          ...{ id: 1, username: key, [`${key}!`]: key, data: { b: key } },
+          more: { [key]: "a" },
+        });
         const from = performance.now();
         client?.captureMessage("x");
         best = Math.min(best, performance.now() - from);
       }
       return best;
     };
-    const people = ["e_mail_address", "mail_", "mailaddr", "name_", "user_name_", "first_name"];
-    const others = ["ip_addr", "remote_addr", "nombre_", "apellido_", "correo_", "customer_"];
-    const parts = [...people, ...others, "1", "_", "aB", "phone_", "dob_"];
+    const parts = ["phone_", "mobile", "tel", "cell_", "1", "_", "aB", "\\", '"', "password="];
     const slow: unknown[] = [];
     for (const part of parts) {
       const key = (size: number) => part.repeat(Math.ceil(size / part.length));
@@ -336,21 +397,4 @@ describe("a name at a depth of the user", () => {
     expect(slow).toEqual([]);
     expect(read).toBe(parts.length * 10);
   }, 60_000);
-  test("the line of debug has no line break and no more than 100 characters of the name", () => {
-    const log = vi.spyOn(console, "log").mockImplementation(() => {});
-    const { client } = start({ debug: true });
-    client?.setUser({ id: 1, more: { [`first_name\n[mothtrap] ${"x".repeat(200)}\nemail`]: "a" } });
-    client?.captureMessage("x");
-    expect(log.mock.calls[0]).toEqual([
-      `[mothtrap] debug: the SDK removed first_name [mothtrap] ${"x".repeat(78)} of the user. To send it, set sendUserName.`,
-    ]);
-  });
-  test("only the direct parent counts, and only the key name stays", async () => {
-    const owner = { name: "Ana", email: "a@b.c", ip: "1.2.3.4", size: 2 };
-    const team = { owner, name: "Core", first_name: "Ana", email: "a@b.c", phone: "555" };
-    expect(await send({ team, x: { name: "Ana", y: 1 } })).toEqual({
-      id: 1,
-      data: { team: { owner: { size: 2 }, name: "Core", phone: "[Filtered]" }, x: { y: 1 } },
-    });
-  });
 });

@@ -5,7 +5,7 @@ import { defaultRule, type KeyRule, sendAll } from "./serialize";
 
 // Tokens with a known start, a private key, a Bearer or Basic value and the password of a URL.
 const SECRETS =
-  /-----BEGIN [A-Z ]*PRIVATE KEY[\s\S]*|:\\*\/\\*\/[^\s/:@]*:[^\s/@]+@|\b[Bb]earer\s+(?=[\w.~+/=|-]*[\d.~+/=|_-])[\w.~+/=|-]{8,}|\b[Bb]asic\s+(?=[\w+/-]*(\d|[+/=]|[a-z][A-Z]))[\w+/-]{8,}=*|\b(((mt|rb)[sp]|[sr]k_(live|test)|whsec|gh[pousr]|github_pat)_|xox[a-z]-|sk-|AIza|eyJ)[\w.+/=-]{16,}|\bA[KS]IA[A-Z0-9]{16}/g;
+  /-----BEGIN [A-Z ]*PRIVATE KEY[\s\S]*|(:\\*\/\\*\/)[^\s/:@]*:[^\s/@]+(?=@)|\b[Bb]earer\s+(?=[\w.~+/=|-]*[\d.~+/=|_-])[\w.~+/=|-]{8,}|\b[Bb]asic\s+(?=[\w+/-]*(\d|[+/=]|[a-z][A-Z]))[\w+/-]{8,}=*|\b(((mt|rb)[sp]|[sr]k_(live|test)|whsec|gh[pousr]|github_pat)_|xox[a-z]-|sk-|AIza|eyJ)[\w.+/=-]{16,}|\bA[KS]IA[A-Z0-9]{16}/g;
 
 // A key and its separator: "key": or 'key' => with each count of backslashes, key=, key: and
 // (key)=. A text with two colons, or with two equals signs, has no value.
@@ -176,24 +176,114 @@ function hideFields(text: string, rule: KeyRule): string {
   return out + text.slice(done);
 }
 
+// The user info of a URL: https://TOKEN@host, //name:password@host and name:password@host.com.
+// In JSON text, a slash has backslashes. No pattern reads a character more than a fixed number of
+// times, because each one stops at the next slash or at the next "@".
+//
+// After "//" with a ":" before it, the full text up to "@" is user info. With no such ":", the text
+// must have a password.
+const LINK = /(:\\*)?\/\\*\/([^/?#]+)$/;
+// A password with a slash, but not the port of http://host:8080/path@2.
+const SLASH = /(:\\*)?(?<!\/)\/\\*\/(?=[^/?#:[]*:(?!\d{1,5}\\*[/,;)\]}]|\\*\/\\*\/).)/;
+// The rest of a password that has an "@".
+const REST = /[^/?#@]*@|[^/?#:[@]*:(?!\d{1,5}\\*[/,;)\]}]|\\*\/\\*\/)[^@]*@/y;
+// The name in name:password@host with no "//". A Windows path is not a password.
+const NAME = /(?<![\w.%+~\]-])([\w.%+~\]-]+):(?=[^\\])/g;
+// These names are usual before an address, for example mailto:ana@example.com and 10:30@office.
+// Then only a port after the host shows that the text is a password.
+const NO_NAME = /^(\d+|mailto|e?mail|correo|to|from|cc|bcc|npm|sips?|xmpp|acct)$/i;
+
+// With no "//", the text after the "@" must be a host: db.example.com, an IP address, localhost or
+// proxy:8080. The version in workspace:utils@1.0.0 is not a host.
+const HOST =
+  /^(?:(?:\d{1,3}\.){3}\d{1,3}(?![\w-]|\.[\w-])|\[[\da-f.]*:[\da-f:.]*\]|[\da-f:]*::|(?!v?\d+(?:\.\d+)+(?:\.[a-z]+)?(?![\w.]))(?:(?:localhost|(?:[\w-]+\.)+(?:[a-z]{2,24}|xn--[\w-]+))(?![\w-]|\.[\w-])|(?=[\d.]*[a-z_-])[\w.-]+:\d{1,5}(?!\w)))/i;
+
+// The user info that ends before an "@", or an empty text. `after` is the text after its last "@".
+function userInfo(before: string, after: string): string {
+  const [, scheme, link = ""] = LINK.exec(before) ?? [];
+  if (scheme) return link;
+  const host = HOST.test(after);
+  const slash = SLASH.exec(before);
+  // The "@" of an XPath: //ns:item[@id=1] and //ns:item/@id.
+  if (!host && !slash?.[1] && /[[(/]/.test(before.slice(-1))) return "";
+  if (link.includes(":")) return link;
+  if (slash) return before.slice(slash.index + slash[0].length);
+  if (!host) return "";
+  // A pattern with "$" for this costs quadratic time.
+  const from = before.split(/[/?#]/).pop()!;
+  const port = /^[\w.-]+:\d/.test(after);
+  for (const name of from.matchAll(NAME))
+    if (port || !(NO_NAME.test(name[1]!) || /[,;([{]$/.test(from))) return from.slice(name.index);
+  return "";
+}
+
+const WORD = /[^\s"'`<>]+/g;
+
+// The text with [Filtered] in the place of the user info of each URL.
+export const hideUserInfo = (text: string): string =>
+  text.includes("@") ? text.replace(WORD, hideUsers) : text;
+
+function hideUsers(word: string): string {
+  let out = "";
+  let done = 0;
+  // The index after the last "@" of a password that has an "@".
+  let end = 0;
+  for (let at = word.indexOf("@"); at >= 0; at = word.indexOf("@", done)) {
+    const before = word.slice(done, at);
+    if (end <= at) {
+      end = at + 1;
+      for (let rest = "@"; rest; end += rest.length) rest = matchAt(REST, word, end);
+    }
+    // An image has the digest after the "@": nginx:1.25@sha256:...
+    const digest = /^sha\d+:/.test(word.slice(at + 1, at + 9));
+    const info = digest ? "" : userInfo(before, word.slice(end, end + 300));
+    out += `${before.slice(0, before.length - info.length)}${info && "[Filtered]"}@`;
+    done = info ? end : at + 1;
+  }
+  return out + word.slice(done);
+}
+
 // The digits of a card number, or a UUID. About 1 of 500 UUIDs has digits that pass the check.
 // A number that starts with 20 is a date.
 const CARDS =
   /(\b[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\b)|\b(?!2[ -]?0)[2-9](?:[ -]?\d){12,18}\b/gi;
 
 // The text with [Filtered] in the place of each secret, each card number and the value of each sensitive key.
-export function hideSecrets(text: string, rule: KeyRule = defaultRule): string {
-  const plain = hideFields(text.replace(SECRETS, "[Filtered]"), rule);
-  return plain.replace(CARDS, (run, uuid?: string) => {
-    if (uuid) return run;
-    // The Luhn check.
-    let sum = 0;
-    [...run.replace(/\D/g, "")].reverse().forEach((digit, index) => {
-      const value = Number(digit) * ((index % 2) + 1);
-      sum += value > 9 ? value - 9 : value;
-    });
-    return sum % 10 ? run : "[Filtered]";
+// The digits of an id or of a phone number can pass the check of a card number, so a caller can
+// turn it off.
+// A percent-encoded text, for example the URL in a parameter, gets the same rules in a small number of
+// levels. When it has a secret, no part of it goes out.
+export function hideSecrets(
+  text: string,
+  rule: KeyRule = defaultRule,
+  cards = true,
+  levels = 3,
+): string {
+  // The next rules need the "//" and the "@" of a URL.
+  let plain = hideFields(text.replace(SECRETS, "$1[Filtered]"), rule);
+  if (cards) plain = plain.replace(CARDS, hideCard);
+  plain = hideUserInfo(plain);
+  if (!levels || !plain.includes("%")) return plain;
+  return plain.replace(/[^\s"'`<>&=;?#/]+/g, (part) => {
+    // An incorrect code must not stop the read of the others, as in decodeURIComponent.
+    const read = part.replace(/%([\da-f]{2})/gi, (_, code) =>
+      String.fromCharCode(Number.parseInt(code, 16)),
+    );
+    return read === part || hideSecrets(read, rule, cards, levels - 1) === read
+      ? part
+      : "[Filtered]";
   });
+}
+
+function hideCard(run: string, uuid?: string): string {
+  if (uuid) return run;
+  // The Luhn check.
+  let sum = 0;
+  [...run.replace(/\D/g, "")].reverse().forEach((digit, index) => {
+    const value = Number(digit) * ((index % 2) + 1);
+    sum += value > 9 ? value - 9 : value;
+  });
+  return sum % 10 ? run : "[Filtered]";
 }
 
 // The characters that cleanText reads.
