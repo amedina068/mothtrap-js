@@ -262,7 +262,7 @@ A timer or a queue worker that starts during a request keeps the URL, the user a
 ```js
 import { AsyncLocalStorage } from "node:async_hooks";
 
-// At the top of the file, not in a request.
+// In a file that your app loads at start, not in a request. Node 18.16 or later.
 const outside = AsyncLocalStorage.snapshot();
 
 // In a request.
