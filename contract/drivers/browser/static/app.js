@@ -150,14 +150,20 @@ const scenarios = {
 
   async user_default(env) {
     start(env);
-    Mothtrap.setUser({ id: 42, email: "ana@example.com", name: "Ana" });
+    // A record of a class is no decision about each field, so the SDK sends only its id.
+    class Account {
+      constructor() {
+        Object.assign(this, { id: 42, email: "ana@example.com", name: "Ana" });
+      }
+    }
+    Mothtrap.setUser(new Account());
     Mothtrap.captureMessage("User check");
     await Mothtrap.flush(5000);
   },
 
   async user_opt_in(env) {
-    start(env, { sendUserEmail: true });
-    Mothtrap.setUser({ id: 42, email: "ana@example.com", name: "Ana" });
+    start(env);
+    Mothtrap.setUser({ id: 42, email: "ana@example.com" });
     Mothtrap.captureMessage("User check");
     await Mothtrap.flush(5000);
   },

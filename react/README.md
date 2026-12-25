@@ -44,6 +44,32 @@ function Broken() {
 
 The page shows the fallback, and the error is in the issues of the project after some seconds. If it is not there, read [Troubleshooting](#troubleshooting). A new key works after about 10 seconds.
 
+## Identify the user
+
+Call `setUser` when you know the user, and again after a sign-in or a sign-out:
+
+```jsx
+import { useEffect } from 'react'
+import { setUser } from '@mothtrap/react'
+
+// Call this hook in one component near the root. user is the user of your app, or null.
+export function useMothtrapUser(user) {
+  useEffect(() => {
+    setUser(user ? { id: user.id, username: user.username } : null)
+  }, [user])
+}
+```
+
+With Inertia, use the `user` option of [`instrumentInertia`](#inertia).
+
+Your code decides. Each field that you give goes out: `id`, `email`, `username`, `name`, `ip_address` and your own fields, for example `plan` or `phone`. Your own fields go into `user.data`. No option is necessary.
+
+- Passwords, tokens and other credentials become `[Filtered]`, also in nested fields. The SDK finds them by the name of the field.
+- If you give an object of a class, for example a database record, only its `id` goes out. Give a plain object with the fields that you choose.
+- `setUser(null)` removes the user.
+
+The SDK itself finds no user.
+
 ## Inertia
 
 1. Add the values to `.env`:
@@ -69,7 +95,8 @@ The page shows the fallback, and the error is in the issues of the project after
      release: import.meta.env.VITE_MOTHTRAP_RELEASE,
    })
    instrumentInertia(router, {
-     user: (page) => (page.props.auth?.user ? { id: page.props.auth.user.id } : null),
+     user: ({ props: { auth } }) =>
+       auth?.user ? { id: auth.user.id, username: auth.user.username } : null,
    })
 
    createInertiaApp({
@@ -84,13 +111,15 @@ The page shows the fallback, and the error is in the issues of the project after
    })
    ```
 
+CAUTION: Do not return `page.props.auth.user` as it is. Then each field that the server put in the props goes out, for example the email and the phone number.
+
 The SSR entry (`resources/js/ssr.jsx`) needs no change.
 
 `instrumentInertia` adds a breadcrumb for each visit and each failed visit. It returns a function that removes its listeners.
 
 | Option | Default | Effect |
 |---|---|---|
-| `user` | none | `(page) => ({ id }) \| null`. Sets the user of each page. |
+| `user` | none | `(page) => user \| null`. Sets the user of each page. |
 | `transaction` | `true` | Sets the transaction to the page component, for example `Checkout/Show`. |
 
 An error in the first render of the first page has no user and no transaction.
@@ -240,7 +269,7 @@ The SDK logs its problems to the console with the prefix `[mothtrap]`. The [tabl
 
 | SDK | React | Protocol | Oldest Mothtrap server |
 |---|---|---|---|
-| 0.4 to 0.7 | 18, 19 | 1.3 | v0.4.0. The allowed origins of a key need v0.6.0. |
+| 0.4 to 0.8 | 18, 19 | 1.3 | v0.4.0. The allowed origins of a key need v0.6.0. |
 
 The package also works with Inertia (`@inertiajs/react`) 1, 2 and 3, and with SSR. On a server, `init` does nothing.
 

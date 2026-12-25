@@ -532,6 +532,6 @@ describe("the automatic data never costs the data of the app", () => {
     for (const name of ["a", "b", "c"])
       expect(Object.keys(event?.contexts?.[name] ?? {})).toHaveLength(80);
     expect(event?.breadcrumbs?.map((crumb) => crumb.message)).toEqual(["mine"]);
-    expect(event?.user).toEqual({ id: 1, data: { mine: 1 } });
+    expect(event?.user).toEqual({ id: "1", data: { mine: 1 } });
   });
 });

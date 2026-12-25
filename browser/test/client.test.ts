@@ -361,17 +361,20 @@ describe("captureMessage", () => {
 });
 
 describe("scope and user", () => {
-  test("by default the user has only the id", async () => {
+  test("the user of the app goes out with no option", async () => {
     const { client, sent } = makeClient();
     client.setUser({ id: 42, email: "ana@example.com", name: "Ana", username: "ana" });
     client.captureMessage("x");
-    expect((await sentEvents(client, sent))[0].user).toEqual({ id: 42 });
+    expect((await sentEvents(client, sent))[0].user).toEqual({
+      id: "42",
+      email: "ana@example.com",
+      name: "Ana",
+      username: "ana",
+    });
   });
 
-  test("the privacy options add the email, the names and infer_ip", async () => {
+  test("sendUserIp adds infer_ip", async () => {
     const { client, sent } = makeClient({
-      sendUserEmail: true,
-      sendUserName: true,
       sendUserIp: true,
     });
     client.setUser({ id: "u-1", email: "ana@example.com", name: "Ana", username: "ana" });

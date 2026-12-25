@@ -11,11 +11,15 @@ import {
 } from "vue";
 import { fakeFetch } from "../../browser/test/helpers";
 import {
+  addBreadcrumb,
+  captureException,
   captureMessage,
   close,
   componentName,
   createMothtrap,
   getClient,
+  init,
+  setUser,
   type VueOptions,
 } from "../src/index";
 import { SDK_VERSION } from "../src/version";
@@ -210,6 +214,71 @@ describe("the error handler", () => {
     createApp(defineComponent({ render: () => h("p") })).use(plugin);
     captureMessage("from the vue package");
     expect((await events(sent))[0].message).toEqual({ formatted: "from the vue package" });
+  });
+});
+
+describe("the client of an early init", () => {
+  const quiet = { console: false, fetch: false, xhr: false, navigation: false, clicks: false };
+  const early = () => {
+    const fake = fakeFetch();
+    const client = init({
+      ...{ url: "https://errors.example.com", key: KEY, fetch: fake.fetch, breadcrumbs: quiet },
+    });
+    return { client, sent: fake.sent };
+  };
+
+  test.each([undefined, {}, { logErrors: false }, { url: undefined, key: undefined }])(
+    "createMothtrap(%o) keeps the client, the user and the breadcrumbs",
+    async (options) => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const { client, sent } = early();
+      setUser({ id: 7, email: "a@b.c" });
+      addBreadcrumb({ message: "before the app" });
+      captureException(new Error("before setup"));
+      mount(Page, { global: { plugins: [createMothtrap(options as never)] } });
+      expect(getClient()).toBe(client);
+      const list = await events(sent);
+      expect(list.map((event) => event.exceptions?.[0]?.message)).toEqual([
+        "before setup",
+        "checkout failed",
+      ]);
+      for (const event of list) {
+        expect(event.user).toEqual({ id: "7", email: "a@b.c" });
+        expect(event.breadcrumbs).toMatchObject([{ message: "before the app" }]);
+      }
+      expect(list[1]!.contexts?.framework).toMatchObject({ component: "CheckoutForm" });
+      expect(sent[0]!.batch.sdk).toMatchObject({ name: "mothtrap.javascript.vue" });
+    },
+  );
+  test("an option for init writes one line, and the client stays", () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { client } = early();
+    createApp(Page).use(createMothtrap({ sampleRate: 0, attachProps: true } as never));
+    expect(getClient()).toBe(client);
+    expect(error.mock.calls).toEqual([
+      ["[mothtrap] createMothtrap ignored sampleRate. Give these options to init()."],
+    ]);
+  });
+  test("a url and a key start a new client, as before", () => {
+    const { client } = early();
+    createApp(Page).use(setup().plugin);
+    expect(getClient()).toBeDefined();
+    expect(getClient()).not.toBe(client);
+  });
+  test("after init with enabled: false, the plugin installs nothing and writes nothing", () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    init({ url: "https://errors.example.com", key: KEY, enabled: false });
+    const app = createApp(Page).use(createMothtrap());
+    expect(app.config.errorHandler).toBeUndefined();
+    expect(error).not.toHaveBeenCalled();
+  });
+  test("with no init and no options, the console has one line", async () => {
+    vi.resetModules();
+    const fresh = await import("../src/index");
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    createApp(Page).use(fresh.createMothtrap());
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(error.mock.calls[0]![0]).toContain("it has no URL or no key");
   });
 });
 

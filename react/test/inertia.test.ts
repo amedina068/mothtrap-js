@@ -55,7 +55,7 @@ describe("instrumentInertia with the Inertia router", () => {
       ["inertia.navigate", { from: "/shop", to: "/checkout/77", component: "Checkout/Show" }],
     ]);
     expect(event.transaction).toBe("Checkout/Show");
-    expect(event.user).toEqual({ id: 42 });
+    expect(event.user).toEqual({ id: "42" });
   });
 
   test("a page with no user clears the user", async () => {
@@ -64,6 +64,27 @@ describe("instrumentInertia with the Inertia router", () => {
     fire("navigate", { page: { component: "A", url: "/a", props: { auth: { user: { id: 1 } } } } });
     fire("navigate", { page: { component: "Login", url: "/login", props: { auth: {} } } });
     expect((await lastEvent(sent)).user).toBeUndefined();
+  });
+
+  test("each field that the function returns goes out, also with no id", async () => {
+    const sent = start();
+    stop = instrumentInertia(router, { user: ({ props }) => props.auth.user });
+    const visit = (user: unknown) =>
+      fire("navigate", { page: { component: "A", url: "/a", props: { auth: { user } } } });
+    visit({ id: 1, email: "a@b.c", phone: "555", api_token: "x" });
+    expect((await lastEvent(sent)).user).toEqual({
+      ...{ id: "1", email: "a@b.c", data: { phone: "555", api_token: "[Filtered]" } },
+    });
+    visit({ email: "a@b.c" });
+    expect((await lastEvent(sent)).user).toEqual({ email: "a@b.c" });
+  });
+
+  test("if the function throws, the user of the page before does not stay", async () => {
+    const sent = start();
+    stop = instrumentInertia(router, { user: ({ props }) => props.auth.user });
+    fire("navigate", { page: { component: "A", url: "/a", props: { auth: { user: { id: 1 } } } } });
+    fire("navigate", { page: { component: "B", url: "/b", props: {} } });
+    expect(await lastEvent(sent)).not.toHaveProperty("user");
   });
 
   test("transaction false keeps the transaction", async () => {

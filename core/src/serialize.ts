@@ -50,18 +50,11 @@ export const words = (key: string): string =>
 
 /**
  * What to do with the value of a key: 0 sends it, 1 filters it, 2 sends it with
- * no secret in its texts, and 3 leaves the key out. In a parameter of a URL,
- * "code" is a login code and "key" is an API key. In an object, they are the
- * code of an error and the key of a list. The caller can tell that a key is
- * sensitive. Then only scrubAllow can send it. In Node, the walk also gives the
- * key of the parent object. A list has the key of its own parent.
+ * no secret in its texts, 3 leaves the key out, and 4 sends it with no change to
+ * its texts. In a parameter of a URL, "code" is a login code and "key" is an API
+ * key. In an object, they are the code of an error and the key of a list.
  */
-export type KeyRule = (
-  key: string,
-  param?: boolean,
-  sensitive?: boolean,
-  parent?: string,
-) => number;
+export type KeyRule = (key: string, param?: boolean) => number;
 
 /** A name with no upper case and no separator. */
 export const squash = (name: unknown): string => safeText(name).toLowerCase().replace(/[-_ ]/g, "");
@@ -76,9 +69,9 @@ export const sendAll: KeyRule = () => 0;
 // The rule for the keys. The option scrubAllow gives the names that it does not filter.
 export function keyRule(allow?: string[]): KeyRule {
   const allowed = listOf(allow).map(squash);
-  return (key, param, sensitive) => {
+  return (key, param) => {
     const name = words(key);
-    const sure = sensitive || (param && COMMON.test(name) && (BROWSER || !USUAL_PARENT.test(name)));
+    const sure = param && COMMON.test(name) && (BROWSER || !USUAL_PARENT.test(name));
     if (!sure && !SENSITIVE.test(name)) return 0;
     if (allowed.includes(squash(key))) return 2;
     const rest = (BROWSER ? name : name.replace(MORE_USUAL, "*")).replace(USUAL, "*");
@@ -142,8 +135,6 @@ interface State {
   rule: KeyRule;
   /** True: replace the secrets in the texts. See secrets.ts. */
   guard?: boolean;
-  /** The key of the object that the walk reads. Only Node uses it. */
-  parent?: string | undefined;
   quiet: Quiet;
 }
 
@@ -296,10 +287,7 @@ function read(value: unknown, depth: number, state: State): unknown {
       // A map can have a token as its key.
       const name = cutString(!BROWSER && state.guard ? hideSecrets(key) : key, 256);
       state.chars -= name.length;
-      const parent = BROWSER ? undefined : state.parent;
-      const verdict = BROWSER
-        ? state.rule(key, tag === "URLSearchParams")
-        : state.rule(key, tag === "URLSearchParams", false, parent);
+      const verdict = state.rule(key, tag === "URLSearchParams");
       if (verdict === 3) continue;
       if (verdict === 1) {
         out[name] = FILTERED;
@@ -315,15 +303,9 @@ function read(value: unknown, depth: number, state: State): unknown {
         child = "[Unreadable]";
       }
       const guard = !BROWSER && !!state.guard;
-      if (!BROWSER) {
-        state.guard ||= verdict === 2;
-        state.parent = key;
-      }
+      if (!BROWSER) state.guard = verdict === 2 || (guard && verdict !== 4);
       const next = walk(child, depth + 1, state);
-      if (!BROWSER) {
-        state.guard = guard;
-        state.parent = parent;
-      }
+      if (!BROWSER) state.guard = guard;
       if (next !== undefined) out[name] = next;
     }
     // A native object with no fields of its own, for example a File or a Promise.

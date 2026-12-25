@@ -52,7 +52,7 @@ describe("two copies of the package", () => {
     });
     a.captureException(new Error("a"));
     expect(await b.flush(1000)).toBe(true);
-    expect(events()).toMatchObject([{ user: { id: 7 }, tags: { from: "a" } }, {}]);
+    expect(events()).toMatchObject([{ user: { id: "7" }, tags: { from: "a" } }, {}]);
     expect(events()[1]).not.toHaveProperty("user");
     expect(lines).toEqual([]);
   });

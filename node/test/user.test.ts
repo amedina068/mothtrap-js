@@ -1,0 +1,161 @@
+// The user that the SDK finds on a request, and the user that the app gives.
+import { createServer, type RequestListener, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import * as Mothtrap from "../src/index";
+import type { RequestLike } from "../src/request";
+import type { MothtrapEvent, NodeOptions } from "../src/types";
+import { fakeFetch, KEYS, makeClient, type Sent, sentEvents } from "./helpers";
+
+let server: Server | undefined;
+afterEach(async () => {
+  await Mothtrap.close(0);
+  server?.close();
+  server = undefined;
+});
+
+function start(options: NodeOptions = {}): Sent[] {
+  const { fetch, sent } = fakeFetch();
+  Mothtrap.init({
+    ...{ url: "https://errors.example.com", key: KEYS.server, fetch, globalHandlers: false },
+    ...options,
+  });
+  return sent;
+}
+
+async function listen(listener: RequestListener): Promise<string> {
+  server = createServer(listener);
+  await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", resolve));
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
+
+async function users(sent: Sent[]): Promise<Record<string, MothtrapEvent["user"]>> {
+  await Mothtrap.flush(2000);
+  const all = sent.flatMap((request) => request.batch.items.map((item) => item.data));
+  return Object.fromEntries(all.map((event) => [event.message!.formatted, event.user]));
+}
+
+const record = {
+  ...{ id: 7, email: "a@b.c", username: "ana", name: "Ana", phone: "555", password: "x" },
+};
+
+describe("the user that the SDK finds on the request", () => {
+  const capture = async (user: unknown, options: NodeOptions = {}, run?: () => void) => {
+    const { client, sent } = makeClient(options);
+    const request = { headers: {}, socket: { remoteAddress: "10.0.0.7" }, user };
+    client.captureRequest(request as RequestLike, () => {
+      run?.call(client);
+      client.captureMessage("x");
+    });
+    return (await sentEvents(client, sent))[0]?.user;
+  };
+
+  test("gives only its id", async () => {
+    expect(await capture(record)).toEqual({ id: "7" });
+    class Account {
+      id = "u-1";
+      email = "a@b.c";
+    }
+    expect(await capture(new Account())).toEqual({ id: "u-1" });
+  });
+  test.each([
+    [{ sendUserEmail: true }, { email: "a@b.c" }],
+    [{ sendUserName: true }, { username: "ana", name: "Ana" }],
+    [{ sendUserIp: true }, { ip_address: "10.0.0.7" }],
+  ])("%o adds its fields", async (options, fields) => {
+    expect(await capture(record, options)).toEqual({ id: "7", ...fields });
+  });
+  test("the user of the app wins, also when it has fewer fields", async () => {
+    const options = { sendUserEmail: true, sendUserName: true };
+    const own = await capture(record, options, function (this: Mothtrap.NodeClient) {
+      this.setUser({ id: 8, plan: "pro" });
+    } as () => void);
+    expect(own).toEqual({ id: "8", data: { plan: "pro" } });
+    const none = await capture(record, options, function (this: Mothtrap.NodeClient) {
+      this.setUser(null);
+    } as () => void);
+    expect(none).toBeUndefined();
+  });
+  test("ip_address of the app wins over the address of the request", async () => {
+    const own = await capture(record, { sendUserIp: true }, function (this: Mothtrap.NodeClient) {
+      this.setUser({ id: 8, ip_address: "1.2.3.4" });
+    } as () => void);
+    expect(own).toEqual({ id: "8", ip_address: "1.2.3.4" });
+  });
+  test("a user with no plain id gives no user, and no code of the app runs", async () => {
+    const run = vi.fn(() => 7);
+    const getter = Object.defineProperty({}, "id", { get: run });
+    const proxy = new Proxy({ id: 7 }, { get: run, getOwnPropertyDescriptor: run as never });
+    for (const user of [undefined, null, "ana", 7, {}, { id: null }, { id: {} }, getter, proxy])
+      expect(await capture(user)).toBeUndefined();
+    expect(run).not.toHaveBeenCalled();
+    const { client, sent } = makeClient();
+    const request = Object.defineProperty({ headers: {} }, "user", { get: run });
+    client.captureRequest(request, () => client.captureMessage("x"));
+    expect((await sentEvents(client, sent))[0]).not.toHaveProperty("user");
+    expect(run).not.toHaveBeenCalled();
+  });
+});
+
+describe("requests at the same time", () => {
+  /** /found-n has req.user, /given-n calls setUser, and /none-n has no user. */
+  const app: RequestListener = async (req, res) => {
+    const name = req.url!.slice(1);
+    await sleep(Math.random() * 10);
+    if (name.startsWith("found")) Object.assign(req, { user: { id: name, email: `${name}@b.c` } });
+    if (name.startsWith("given")) Mothtrap.setUser({ id: name, email: `${name}@b.c` });
+    await sleep(Math.random() * 10);
+    Mothtrap.captureMessage(name);
+    res.end(name);
+    await sleep(5);
+    Mothtrap.captureMessage(`${name} late`);
+  };
+
+  test("40 requests never mix their users, also after the response", async () => {
+    const sent = start({ sendUserEmail: true });
+    const url = await listen(app);
+    const names = ["found", "given", "none", "found"].flatMap((kind, at) =>
+      Array.from({ length: 10 }, (_, i) => `${kind}-${at}${i}`),
+    );
+    await Promise.all(names.map((name) => fetch(`${url}/${name}`).then((answer) => answer.text())));
+    await sleep(30);
+    const all = await users(sent);
+    for (const name of names) {
+      const user = name.startsWith("none") ? undefined : { id: name, email: `${name}@b.c` };
+      expect(all[name], name).toEqual(user);
+      expect(all[`${name} late`], name).toEqual(user);
+    }
+  });
+  test("setUser(null) applies to its own request only", async () => {
+    const sent = start();
+    Mothtrap.setUser(null);
+    const url = await listen(async (req, res) => {
+      const name = req.url!.slice(1);
+      Object.assign(req, { user: { id: name } });
+      if (name === "out") Mothtrap.setUser(null);
+      await sleep(10);
+      Mothtrap.captureMessage(name);
+      res.end();
+    });
+    await Promise.all(["in", "out", "other"].map((name) => fetch(`${url}/${name}`)));
+    expect(await users(sent)).toEqual({ in: { id: "in" }, other: { id: "other" }, out: undefined });
+  });
+  test("parallel jobs with withScope never mix their users", async () => {
+    const sent = start();
+    const names = Array.from({ length: 20 }, (_, i) => `job-${i}`);
+    await Promise.all(
+      names.map((name) =>
+        Mothtrap.withScope(async () => {
+          Mothtrap.setUser({ id: name, name });
+          await sleep(Math.random() * 10);
+          Mothtrap.captureMessage(name);
+        }),
+      ),
+    );
+    Mothtrap.captureMessage("after");
+    const all = await users(sent);
+    for (const name of names) expect(all[name]).toEqual({ id: name, name });
+    expect(all.after).toBeUndefined();
+  });
+});

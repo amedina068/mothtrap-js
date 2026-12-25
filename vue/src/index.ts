@@ -1,4 +1,11 @@
-import { SDK_VERSION as BROWSER_VERSION, getClient, init, type Options } from "@mothtrap/browser";
+import {
+  SDK_VERSION as BROWSER_VERSION,
+  type Client,
+  getClient,
+  init as initBrowser,
+  initialized,
+  type Options,
+} from "@mothtrap/browser";
 import type { App, ComponentPublicInstance } from "vue";
 import { type VueRouter, watchRouter } from "./router";
 import { SDK_VERSION } from "./version";
@@ -7,7 +14,8 @@ export * from "@mothtrap/browser";
 export type { VueRouter } from "./router";
 export { SDK_VERSION as VUE_SDK_VERSION } from "./version";
 
-export interface VueOptions extends Options {
+/** The options of the plugin that the browser SDK does not have. */
+export interface VuePluginOptions {
   /** Send the props of the component in contexts.framework.props. Default: false. */
   attachProps?: boolean;
   /**
@@ -21,6 +29,8 @@ export interface VueOptions extends Options {
    */
   router?: VueRouter;
 }
+
+export interface VueOptions extends Options, VuePluginOptions {}
 
 const MAX_PARENTS = 5;
 
@@ -49,27 +59,44 @@ function parents(instance: ComponentPublicInstance | null | undefined): string[]
 }
 
 /**
- * The Vue plugin: app.use(createMothtrap(options)). It starts @mothtrap/browser
- * and sets app.config.errorHandler. On a server (SSR), it installs nothing.
+ * Starts @mothtrap/browser with the SDK name of this package. Call it before the other
+ * code of the page, and then use app.use(createMothtrap()). On a server (SSR) or with
+ * enabled: false, it does nothing and returns undefined.
  */
-export function createMothtrap(options: VueOptions): { install(app: App): void } {
+export function init(options: Options): Client | undefined {
+  return initBrowser({
+    ...options,
+    sdk: {
+      name: "mothtrap.javascript.vue",
+      version: SDK_VERSION,
+      integrations: ["vue.error_handler"],
+      packages: [
+        { name: "npm:@mothtrap/vue", version: SDK_VERSION },
+        { name: "npm:@mothtrap/browser", version: BROWSER_VERSION },
+      ],
+    },
+  });
+}
+
+/**
+ * The Vue plugin. It sets app.config.errorHandler. With no url and no key, it uses the
+ * client of init(), with its user and its breadcrumbs. With them, it starts a new client.
+ * On a server (SSR), it installs nothing.
+ */
+export function createMothtrap(options?: VueOptions | VuePluginOptions): {
+  install(app: App): void;
+} {
   return {
     install(app: App): void {
       if (typeof window === "undefined") return;
-      const { attachProps = false, logErrors = true, router, ...browserOptions } = options ?? {};
-      const client = init({
-        ...browserOptions,
-        sdk: {
-          name: "mothtrap.javascript.vue",
-          version: SDK_VERSION,
-          integrations: ["vue.error_handler"],
-          packages: [
-            { name: "npm:@mothtrap/vue", version: SDK_VERSION },
-            { name: "npm:@mothtrap/browser", version: BROWSER_VERSION },
-          ],
-        },
-      });
+      const { attachProps = false, logErrors = true, router, ...rest } = options ?? {};
+      const own = rest as Options;
+      // Before, init() told why there is no client, for example enabled: false.
+      const client = own.url || own.key || !initialized ? init(own) : getClient();
       if (!client) return;
+      const ignored = Object.keys(own);
+      if (ignored.length && !own.url && !own.key)
+        client.warn(`createMothtrap ignored ${ignored}. Give these options to init().`);
       if (router) watchRouter(client, router, logErrors);
       const previous = app.config.errorHandler;
       app.config.errorHandler = (error, instance, info) => {

@@ -182,8 +182,10 @@ const CARDS =
   /(\b[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\b)|\b(?!2[ -]?0)[2-9](?:[ -]?\d){12,18}\b/gi;
 
 // The text with [Filtered] in the place of each secret, each card number and the value of each sensitive key.
-export function hideSecrets(text: string, rule: KeyRule = defaultRule): string {
+// The digits of an id or of a phone number can pass the check of a card number, so a caller can turn it off.
+export function hideSecrets(text: string, rule: KeyRule = defaultRule, cards = true): string {
   const plain = hideFields(text.replace(SECRETS, "[Filtered]"), rule);
+  if (!cards) return plain;
   return plain.replace(CARDS, (run, uuid?: string) => {
     if (uuid) return run;
     // The Luhn check.

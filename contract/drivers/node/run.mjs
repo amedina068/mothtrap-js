@@ -32,6 +32,12 @@ async function sendEach(...texts) {
   }
 }
 
+/** Sends a message in a request that has this user, as Passport sets it. */
+function captureWithUser(user) {
+  const request = { method: "GET", url: "/", headers: {}, user };
+  Mothtrap.getClient().withRequest(request, () => Mothtrap.captureMessage("User check"));
+}
+
 /** Waits until the outage pause is over. */
 const pauseEnd = () => sleep(outage.outagePause + 500);
 
@@ -193,14 +199,13 @@ const scenarios = {
   },
   async user_default() {
     init();
-    Mothtrap.setUser({ id: 42, email: "ana@example.com", name: "Ana" });
-    Mothtrap.captureMessage("User check");
+    // The SDK finds this user by itself, so it sends only the id.
+    captureWithUser({ id: 42, email: "ana@example.com", name: "Ana" });
     await flush();
   },
   async user_opt_in() {
     init({ sendUserEmail: true });
-    Mothtrap.setUser({ id: 42, email: "ana@example.com", name: "Ana" });
-    Mothtrap.captureMessage("User check");
+    captureWithUser({ id: 42, email: "ana@example.com", name: "Ana" });
     await flush();
   },
   async request_allow_list() {

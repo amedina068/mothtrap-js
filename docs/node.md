@@ -55,11 +55,13 @@ CAUTION: After an uncaught exception, the state of the process is not known. Use
 
 **The names of the keys.** The value of a sensitive key becomes `[Filtered]`, for example `password`, `token`, `secret`, `cookie`, `session`, `card_number`, `cvc`, `otp` and `pin`. This applies to the query, the body, `extra`, the contexts, `user.data` and the data of the breadcrumbs. The keys `code` and `key` of a query are also sensitive.
 
-**The text.** These rules apply to the text of an error, of a message and of a console breadcrumb:
+**The text.** These rules apply to the text of an error, of a message, of a console breadcrumb and of the user:
 
 - Card numbers, tokens with a known form, and the password of a URL become `[Filtered]`.
 - The value after a sensitive key becomes `[Filtered]`, for example in `password=x`, `{ password: 'x' }` and JSON.
 - In `password: x`, the value must have 6 or more characters with a letter and a digit. A token must have 16 or more characters.
+
+In the user, the digits of `id`, `username` and a phone number are never a card number. With `scrub: false`, the SDK still filters the credentials of the user by the name of the field, but the object `data` of the user goes out as it is.
 
 Other places have a part of the text rules:
 

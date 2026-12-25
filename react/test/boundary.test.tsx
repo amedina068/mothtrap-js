@@ -1,6 +1,7 @@
 import { act, Component, forwardRef, memo, version as reactVersion, useState } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
+  addBreadcrumb,
   captureMessage,
   close,
   componentName,
@@ -9,6 +10,7 @@ import {
   getClient,
   init,
   setTag,
+  setUser,
   withErrorBoundary,
 } from "../src/index";
 import { SDK_VERSION } from "../src/version";
@@ -36,6 +38,21 @@ function Price({ amount }: { amount: number }) {
 }
 
 describe("ErrorBoundary", () => {
+  test("an event has the user and the breadcrumbs from before the first render", async () => {
+    const sent = start();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    setUser({ id: 7, username: "ana", plan: "pro" });
+    addBreadcrumb({ message: "before the first render" });
+    await render(
+      <ErrorBoundary fallback={<p>Something went wrong.</p>}>
+        <CheckoutForm />
+      </ErrorBoundary>,
+    );
+    const [event] = await events(sent);
+    expect(event.user).toEqual({ id: "7", username: "ana", data: { plan: "pro" } });
+    expect(event.breadcrumbs?.map(({ message }) => message)).toContain("before the first render");
+  });
+
   test("an error in a child makes an event with the component stack, and the fallback renders", async () => {
     const sent = start();
     vi.spyOn(console, "error").mockImplementation(() => {});

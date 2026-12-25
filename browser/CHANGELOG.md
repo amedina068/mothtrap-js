@@ -4,6 +4,19 @@ All notable changes to `@mothtrap/browser` are in this file. The format is based
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-24
+
+### Changed
+
+- CAUTION: Each field that your code gives to `setUser()` now goes out: `email`, `username`, `name`, `ip_address` and your own fields, for example `phone` or `first_name`. Before, the SDK removed these fields without `sendUserEmail`, `sendUserName` or `sendUserIp`. It changed a phone number, an address and a birth date to `[Filtered]`.
+- Before you upgrade, read each call of `setUser()` in your code. If a field must not go to Mothtrap, do not give it.
+- Credentials in the user are still `[Filtered]`, for example `password` and `api_token`, also in nested fields.
+- `sendUserEmail` and `sendUserName` have no effect in a browser. You can remove them. `sendUserIp` still asks the server to add the IP address, when you gave no `ip_address`.
+- If you give an object of a class to `setUser()`, for example a database record, only its `id` goes out. With `debug`, the console tells it. To send more fields, give a plain object.
+- The `id` of the user goes out as a string. If `beforeSend` compares `event.user.id` with a number, change it. The server already stored a string.
+- An object in `name`, for example `{ first, last }`, goes into `user.data`.
+- The build is 0.35 KiB smaller (gzip).
+
 ## [0.7.1] - 2026-12-24
 
 ### Security

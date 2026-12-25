@@ -58,7 +58,7 @@ export interface NodeOptions extends BaseOptions {
   release?: string;
   /** The server_name of the events. false sends no server_name. Default: the host name. */
   serverName?: string | false;
-  /** Send user.ip_address from the address of the request. Default: false. */
+  /** Add the address of the request, when setUser() gave no ip_address. Default: false. */
   sendUserIp?: boolean;
   /** The time limit of one request, in milliseconds. Default: 5000. */
   timeout?: number;

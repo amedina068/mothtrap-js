@@ -4,17 +4,21 @@
 
 import type { IncomingHttpHeaders } from "node:http";
 import {
+  attempt,
   bareUrl,
   cutString,
+  hasProxy,
   isUrl,
   type KeyRule,
   normalize,
   normalizeMap,
+  property,
   type RequestData,
   scrubbed,
   sendAll,
   type Trace,
   textOf,
+  type User,
 } from "@mothtrap/core";
 import type { RequestBodyPolicy } from "./types";
 
@@ -60,9 +64,15 @@ export interface RequestLike {
   app?: any;
   /** Express: the path of the router that serves the request. */
   baseUrl?: string | undefined;
+  /** Express and Passport: the user of the request. */
+  user?: any;
 }
 
-export interface RequestOptions {
+type UserOptions = {
+  [K in "sendUserEmail" | "sendUserName"]?: boolean | undefined;
+};
+
+export interface RequestOptions extends UserOptions {
   requestBody: RequestBodyPolicy;
   requestHeaders: string[];
   sendUserIp: boolean;
@@ -195,6 +205,27 @@ export function traceData(header: string | undefined): Trace | undefined {
   return match ? { trace_id: match[1]!, parent_span_id: match[2]! } : undefined;
 }
 
+// The user that the app put on the request, for example with Passport. The app did not
+// give it to the SDK, so only the id goes out, and the other fields need their options.
+// No getter and no Proxy of the app runs.
+export function requestUser(req: RequestLike, options: UserOptions): User | undefined {
+  return attempt(() => {
+    const read = (object: unknown, key: string): unknown =>
+      object && !hasProxy(object) ? property(object, key)?.value : undefined;
+    const user = read(req, "user");
+    if (!user || typeof user !== "object") return undefined;
+    const names = ["id"];
+    if (options.sendUserEmail) names.push("email");
+    if (options.sendUserName) names.push("username", "name");
+    const out: User = {};
+    for (const name of names) {
+      const value = read(user, name);
+      if (/^(string|number|bigint)$/.test(typeof value)) out[name] = value;
+    }
+    return out;
+  });
+}
+
 // The fields that an event after the response needs, with no body. The scope
 // keeps this copy, because the request itself can use much memory.
 export function slimRequest(req: RequestLike, options: RequestOptions): RequestLike {
@@ -211,6 +242,7 @@ export function slimRequest(req: RequestLike, options: RequestOptions): RequestL
     route: req.route,
     app: req.app,
     baseUrl: req.baseUrl,
+    user: requestUser(req, options),
     headers,
     protocol: req.protocol ?? (req.socket?.encrypted ? "https" : "http"),
     ip: options.sendUserIp ? (req.ip ?? req.socket?.remoteAddress) : undefined,

@@ -2,7 +2,11 @@ import type { Breadcrumb, User } from "./types";
 
 /** The state that each event of a scope gets. */
 export interface Scope {
-  user?: User;
+  /**
+   * The user that the app gave, or null when the app removed it. With undefined, the
+   * app said nothing, and the Node SDK can use the user that it finds on the request.
+   */
+  user?: User | null | undefined;
   tags: Record<string, string>;
   extra: Record<string, unknown>;
   contexts: Record<string, Record<string, unknown>>;

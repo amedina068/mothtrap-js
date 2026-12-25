@@ -1,7 +1,7 @@
 import { hideKey } from "./key";
 import { BROWSER } from "./runtime";
 import { newScope, type Scope } from "./scope";
-import { cleanText, MAX_CLEAN } from "./secrets";
+import { cleanText, hideSecrets, MAX_CLEAN } from "./secrets";
 import {
   byteLength,
   cutString,
@@ -13,7 +13,6 @@ import {
   safeText,
   scrubbed,
   sendAll,
-  squash,
   tagOf,
   textOf,
   words,
@@ -59,32 +58,17 @@ function isGlob(text: string, pattern: string): boolean {
 const short = (value: string | undefined, max: number) =>
   value ? cutString(safeText(value), max) : undefined;
 
-/**
- * The words of an email address (the first group), of an IP address (the second
- * group) and of the name of a person, in English and in Spanish. A plural and a
- * number at the end do not change the word. A client of the app can choose the
- * name of a field, so no part of the pattern reads to the end of a long name.
- */
-const PRIVATE_USER =
-  /(?:^|_)(?:(e?mail(?:s|_?addr\w{0,40})?|correos?(?:_?electronico)?)|(?:[fl]|sur|first|middle|last|full|display|given|family|user|nick)_?names?|names?_?(?:first|last|full)|apellidos?(?:_?[pm]aterno)?|nombres?(?:_?completo)?)_?\d*$|(?:^|_)(ip(?:addr|(?:s|v\d)?\d*(?:_|$))|remote_?addr)|^(?:names?_?\d*|(?:user_?)?logins?)$/m;
-/** The words of a phone number, an address and a birth date. */
-const CONTACT =
-  /phone|mobile|whatsapp|address|street|birth|telefono|celular|direccion|domicilio|nacimiento|(^|_)(cell|tel|dob|calle)s?\d*(_|$)/m;
+/** The fields of the user in the protocol, with their maximum length. The other fields go into `data`. */
+const USER_FIELDS = Object.entries({
+  id: 128,
+  email: 256,
+  username: 128,
+  name: 256,
+  ip_address: 45,
+});
 
-/** The last word of a parent whose name is not the name of a person, for example current_team. */
-const GROUP =
-  /(^|_)(team|plan|compan(y|ie)|organi[sz]ation|tenant|role|group|project|store|shop)s?$/m;
-
-/** An email address with a word after it, for example primaryEmailValue, but not emailProvider. */
-const EMAIL_PART =
-  /(^|_)e_?mails?_(\d+_)?(value|raw|text|plain|original|normali[sz]ed|canonical|lower(case)?|hash|work|home|personal|primary|secondary|backup|old|new|current|previous)$/m;
-/** The name of a person, for example customerName, but not productName. */
-const PERSON_NAME =
-  /(^|_)(contact|customer|client|owner|lead|manager|employee|member|person|account_?holder|card_?holder|recipient|sender|author|parent|child|spouse)s?_names?_?\d*$/m;
-
-/** The option of one more field of a person. */
-const otherOption = (name: string): "sendUserEmail" | "sendUserName" | undefined =>
-  EMAIL_PART.test(name) ? "sendUserEmail" : PERSON_NAME.test(name) ? "sendUserName" : undefined;
+/** The names of a phone number. Its digits can pass the check of a card number. */
+const PHONE = /phone|mobile|whatsapp|telefono|celular|(^|_)(cell|tel|movil)(es|s)?\d*(_|$)/m;
 
 /** Replaces the secrets in the texts of a message, and in its values. */
 function cleanMessage(
@@ -270,8 +254,8 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
   /** Adds the fields of the runtime to the event before beforeSend. */
   protected extend?(event: MothtrapEvent, scope: Scope): void;
 
-  /** With sendUserIp and no ip_address, ask the server to use the client address. */
-  protected inferIp?(): boolean;
+  /** The user that the SDK finds by itself, when the app gave none. Only Node has it. */
+  protected foundUser?(scope: Scope): User | undefined;
 
   /** Logs one SDK error to the console, one time for each cause. */
   warn(message: string, cause: string = message): void {
@@ -531,10 +515,16 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
     }
   }
 
+  /**
+   * Sets the user, or removes it with null. Each field that the app gives goes out.
+   * An object of a class can be a full record of a database, so only its id goes out.
+   */
   setUser(user: User | null): void {
     this.change((scope) => {
-      if (user) scope.user = { ...user };
-      else delete scope.user;
+      const parent = user && Object.getPrototypeOf(user);
+      const record = parent && Object.getPrototypeOf(parent);
+      if (record) this.debug("setUser got an object of a class, so the SDK takes only its id.");
+      scope.user = user ? (record ? { id: user.id } : { ...user }) : null;
     });
   }
 
@@ -598,57 +588,42 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
     return last !== undefined && time - last < LOOP_WINDOW_MS;
   }
 
-  // For a private field of the user: true when the app did not set its option.
-  private hidden(field: string): boolean | undefined {
-    const name = words(field);
-    const match = PRIVATE_USER.exec(name);
-    const option = match
-      ? match[1]
-        ? "sendUserEmail"
-        : match[2]
-          ? "sendUserIp"
-          : "sendUserName"
-      : BROWSER
-        ? undefined
-        : otherOption(name);
-    if (!option) return undefined;
-    if (this.options[option]) return false;
-    // A long name must not stay in memory, and a line break must not make a false line.
-    if (!BROWSER) field = field.slice(0, 100).replace(/\s/g, " ");
-    if (this.logged.size < 999 && !this.logged.has(field)) {
-      this.logged.add(field);
-      this.debug(`the SDK removed ${field} of the user. To send it, set ${option}.`);
-    }
-    return true;
-  }
-
-  // The user of the event. The list `moved` gets the names of the fields that
-  // the protocol does not know.
+  // The user of the event. Each field that the app gave goes out. The list `moved`
+  // gets the names of the fields that the protocol does not know.
   private user(scope: Scope, moved: string[]): MothtrapEvent["user"] {
-    const user = scope.user;
-    const options = this.options;
-    const infer = options.sendUserIp && (BROWSER || !this.inferIp || this.inferIp());
+    const user = BROWSER || scope.user !== undefined ? scope.user : this.foundUser?.(scope);
+    // The Node SDK knows the address of the request. A browser asks the server to add it.
+    const infer = this.options.sendUserIp && (BROWSER || !this.foundUser);
     if (!user && !infer) return undefined;
     const out: NonNullable<MothtrapEvent["user"]> = {};
-    const { id, email, username, name, ip_address, data, ...others } = user ?? {};
-    if (id !== undefined && id !== null) {
-      out.id = typeof id === "number" && Number.isInteger(id) ? id : cutString(safeText(id), 128);
-    }
-    for (const [key, value] of Object.entries({ email, username, name, ip_address })) {
-      if (value && !this.hidden(key)) out[key] = cutString(value, key === "username" ? 128 : 256);
+    const { data, ...others } = { ...user } as User;
+    for (const [key, max] of USER_FIELDS) {
+      const value = others[key];
+      // An object with this name, for example { first, last }, goes into data.
+      if (value && key !== "id" && /^[of]/.test(typeof value)) continue;
+      delete others[key];
+      if (value || value === 0) {
+        const text = safeText(value);
+        const send = BROWSER || this.rule === sendAll;
+        out[key] = cutString(
+          send ? text : hideSecrets(text.slice(0, MAX_CLEAN), this.rule, false),
+          max,
+        );
+      }
     }
     if (infer && !out.ip_address) out.infer_ip = true;
-    // The fields that the protocol does not know. The object can be a record of
-    // a database, so a private field at each depth stays out.
-    const more = normalizeMap(others, (key, param, _, parent) => {
-      const group = !BROWSER && squash(key) === "name" && GROUP.test(words(parent ?? ""));
-      const hidden = group ? undefined : this.hidden(key);
-      return hidden ? 3 : this.strict(key, param, hidden !== false && CONTACT.test(words(key)));
-    });
-    const own = normalizeMap(data, this.rule);
+    const more = this.userData(others, this.strict);
+    const own = this.userData(data, this.rule);
     for (const key of Object.keys(more ?? {})) if (!own || !(key in own)) moved.push(key);
     out.data = { ...more, ...own };
     return compact(out);
+  }
+
+  // In Node, the texts also lose their secrets. The browser build has no such rules.
+  private userData(data: object | undefined, rule: KeyRule) {
+    if (BROWSER || this.rule === sendAll) return normalizeMap(data, rule);
+    const guard: KeyRule = (key, param) => rule(key, param) || (PHONE.test(words(key)) ? 4 : 2);
+    return normalizeMap(data, guard, false, true);
   }
 
   private send(

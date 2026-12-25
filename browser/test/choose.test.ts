@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, type Mock, test, vi } from "vitest";
 import table from "../../core/test/keys.json";
 import * as sdk from "../src/index";
-import type { Options, User } from "../src/types";
+import type { MothtrapEvent, Options, User } from "../src/types";
 import { fakeFetch, KEYS, makeClient, sentEvents, thrown } from "./helpers";
 
 let log: Mock;
@@ -444,157 +444,143 @@ describe("the fields of an error", () => {
   });
 });
 
-describe("the fields of the user", () => {
-  const user = async (value: User, options: Partial<Options> = {}) => {
+describe("the user that the app gives", () => {
+  const user = async (value: User | null, options: Partial<Options> = {}) => {
     const { client, sent } = makeClient(options);
     client.setUser(value);
     client.captureMessage("x");
     return (await sentEvents(client, sent))[0]?.user;
   };
-  const record = {
-    ...{ id: 7, email: "a@b.c", name: "Ana", plan: "pro", password: "p" },
-    ...{ Email: "a@b.c", user_name: "ana", userName: "ana", IP: "1.2.3.4", ipAddress: "1.2.3.4" },
-    team: { id: 3, email: "t@b.c", size: 4 },
-    save() {},
+  const known = { email: "a@b.c", username: "ana", name: "Ana", ip_address: "1.2.3.4" };
+  const own = {
+    ...{ plan: "pro", phone: "+52 55 1234 5678", first_name: "Ana", work_email: "w@b.c" },
+    ...{ last_login_ip: "1.2.3.4", birthday: "1 May", team: { name: "Core", owner: "a@b.c" } },
   };
-  test("an unknown field goes to data, and a private field needs its option", async () => {
-    expect(await user(record)).toEqual({
-      id: 7,
-      data: {
-        ...{ plan: "pro", password: "[Filtered]", team: { id: 3, size: 4 } },
-        save: "[Function save]",
-      },
+  test("goes out complete with the default options", async () => {
+    expect(await user({ id: 7, ...known, ...own })).toEqual({ id: "7", ...known, data: own });
+  });
+  test("the options for the user of the SDK change nothing", async () => {
+    for (const value of [true, false]) {
+      const options = { sendUserEmail: value, sendUserName: value };
+      expect(await user({ id: 7, ...known, ...own }, options)).toEqual({
+        ...{ id: "7", ...known, data: own },
+      });
+    }
+  });
+  test("ip_address of the app wins over the address that the server adds", async () => {
+    expect(await user({ id: 7, ip_address: "1.2.3.4" }, { sendUserIp: true })).toEqual({
+      ...{ id: "7", ip_address: "1.2.3.4" },
     });
-    const sent = await user(record, { sendUserEmail: true });
-    expect(sent?.email).toBe("a@b.c");
-    expect(sent?.data).toMatchObject({ Email: "a@b.c", team: { email: "t@b.c" } });
-    expect(sent?.data).not.toHaveProperty("userName");
-  });
-  test("a phone number, an address and a birth date are filtered, unless scrubAllow has the key", async () => {
-    const home = { street: "Main 1", city: "Puebla" };
-    const fields = {
-      ...{ phone: "555", homePhone: "555", mobile: "555", tel: "555", dob: "1990-01-01" },
-      ...{ birth_date: "1990-01-01", birthday: "1 May", address: home, telefono: "555", home },
-      ...{ called: 3, hotel: "Sol", cancelled: true },
-    };
-    const hidden = "[Filtered]";
-    const out = {
-      ...{ phone: hidden, homePhone: hidden, mobile: hidden, tel: hidden, dob: hidden },
-      ...{ birth_date: hidden, birthday: hidden, address: hidden, telefono: hidden },
-      ...{ home: { street: hidden, city: "Puebla" }, called: 3, hotel: "Sol", cancelled: true },
-    };
-    expect((await user({ id: 1, ...fields }))?.data).toEqual(out);
-    const sent = await user({ id: 1, ...fields }, { scrubAllow: ["phone", "birth-date"] });
-    expect(sent?.data).toEqual({ ...out, phone: "555", birth_date: "1990-01-01" });
-    // A usual key of the app keeps its value in other places.
-    const { client, sent: events } = makeClient();
-    client.setExtra("shop", { phone: "555", address: "Main 1" });
-    client.captureMessage("a");
-    expect((await sentEvents(client, events))[0]?.extra).toEqual({
-      shop: { phone: "555", address: "Main 1" },
-    });
-  });
-  test.each([
-    "ip",
-    "ips",
-    "ipv4",
-    "client_ipv6",
-    "last_login_ip",
-    "lastLoginIp",
-    "IPAddress",
-    "remote-addr",
-  ])("%s needs sendUserIp", async (key) => {
-    expect(await user({ id: 1, [key]: "1.2.3.4" })).toEqual({ id: 1 });
-    const sent = await user({ id: 1, [key]: "1.2.3.4" }, { sendUserIp: true });
-    expect(sent?.data).toEqual({ [key]: "1.2.3.4" });
-  });
-  test("a word that has ip, name or mail inside is not private", async () => {
-    const data = { zip: "72000", tip: 5, membership: "gold", plan_name: "pro", voicemail: true };
-    const more = { last_login: "today", description: "a", shipping: 1, email_verified: true };
-    expect((await user({ id: 1, ...data, ...more }))?.data).toEqual({ ...data, ...more });
-  });
-  test("each name of a person needs sendUserName, and each email address needs sendUserEmail", async () => {
-    const names = { first_name: "A", lastName: "B", fullname: "C", nickname: "D", surname: "E" };
-    const more = { display_name: "F", apellido: "G", login: "H" };
-    const other = { email_address: "a@b.c", client_ip: "1.2.3.4", company_name: "ACME" };
-    const all = { id: 1, ...names, ...more, ...other };
-    expect((await user(all))?.data).toEqual({ company_name: "ACME" });
-    expect((await user(all, { sendUserName: true }))?.data).toEqual({
-      ...{ ...names, ...more, company_name: "ACME" },
-    });
-    expect((await user(all, { sendUserEmail: true, sendUserIp: true }))?.data).toEqual(other);
+    expect(await user({ id: 7 }, { sendUserIp: true })).toEqual({ id: "7", infer_ip: true });
+    expect(await user(null, { sendUserIp: true })).toEqual({ infer_ip: true });
   });
   // The table of all the SDKs. See core/test/keys.test.ts.
-  const groups = [
-    ["user_name_option", "sendUserName"],
-    ["user_email_option", "sendUserEmail"],
-    ["user_ip_option", "sendUserIp"],
-  ] as const;
-  test.each(groups.flatMap(([group, option]) => table[group].map((key) => [key, option] as const)))(
-    "%s needs %s",
-    async (key, option) => {
-      // These fields are not data: the protocol has a place for them.
-      const known = ["name", "username", "email", "ip_address"].includes(key);
-      expect(await user({ id: 1, [key]: "v" })).toEqual({ id: 1 });
-      expect(await user({ id: 1, owner: { [key]: "v" } })).toEqual({ id: 1, data: { owner: {} } });
-      const others = { sendUserName: true, sendUserEmail: true, sendUserIp: true, [option]: false };
-      expect((await user({ id: 1, [key]: "v" }, others))?.data).toBeUndefined();
-      const sent = await user({ id: 1, [key]: "v" }, { [option]: true });
-      expect(known ? sent?.[key] : sent?.data).toEqual(known ? "v" : { [key]: "v" });
-    },
-  );
-  test.each([...table.user_contact_filtered, "phone2", "DOBs", "homePhones"])(
-    "%s is filtered",
-    async (key) => {
-      expect((await user({ id: 1, [key]: "v" }))?.data).toEqual({ [key]: "[Filtered]" });
-      expect((await user({ id: 1, [key]: "v" }, { scrubAllow: [key] }))?.data).toEqual({
-        [key]: "v",
-      });
-    },
-  );
-  test.each(table.user_stays)("%s stays", async (key) => {
-    expect((await user({ id: 1, [key]: "v" }))?.data).toEqual({ [key]: "v" });
+  const personal = [
+    ...table.user_name_option,
+    ...table.user_email_option,
+    ...table.user_ip_option,
+    ...table.user_contact_filtered,
+    ...table.user_stays,
+  ];
+  test.each(personal)("%s goes out, also in an object and in data", async (key) => {
+    const field = { [key]: "v" };
+    const inData = !(key in known);
+    expect(await user({ id: 1, ...field })).toEqual({
+      ...{ id: "1", ...(inData ? { data: field } : field) },
+    });
+    expect((await user({ id: 1, more: field }))?.data).toEqual({ more: field });
+    expect((await user({ id: 1, data: field }))?.data).toEqual(field);
   });
-  test("scrub: false does not change the rules of a moved field", async () => {
-    const fields = { passwordHash: "h", phone: "555", SSNs: "1", plan: "pro", email: "a@b.c" };
-    expect(await user({ id: 1, ...fields, data: { token: "mine" } }, { scrub: false })).toEqual({
-      id: 1,
-      data: {
-        ...{ passwordHash: "[Filtered]", phone: "[Filtered]", SSNs: "[Filtered]", plan: "pro" },
-        token: "mine",
-      },
+  test.each(table.filtered)("%s is a credential, so it is filtered at each depth", async (key) => {
+    const hidden = { [key]: "[Filtered]" };
+    const secret = { [key]: "v" };
+    const sent = await user({ id: 1, ...secret, more: { list: [secret] }, data: { in: secret } });
+    expect(sent?.data).toEqual({ ...hidden, more: { list: [hidden] }, in: hidden });
+  });
+  test("scrubAllow keeps its names", async () => {
+    const value = { id: 1, pin: "a", token: "b", more: { PIN: "c" } };
+    expect((await user(value, { scrubAllow: ["pin"] }))?.data).toEqual({
+      ...{ pin: "a", token: "[Filtered]", more: { PIN: "c" } },
     });
   });
-  test("data of the app stays as it is, and wins over a field with the same name", async () => {
-    const data = { email: "a@b.c", plan: "data", company: { name: "ACME" } };
-    expect(await user({ id: 1, plan: "field", data })).toEqual({
-      id: 1,
-      data: { email: "a@b.c", plan: "data", company: { name: "ACME" } },
+  test("scrub: false sends data as it is, and filters the credentials next to it", async () => {
+    const value = { id: 1, email: "a@b.c", password_hash: "h", data: { token: "mine" } };
+    expect(await user(value, { scrub: false })).toEqual({
+      ...{ id: "1", email: "a@b.c", data: { password_hash: "[Filtered]", token: "mine" } },
     });
   });
-  test("debug writes the original name of each removed field", async () => {
-    const { client } = makeClient({ debug: true });
-    client.setUser({ id: 1, firstName: "Ana", "last-name": "B", home: { firstName: "C" } });
-    client.captureMessage("a");
-    expect(lines(log)).toEqual([
-      "[mothtrap] debug: the SDK removed firstName of the user. To send it, set sendUserName.",
-      "[mothtrap] debug: the SDK removed last-name of the user. To send it, set sendUserName.",
-    ]);
+  test("data wins over a field with the same name", async () => {
+    expect(await user({ id: 1, plan: "field", data: { plan: "data" } })).toEqual({
+      ...{ id: "1", data: { plan: "data" } },
+    });
   });
-  test("debug writes one line for each removed field, with no value", async () => {
+  test("null removes the user", async () => {
+    const { client, sent } = makeClient();
+    client.setUser({ id: 1, ...known });
+    client.setUser(null);
+    client.captureMessage("x");
+    expect((await sentEvents(client, sent))[0]).not.toHaveProperty("user");
+  });
+  test("a field with a wrong type stays valid, and an empty field does not go out", async () => {
+    const value = { id: 0, email: null, username: 5, name: { first: "Ana" }, ip_address: "" };
+    expect(await user(value as never)).toEqual({
+      ...{ id: "0", username: "5", data: { name: { first: "Ana" } } },
+    });
+  });
+  test("each field keeps its limit", async () => {
+    const long = "x".repeat(2000);
+    const fields = { id: long, username: long, email: long, name: long, ip_address: long };
+    const sent = await user({ ...fields, note: long });
+    const sizes = Object.entries(sent ?? {}).map(([key, value]) => [key, String(value).length]);
+    expect(Object.fromEntries(sizes.filter(([key]) => key !== "data"))).toEqual({
+      ...{ id: 128, username: 128, email: 256, name: 256, ip_address: 45 },
+    });
+    expect(String(sent?.data?.note).length).toBe(1024);
+  });
+  test("a field with the name of a method of Object is only data", async () => {
+    const fields = JSON.parse('{"id":1,"constructor":"a","__proto__":{"admin":true}}');
+    const sent = await user(fields);
+    expect(sent?.id).toBe("1");
+    expect(sent?.data?.constructor).toBe("a");
+    expect(({} as Record<string, unknown>).admin).toBeUndefined();
+  });
+  test("a record of a class gives only its id, and debug tells it", async () => {
+    class Account {
+      id = 7;
+      email = "a@b.c";
+      phone = "555";
+    }
+    expect(await user(new Account())).toEqual({ id: "7" });
     const { client } = makeClient({ debug: true });
-    client.setUser(record);
-    client.captureMessage("a");
-    client.captureMessage("b");
+    client.setUser(new Account());
     expect(lines(log)).toEqual([
-      "[mothtrap] debug: the SDK removed email of the user. To send it, set sendUserEmail.",
-      "[mothtrap] debug: the SDK removed name of the user. To send it, set sendUserName.",
-      "[mothtrap] debug: the SDK removed Email of the user. To send it, set sendUserEmail.",
-      "[mothtrap] debug: the SDK removed user_name of the user. To send it, set sendUserName.",
-      "[mothtrap] debug: the SDK removed userName of the user. To send it, set sendUserName.",
-      "[mothtrap] debug: the SDK removed IP of the user. To send it, set sendUserIp.",
-      "[mothtrap] debug: the SDK removed ipAddress of the user. To send it, set sendUserIp.",
+      "[mothtrap] debug: setUser got an object of a class, so the SDK takes only its id.",
     ]);
+    // An object with no prototype and a copy of the record are a choice of the app.
+    expect(await user(Object.assign(Object.create(null), { id: 7, plan: "pro" }))).toEqual({
+      ...{ id: "7", data: { plan: "pro" } },
+    });
+    expect(await user({ ...new Account() })).toMatchObject({ id: "7", email: "a@b.c" });
+  });
+  test("a later change of the object of the app does not change the user", async () => {
+    const { client, sent } = makeClient();
+    const value = { id: 1, email: "a@b.c" };
+    client.setUser(value);
+    value.email = "other@b.c";
+    client.captureMessage("x");
+    expect((await sentEvents(client, sent))[0]?.user?.email).toBe("a@b.c");
+  });
+  test("beforeSend gets the final user and can change it", async () => {
+    let seen: unknown;
+    const beforeSend = (event: MothtrapEvent) => {
+      seen = structuredClone(event.user);
+      delete event.user?.email;
+      return event;
+    };
+    const sent = await user({ id: 7, email: "a@b.c", plan: "pro", token: "x" }, { beforeSend });
+    const data = { plan: "pro", token: "[Filtered]" };
+    expect(seen).toEqual({ id: "7", email: "a@b.c", data });
+    expect(sent).toEqual({ id: "7", data });
   });
 });
 
@@ -620,7 +606,7 @@ describe("the new data never costs the event or the data of the app", () => {
     expect(Object.keys(event?.contexts?.shop ?? {})).toHaveLength(80);
     expect(Object.keys(event?.contexts?.cart ?? {})).toHaveLength(80);
     expect(event?.breadcrumbs).toHaveLength(1);
-    expect(event?.user).toEqual({ id: 1, data: { k1: "mine", plan: "pro" } });
+    expect(event?.user).toEqual({ id: "1", data: { k1: "mine", plan: "pro" } });
     expect(event?.contexts?.exception).toBeUndefined();
   });
   test("a context of the app with the name exception stays", async () => {
@@ -634,7 +620,7 @@ describe("the new data never costs the event or the data of the app", () => {
     const [event] = await sentEvents(client, sent);
     expect(event?.contexts?.exception).toEqual({ mine: "a" });
     expect(event?.extra).toBeDefined();
-    expect(event?.user).toEqual({ id: 1, data: {} });
+    expect(event?.user).toEqual({ id: "1", data: {} });
   });
   test("an event of a page that closes keeps extra and loses the new data", async () => {
     const { client, sent } = makeClient({ sendErrorProperties: true });
@@ -722,7 +708,7 @@ describe("the new data never costs the event or the data of the app", () => {
     await vi.waitFor(() => expect(sent).toHaveLength(1));
     const event = sent[0]!.batch.items[0]!.data;
     expect(event.contexts?.exception).toEqual({ code: "E1" });
-    expect(event.user).toEqual({ id: 1, data: { plan: "pro" } });
+    expect(event.user).toEqual({ id: "1", data: { plan: "pro" } });
   });
 });
 

@@ -4,6 +4,22 @@ All notable changes to `@mothtrap/node` are in this file. The format is based on
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-24
+
+### Changed
+
+- CAUTION: Each field that your code gives to `setUser()` now goes out: `email`, `username`, `name`, `ip_address` and your own fields, for example `phone` or `first_name`. Before, the SDK removed these fields without `sendUserEmail`, `sendUserName` or `sendUserIp`. It changed a phone number, an address and a birth date to `[Filtered]`.
+- Before you upgrade, read each call of `setUser()` in your code. If a field must not go to Mothtrap, do not give it.
+- Credentials in the user are still `[Filtered]`, also in nested fields. The SDK now also finds them by the form of the value, for example a card number, a known token or the password of a URL.
+- `sendUserEmail` and `sendUserName` apply only to a user that the SDK finds by itself. `sendUserIp` adds the client address when you gave no `ip_address`.
+- If you give an object of a class to `setUser()`, for example a database record, only its `id` goes out. With `debug`, the console tells it. To send more fields, give a plain object.
+- The `id` of the user goes out as a string. If `beforeSend` compares `event.user.id` with a number, change it. The server already stored a string.
+- An object in `name`, for example `{ first, last }`, goes into `user.data`.
+
+### Added
+
+- If your code gives no user, the SDK sends the `id` of `req.user`, for example the user of Passport in Express. It runs no code of your app, so it does not read a getter. To send no user, call `setUser(null)` in the request.
+
 ## [0.7.1] - 2026-12-24
 
 ### Security
