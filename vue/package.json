@@ -72,8 +72,8 @@
     }
   },
   "devDependencies": {
-    "@inertiajs/vue3": "^3.11.0",
+    "@inertiajs/vue3": "^3.12.0",
     "vue": "^3.5.47",
-    "vue-router": "^4.6.5"
+    "vue-router": "^5.7.5"
   }
 }
