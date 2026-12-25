@@ -120,7 +120,10 @@ describe("captureException", () => {
       'headers: { Authorization: "Bearer [Filtered]" }',
     );
     expect(scrubText(`const key = "${KEYS.server}";`)).toBe('const key = "[Filtered]";');
-    expect(scrubText("postgres://app:hunter2@db/app")).toBe("postgres://app:[Filtered]@db/app");
+    expect(scrubText("postgres://app:hunter2@db/app")).toBe("postgres://[Filtered]@db/app");
+    expect(scrubText("git clone https://TOKEN@github.com/a")).toBe(
+      "git clone https://[Filtered]@github.com/a",
+    );
     expect(scrubText("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig")).toBe("[Filtered]");
     expect(scrubText("const bearer = true;")).toBe("const bearer = true;");
   });

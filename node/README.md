@@ -85,10 +85,31 @@ app.use(async (c, next) => {
 Your code decides. Each field that you give goes out: `id`, `email`, `username`, `name`, `ip_address` and your own fields, for example `plan` or `phone`. Your own fields go into `user.data`. No option is necessary.
 
 - Passwords, tokens and other credentials become `[Filtered]`, also in nested fields. The SDK finds them by the name of the field, and by the form of the value.
-- If you give an object of a class, for example a database record, only its `id` goes out. Give a plain object with the fields that you choose.
+- If you give an object of a class, only its `id` goes out. Give a plain object with the fields that you choose.
 - `setUser(null)` removes the user.
 
-If your code gives no user, the SDK looks at `req.user` of Express, which Passport sets. It then sends only the `id`. The options `sendUserEmail`, `sendUserName` and `sendUserIp` add the other fields. They do not change a user that you give, but `sendUserIp` adds the address when you gave no `ip_address`. The SDK does not find the user of Fastify, Koa, Hono or Nest, or a user with no plain `id` field.
+CAUTION: Do not give a full row of a database. Prisma, Drizzle, `pg`, Knex and `lean()` of Mongoose return a row as a plain object, and then each column goes out. The SDK cannot know that a column with the name `pw_digest` is a secret. Select the fields:
+
+```js
+// Not safe: each column of the row goes out.
+Mothtrap.setUser(row);
+
+// Safe: only these two fields go out.
+Mothtrap.setUser({ id: row.id, username: row.username });
+```
+
+If your code gives no user, the SDK looks at `req.user` of Express, which Passport sets. It then sends only the `id`. The options `sendUserEmail`, `sendUserName` and `sendUserIp` add the other fields. They do not change a user that you give, but `sendUserIp` adds the address when you gave no `ip_address`. The SDK does not find the user of Fastify, Koa, Hono or Nest.
+
+The SDK runs no code of your app, so it does not read a getter. The `id` of a Mongoose or Sequelize model is a getter, so the SDK does not find this user. Call `setUser` in a middleware after the sign-in:
+
+```js
+app.use((req, res, next) => {
+  if (req.user) Mothtrap.setUser({ id: String(req.user.id) });
+  next();
+});
+```
+
+With `debug`, the console tells one time that the SDK found a user with no plain `id`. If the `id` of `req.user` is an email address, the SDK sends it only with `sendUserEmail`. If this `id` is a secret, the SDK does not send it. An `id` that you give has no such rule.
 
 ## Frameworks
 

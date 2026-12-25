@@ -5,7 +5,7 @@ export { consoleCrumb, consoleMethods, httpCrumb } from "./crumbs";
 export { hideKey, keyProblem } from "./key";
 export { runtime } from "./runtime";
 export { forkScope, newScope, type Scope } from "./scope";
-export { hideSecrets } from "./secrets";
+export { hideSecrets, hideUserInfo } from "./secrets";
 export {
   bareUrl,
   byteLength,

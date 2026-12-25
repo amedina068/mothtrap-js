@@ -10,10 +10,12 @@ const MAX_STRING = 1024;
 const MAX_KEYS = 100;
 const MAX_NODES = 5000;
 const MAX_CHARS = 256 * 1024;
-/** The characters of one breadcrumb. It runs on the path of the app, for each console call. */
+// The characters of one breadcrumb. It runs on the path of the app, for each console call.
 const MAX_QUIET_CHARS = 16 * 1024;
 
 const FILTERED = "[Filtered]";
+// The form of a phone number: 15 digits at most, as in the standard E.164. Most cards have 16.
+const PHONE = /^\s*\+?(?:[\s()./-]*\d){1,15}[\s()./-]*$/;
 
 // The words of the server PII rule 3, and more. A key that contains one is
 // sensitive. A short word is also in normal words, for example "compass", so the
@@ -50,20 +52,20 @@ export const words = (key: string): string =>
 
 /**
  * What to do with the value of a key: 0 sends it, 1 filters it, 2 sends it with
- * no secret in its texts, 3 leaves the key out, and 4 sends it with no change to
- * its texts. In a parameter of a URL, "code" is a login code and "key" is an API
+ * no secret in its texts, 3 leaves the key out, and 4 is 2 for a phone number: its
+ * digits are not a card number. In a parameter of a URL, "code" is a login code and "key" is an API
  * key. In an object, they are the code of an error and the key of a list.
  */
 export type KeyRule = (key: string, param?: boolean) => number;
 
-/** A name with no upper case and no separator. */
+// A name with no upper case and no separator.
 export const squash = (name: unknown): string => safeText(name).toLowerCase().replace(/[-_ ]/g, "");
 
-/** An option as a list. A JavaScript app can give one value. */
+// An option as a list. A JavaScript app can give one value.
 export const listOf = <T>(option: T | T[] | null | undefined): T[] =>
   ([] as T[]).concat(option ?? []);
 
-/** The rule for scrub: false. */
+// The rule for scrub: false.
 export const sendAll: KeyRule = () => 0;
 
 // The rule for the keys. The option scrubAllow gives the names that it does not filter.
@@ -83,7 +85,7 @@ export const defaultRule: KeyRule = keyRule();
 
 export const isSensitiveKey = (key: string): boolean => defaultRule(key) === 1;
 
-/** The start of the text. The cut does not divide a character of two parts, for example an emoji. */
+// The start of the text. The cut does not divide a character of two parts, for example an emoji.
 export const cut = (value: string, max: number): string =>
   value.slice(0, /[\udc00-\udfff]/.test(value[max]!) ? max - 1 : max);
 
@@ -91,7 +93,7 @@ export function cutString(value: string, max: number = MAX_STRING): string {
   return value.length > max ? `${cut(value, max - 3)}...` : value;
 }
 
-/** String(value), but it never throws, for example for Object.create(null). */
+// String(value), but it never throws, for example for Object.create(null).
 export function safeText(value: unknown): string {
   try {
     return String(value);
@@ -100,15 +102,15 @@ export function safeText(value: unknown): string {
   }
 }
 
-/** The URL with no user info, no query string and no fragment. They can hold tokens. */
+// The URL with no user info, no query string and no fragment. They can hold tokens.
 export function bareUrl(raw: string): string {
   return (raw.split(/[?#]/)[0] as string).replace(/^([a-z][\w+.-]*:)?\/\/[^/\\]*@/i, "$1//");
 }
 
-/** True for a text that starts as a URL or as a path. */
+// True for a text that starts as a URL or as a path.
 export const isUrl = (text: string): boolean => /^([a-z][\w+.-]*:\/)?\//i.test(text);
 
-/** The class of a native object, for example "Map". An object of the app gives "Object". */
+// The class of a native object, for example "Map". An object of the app gives "Object".
 export const tagOf = (value: unknown): string => Object.prototype.toString.call(value).slice(8, -1);
 
 /**
@@ -134,7 +136,9 @@ interface State {
   seen: WeakSet<object>;
   rule: KeyRule;
   /** True: replace the secrets in the texts. See secrets.ts. */
-  guard?: boolean;
+  guard?: boolean | undefined;
+  /** True: the key is the name of a phone number. */
+  phone?: boolean | undefined;
   quiet: Quiet;
 }
 
@@ -144,7 +148,7 @@ interface State {
  */
 type Quiet = boolean | "auto";
 
-/** The first property with this name in the prototype chain. No getter runs. */
+// The first property with this name in the prototype chain. No getter runs.
 export function property(object: unknown, key: PropertyKey): PropertyDescriptor | undefined {
   for (let at = object; at; at = Object.getPrototypeOf(at)) {
     const found = Object.getOwnPropertyDescriptor(at, key);
@@ -153,13 +157,13 @@ export function property(object: unknown, key: PropertyKey): PropertyDescriptor 
   return undefined;
 }
 
-/** True when the value or one of its prototypes is a Proxy. Only Node can tell it. */
+// True when the value or one of its prototypes is a Proxy. Only Node can tell it.
 export function hasProxy(value: unknown): boolean {
   for (let at = value; at; at = Object.getPrototypeOf(at)) if (runtime.isProxy(at)) return true;
   return false;
 }
 
-/** The name and the message of an error, or undefined for another value. */
+// The name and the message of an error, or undefined for another value.
 export function errorText(value: unknown, quiet?: Quiet): [string, string] | undefined {
   const auto = !BROWSER && quiet === "auto";
   if ((auto && hasProxy(value)) || !(value instanceof Error)) return undefined;
@@ -176,7 +180,7 @@ export function errorText(value: unknown, quiet?: Quiet): [string, string] | und
   return [part("name", "Error"), part("message", "[Getter]")];
 }
 
-/** The fields that Vue puts on its objects. */
+// The fields that Vue puts on its objects.
 interface VueFields {
   __v_raw?: unknown;
   __v_isRef?: boolean;
@@ -203,11 +207,13 @@ function walk(value: unknown, depth: number, state: State): unknown {
   }
 }
 
-/** The text, cut to its limit. It counts in the budget of the characters. */
+// The text, cut to its limit. It counts in the budget of the characters.
 function take(value: string, state: State): string {
   // The rest of a long text does not go out, so a scrub of it only takes time.
   const text = cutString(
-    !BROWSER && state.guard ? hideSecrets(value.slice(0, 8 * MAX_STRING), state.rule) : value,
+    !BROWSER && state.guard
+      ? hideSecrets(value.slice(0, 8 * MAX_STRING), state.rule, !(state.phone && PHONE.test(value)))
+      : value,
   );
   state.chars -= text.length;
   return text;
@@ -224,7 +230,7 @@ function read(value: unknown, depth: number, state: State): unknown {
       // JSON has no NaN and no Infinity.
       if (!Number.isFinite(value)) return take(String(value), state);
       // A card number can be a number.
-      return !BROWSER && state.guard && value >= 1e12 && hideSecrets(`${value}`) === FILTERED
+      return !BROWSER && state.guard && value >= 1e12 && take(`${value}`, state) === FILTERED
         ? FILTERED
         : value;
     case "boolean":
@@ -302,10 +308,16 @@ function read(value: unknown, depth: number, state: State): unknown {
       } catch {
         child = "[Unreadable]";
       }
-      const guard = !BROWSER && !!state.guard;
-      if (!BROWSER) state.guard = verdict === 2 || (guard && verdict !== 4);
+      const { guard, phone } = state;
+      if (!BROWSER) {
+        state.guard = guard || verdict > 1;
+        state.phone = verdict === 4;
+      }
       const next = walk(child, depth + 1, state);
-      if (!BROWSER) state.guard = guard;
+      if (!BROWSER) {
+        state.guard = guard;
+        state.phone = phone;
+      }
       if (next !== undefined) out[name] = next;
     }
     // A native object with no fields of its own, for example a File or a Promise.
@@ -335,7 +347,7 @@ export function normalize(
 
 type Limits = [quiet?: Quiet, guard?: boolean, chars?: number];
 
-/** A value as text, after the budget and the rules for the keys. */
+// A value as text, after the budget and the rules for the keys.
 export function textOf(value: unknown, rule?: KeyRule, ...limits: Limits): string {
   try {
     const normal = typeof value === "string" ? value : normalize(value, rule, ...limits);
@@ -345,14 +357,14 @@ export function textOf(value: unknown, rule?: KeyRule, ...limits: Limits): strin
   }
 }
 
-/** The value of one key, for example of a parameter of a URL, after the rule for its key. */
+// The value of one key, for example of a parameter of a URL, after the rule for its key.
 export function scrubbed<T>(rule: KeyRule, key: string, value: T, param?: boolean): T | string {
   const verdict = rule(key, param);
   if (verdict === 1) return FILTERED;
   return !BROWSER && verdict === 2 ? (normalize(value, rule, false, true) as T) : value;
 }
 
-/** Normalizes each value of a map. The map itself counts as depth 0. */
+// Normalizes each value of a map. The map itself counts as depth 0.
 export function normalizeMap(
   value: object | undefined,
   rule?: KeyRule,

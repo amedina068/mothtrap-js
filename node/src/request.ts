@@ -8,6 +8,7 @@ import {
   bareUrl,
   cutString,
   hasProxy,
+  hideSecrets,
   isUrl,
   type KeyRule,
   normalize,
@@ -207,7 +208,8 @@ export function traceData(header: string | undefined): Trace | undefined {
 
 // The user that the app put on the request, for example with Passport. The app did not
 // give it to the SDK, so only the id goes out, and the other fields need their options.
-// No getter and no Proxy of the app runs.
+// No getter and no Proxy of the app runs. An id that is an email address or a secret does
+// not go out. The result has no id when the SDK found a user with no id that it can send.
 export function requestUser(req: RequestLike, options: UserOptions): User | undefined {
   return attempt(() => {
     const read = (object: unknown, key: string): unknown =>
@@ -222,6 +224,9 @@ export function requestUser(req: RequestLike, options: UserOptions): User | unde
       const value = read(user, name);
       if (/^(string|number|bigint)$/.test(typeof value)) out[name] = value;
     }
+    const id = String(out.id);
+    if ((/@|%40/.test(id) && !options.sendUserEmail) || hideSecrets(id, undefined, false) !== id)
+      delete out.id;
     return out;
   });
 }

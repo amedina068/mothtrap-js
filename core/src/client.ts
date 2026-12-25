@@ -67,8 +67,9 @@ const USER_FIELDS = Object.entries({
   ip_address: 45,
 });
 
-/** The names of a phone number. Its digits can pass the check of a card number. */
-const PHONE = /phone|mobile|whatsapp|telefono|celular|(^|_)(cell|tel|movil)(es|s)?\d*(_|$)/m;
+/** The names of a phone number, but not mobile_app or microphone. Its digits can pass the check of a card number. */
+const PHONE =
+  /(^|_|tele|cell|home|work|user)(phone|mobile|whatsapp|tel[eé]fono|celular|cell|tel|m[oó]vil)(e?s)?(_?(numbers?|no|num|numero|home|work|mobile|cell|fijo|raw|primary|secondary)){0,2}_?\d*$/m;
 
 /** Replaces the secrets in the texts of a message, and in its values. */
 function cleanMessage(
@@ -517,7 +518,8 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
 
   /**
    * Sets the user, or removes it with null. Each field that the app gives goes out.
-   * An object of a class can be a full record of a database, so only its id goes out.
+   * An object of a class, for example a model of an ORM, can have fields that the app did
+   * not choose, so only its id goes out.
    */
   setUser(user: User | null): void {
     this.change((scope) => {
@@ -606,7 +608,9 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
         const text = safeText(value);
         const send = BROWSER || this.rule === sendAll;
         out[key] = cutString(
-          send ? text : hideSecrets(text.slice(0, MAX_CLEAN), this.rule, false),
+          send
+            ? text
+            : hideSecrets(text.slice(0, MAX_CLEAN), this.rule, key !== "id" && key !== "username"),
           max,
         );
       }

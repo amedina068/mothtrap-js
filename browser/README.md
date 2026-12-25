@@ -71,8 +71,18 @@ Mothtrap.setUser(null);
 Your code decides. Each field that you give goes out: `id`, `email`, `username`, `name`, `ip_address` and your own fields, for example `plan` or `phone`. Your own fields go into `user.data`. No option is necessary.
 
 - Passwords, tokens and other credentials become `[Filtered]`, also in nested fields. The SDK finds them by the name of the field.
-- If you give an object of a class, for example a database record, only its `id` goes out. Give a plain object with the fields that you choose.
+- If you give an object of a class, only its `id` goes out. Give a plain object with the fields that you choose.
 - `setUser(null)` removes the user.
+
+CAUTION: Do not give a full row of a database. Usually, a row in the browser is a plain object, and then each column goes out. The SDK cannot know that a column with the name `pw_digest` is a secret. Select the fields:
+
+```js
+// Not safe: each column of the row goes out.
+Mothtrap.setUser(row);
+
+// Safe: only these two fields go out.
+Mothtrap.setUser({ id: row.id, username: row.username });
+```
 
 The SDK itself finds no user. With `sendUserIp`, it asks the server to add the IP address of the request. An `ip_address` that you give wins.
 

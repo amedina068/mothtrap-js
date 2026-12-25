@@ -279,7 +279,7 @@ describe("the user that the app gives", () => {
     const clean = {
       note: "card [Filtered]",
       card: "[Filtered]",
-      link: "https[Filtered]h.test/",
+      link: "https://[Filtered]@h.test/",
       header: "[Filtered]",
       text: "password=[Filtered]",
     };
@@ -303,6 +303,62 @@ describe("the user that the app gives", () => {
       data: { phone: digits, home: { cellPhone: +digits } },
     });
     expect((await send({ note: digits }))?.data).toEqual({ note: "[Filtered]" });
+    const phones = ["phone", "phoneNumber", "mobile_phone", "homephone", "cell", "tel2", "phones"];
+    for (const key of [...phones, "whatsapp", "telefono", "celular", "phone_home", "móvil"])
+      expect((await send({ [key]: [`+${digits}`] }))?.data, key).toEqual({ [key]: [`+${digits}`] });
+  });
+  test("a name with phone or mobile keeps the other rules", async () => {
+    const token = "sk_live_0123456789abcdef0123";
+    const texts = {
+      url: "https://x.test/login?token=hunter2",
+      key: token,
+      header: "Bearer hunter2.hunter2.hunter2",
+      json: '{"password":"hunter2","pin":4321}',
+      card: `card ${card}`,
+      number: card,
+      amount: 4111111111111111,
+    };
+    const names = ["mobile_login_link", "phone_webhook", "mobile_app_key2", "mobile_devices"];
+    for (const name of [...names, "microphone_config", "iphone", "mobile_payment", "phone"]) {
+      const values = Object.entries(texts).map(([key, text]) => [`${key}_${name}`, text]);
+      const own = {
+        [name]: texts,
+        ...Object.fromEntries(values),
+        [`${name}s`]: Object.values(texts),
+      };
+      for (const user of [own, { data: own }]) {
+        const sent = JSON.stringify(await send(user));
+        expect(sent, name).not.toMatch(/hunter2|sk_live|4321|4111/);
+      }
+    }
+    // These 15 digits are a card, and the names are not the name of a phone number.
+    const amex = "378282246310005";
+    for (const key of ["mobile_payment", "iphone", "microphone", "mobile_app", "note"])
+      expect((await send({ [key]: amex }))?.data, key).toEqual({ [key]: "[Filtered]" });
+  });
+  test("a card number stays only in id and username", async () => {
+    expect(
+      await send({ id: card, username: card, name: card, email: card, ip_address: card }),
+    ).toEqual({
+      ...{ id: card, username: card, name: "[Filtered]", email: "[Filtered]" },
+      ip_address: "[Filtered]",
+    });
+  });
+  test("the user info of a URL is filtered in each field, and an email address stays", async () => {
+    const link = "admin:hunter2@proxy:8080";
+    const sent = await send({
+      id: link,
+      username: link,
+      name: link,
+      email: link,
+      ip_address: link,
+      site: link,
+    });
+    expect(JSON.stringify(sent)).not.toContain("hunter2");
+    const mail = "ana@example.com";
+    expect(await send({ username: mail, email: mail, note: `Write to ${mail}` })).toEqual({
+      ...{ id: "1", username: mail, email: mail, data: { note: `Write to ${mail}` } },
+    });
   });
   test("an email address in a message or in extra obeys the rules as before", async () => {
     const { client, sent } = makeClient();

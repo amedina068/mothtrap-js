@@ -57,22 +57,24 @@ CAUTION: After an uncaught exception, the state of the process is not known. Use
 
 **The text.** These rules apply to the text of an error, of a message, of a console breadcrumb and of the user:
 
-- Card numbers, tokens with a known form, and the password of a URL become `[Filtered]`.
+- Card numbers, tokens with a known form, and the user info of a URL become `[Filtered]`. The user info is all the text before the last `@` of `https://user:password@host`. The SDK also finds it with no `https:`, for example in `admin:PASSWORD@proxy:8080`.
+- These rules also apply to a percent-encoded text. If it has a secret, no part of it goes out.
 - The value after a sensitive key becomes `[Filtered]`, for example in `password=x`, `{ password: 'x' }` and JSON.
 - In `password: x`, the value must have 6 or more characters with a letter and a digit. A token must have 16 or more characters.
 
-In the user, the digits of `id`, `username` and a phone number are never a card number. With `scrub: false`, the SDK still filters the credentials of the user by the name of the field, but the object `data` of the user goes out as it is.
+In the user, the digits of `id` and `username` are never a card number. This also applies to a field with the name of a phone, for example `phone` or `mobile_number`, if its value has the form of a phone number. The other rules apply to these fields. With `scrub: false`, the SDK still filters the credentials of the user by the name of the field, but the object `data` of the user goes out as it is.
 
 Other places have a part of the text rules:
 
 - A body that is only text and contains a sensitive word, for example `password`, becomes `[Filtered]`. In each other body, the card numbers and the tokens with a known form become `[Filtered]`.
-- In the source lines, a bearer token, a Mothtrap key, a JSON Web Token and a URL password become `[Filtered]`.
+- In the source lines, a bearer token, a Mothtrap key, a JSON Web Token and the user info of a URL become `[Filtered]`.
 - In the URL of an outgoing request, a part of the path that looks like a key or an email address becomes `[Filtered]`.
 
 These values go out:
 
 - A secret in the text of a value in your tags, `extra`, contexts and breadcrumbs. There, the SDK reads only the names of the keys.
 - A secret in usual text, for example `the password is x` or `password: Mark`.
+- A token in a URL with no scheme, for example `TOKEN@host`, because it has the form of an email address.
 - The `name` of a team, a plan, a company or a product.
 
 `Authorization`, `Cookie`, `Set-Cookie` and `Proxy-Authorization` go out only if you add them to `requestHeaders`. With `scrub`, their values are still `[Filtered]`. A header that is a URL, for example `Referer`, has no query string.

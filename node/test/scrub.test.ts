@@ -55,10 +55,10 @@ describe("scrubText", () => {
       const after = scrubText(line);
       if (before !== line) changed++;
       if (after === before) continue;
-      // The new URL pattern needs no scheme, so it can hide more, never less.
+      // The rule for the user info of a URL hides more, never less.
       more++;
       expect(first(after), line).toBe(after);
-      expect(line, line).toMatch(/:\/\/[^\s/:@]*:[^\s/@]+@/);
+      expect(line, line).toContain("@");
       expect(after.replaceAll("[Filtered]", "").length, line).toBeLessThanOrEqual(
         before.replaceAll("[Filtered]", "").length,
       );

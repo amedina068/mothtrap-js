@@ -12,10 +12,10 @@ import { BROWSER } from "./runtime";
 import { safeText } from "./serialize";
 import type { MothtrapEvent, SdkInfo } from "./types";
 
-/** A request body, for example a string or bytes. */
+// A request body, for example a string or bytes.
 export type Body = NonNullable<RequestInit["body"]>;
 
-/** An event as JSON. The transport never encodes an event a second time. */
+// An event as JSON. The transport never encodes an event a second time.
 export interface Item {
   type: string;
   id: string;
@@ -26,7 +26,7 @@ export interface Item {
   lighten?: (event: MothtrapEvent) => void;
 }
 
-/** The status and the headers of an answer. The body comes later, or never. */
+// The status and the headers of an answer. The body comes later, or never.
 export interface Answer {
   /** 0 is an answer that the browser hides: a redirect. */
   status: number;
@@ -35,7 +35,7 @@ export interface Answer {
   text: () => Promise<string>;
 }
 
-/** Sends one request. It rejects after a network error. The signal closes the connection. */
+// Sends one request. It rejects after a network error. The signal closes the connection.
 export type Send = (
   body: Body,
   headers: Record<string, string>,
@@ -77,19 +77,19 @@ export const BATCH_DELAY_MS = 5000;
 const MAX_RETRIES = 3;
 const TURN_OFF = [401, 403, 404, 405];
 const RETRY = [408, 500, 502, 503, 504];
-/** The most time of one request, for each value of the timeout option. */
+// The most time of one request, for each value of the timeout option.
 const MAX_TIMEOUT_MS = 10_000;
-/** The longest Retry-After of a proxy. */
+// The longest Retry-After of a proxy.
 const MAX_WAIT_SECONDS = 3600;
-/** A longer timer runs at once. */
+// A longer timer runs at once.
 const MAX_TIMER_MS = 2_147_483_647;
-/** The answer to 100 items is smaller. A longer body is not from Mothtrap. */
+// The answer to 100 items is smaller. A longer body is not from Mothtrap.
 export const MAX_ANSWER_BYTES: number = 64 * 1024;
 
 // A change of the system clock must not make a pause longer.
 const now = () => performance.now();
 
-/** The option when it is a number that is not negative, else the default. */
+// The option when it is a number that is not negative, else the default.
 export const atLeast = (option: unknown, fallback: number): number =>
   typeof option === "number" && option >= 0 ? option : fallback;
 
@@ -111,7 +111,7 @@ export function answerHeader(
   return headers.get(`mothtrap-${name}`) ?? headers.get(`rustybar-${name}`) ?? null;
 }
 
-/** The seconds of a Retry-After header: an integer or an HTTP date. */
+// The seconds of a Retry-After header: an integer or an HTTP date.
 export function retryAfterSeconds(value: string | null | undefined): number | undefined {
   const text = value?.trim() ?? "";
   if (/^\d+$/.test(text)) return Number(text);
@@ -120,7 +120,7 @@ export function retryAfterSeconds(value: string | null | undefined): number | un
   return Number.isNaN(time) ? undefined : Math.max(0, (time - Date.now()) / 1000);
 }
 
-/** The host of an absolute URL, with no user info and no key. */
+// The host of an absolute URL, with no user info and no key.
 function hostOf(url: string | null | undefined): string {
   try {
     return new URL(url as string).host;
@@ -129,7 +129,7 @@ function hostOf(url: string | null | undefined): string {
   }
 }
 
-/** Sends with a fetch function. It does not follow a redirect. */
+// Sends with a fetch function. It does not follow a redirect.
 export function fetchSend(
   fetch: typeof globalThis.fetch,
   endpoint: string,
@@ -166,7 +166,7 @@ export function fetchSend(
   };
 }
 
-/** What the transport does after one request. */
+// What the transport does after one request.
 export interface Result {
   next: "done" | "split" | "retry" | "drop";
   /** The wait that the server asked for, in seconds. */
@@ -177,7 +177,7 @@ export interface Result {
   note?: string;
 }
 
-/** The bytes of the items. */
+// The bytes of the items.
 export const sizeOf = (items: Item[]): number => items.reduce((sum, item) => sum + item.size, 0);
 
 export class Transport {

@@ -78,6 +78,36 @@ describe("the user that the SDK finds on the request", () => {
     } as () => void);
     expect(none).toBeUndefined();
   });
+  test("an email address or a secret as the id does not go out", async () => {
+    const email = "ana@example.com";
+    for (const id of [email, "ana%40example.com", "sk_live_0123456789abcdef", "https://x@h.test/"])
+      expect(await capture({ id }), id).toBeUndefined();
+    expect(await capture({ id: email }, { sendUserEmail: true })).toEqual({ id: email });
+    expect(await capture({ id: "token=hunter2" }, { sendUserEmail: true })).toBeUndefined();
+    // The app gave this id, so it stays.
+    const given = await capture({ id: 1 }, {}, function (this: Mothtrap.NodeClient) {
+      this.setUser({ id: email });
+    } as () => void);
+    expect(given).toEqual({ id: email });
+    // The digits of an id can be the digits of a card number.
+    expect(await capture({ id: "4242424242424242" })).toEqual({ id: "4242424242424242" });
+  });
+  test("debug tells one time that the id is not plain, for example in Mongoose", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const { client } = makeClient({ debug: true });
+    class Document {
+      get id() {
+        throw new Error("The SDK ran the code of the app.");
+      }
+    }
+    for (const user of [undefined, new Document(), new Document()])
+      client.captureRequest({ headers: {}, user } as RequestLike, () => client.captureMessage("x"));
+    const lines = log.mock.calls.map(([line]) => String(line));
+    log.mockRestore();
+    expect(lines.filter((line) => line.includes("plain id"))).toEqual([
+      "[mothtrap] debug: req.user has no plain id that the SDK can send. Call setUser({ id: String(req.user.id) }).",
+    ]);
+  });
   test("ip_address of the app wins over the address of the request", async () => {
     const own = await capture(record, { sendUserIp: true }, function (this: Mothtrap.NodeClient) {
       this.setUser({ id: 8, ip_address: "1.2.3.4" });

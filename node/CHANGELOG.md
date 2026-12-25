@@ -12,13 +12,20 @@ All notable changes to `@mothtrap/node` are in this file. The format is based on
 - Before you upgrade, read each call of `setUser()` in your code. If a field must not go to Mothtrap, do not give it.
 - Credentials in the user are still `[Filtered]`, also in nested fields. The SDK now also finds them by the form of the value, for example a card number, a known token or the password of a URL.
 - `sendUserEmail` and `sendUserName` apply only to a user that the SDK finds by itself. `sendUserIp` adds the client address when you gave no `ip_address`.
-- If you give an object of a class to `setUser()`, for example a database record, only its `id` goes out. With `debug`, the console tells it. To send more fields, give a plain object.
+- CAUTION: Do not give a full row of a database to `setUser()`. If the row is a plain object, each column goes out. Select the fields, for example `setUser({ id: row.id, username: row.username })`.
+- If you give an object of a class to `setUser()`, only its `id` goes out. With `debug`, the console tells it. To send more fields, give a plain object.
 - The `id` of the user goes out as a string. If `beforeSend` compares `event.user.id` with a number, change it. The server already stored a string.
 - An object in `name`, for example `{ first, last }`, goes into `user.data`.
 
 ### Added
 
-- If your code gives no user, the SDK sends the `id` of `req.user`, for example the user of Passport in Express. It runs no code of your app, so it does not read a getter. To send no user, call `setUser(null)` in the request.
+- If your code gives no user, the SDK sends the `id` of `req.user`, for example the user of Passport in Express. It runs no code of your app, so it does not read a getter. For a Mongoose or Sequelize model, call `setUser({ id: String(req.user.id) })`. If the `id` of `req.user` is an email address, it goes out only with `sendUserEmail`. To send no user, call `setUser(null)` in the request.
+
+### Security
+
+- The full user info of a URL becomes `[Filtered]` in the user, in messages and in source lines. Before, only `user:password` after `://` did. The SDK now also finds `https://TOKEN@host`, `admin:PASSWORD@proxy:8080` and `//admin:PASSWORD@proxy`. It also finds a password with a `/` or an `@`.
+- `postgres://app:PASSWORD@db` becomes `postgres://[Filtered]@db`. Before, the result was `postgres[Filtered]db`. If a message has such a URL, Mothtrap can make a new issue for it.
+- The rules for a text also read a percent-encoded text, for example `next=https%3A%2F%2Fh.test%2F%3Ftoken%3DTOKEN`. If it has a secret, no part of it goes out.
 
 ## [0.7.1] - 2026-12-24
 

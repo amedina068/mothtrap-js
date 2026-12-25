@@ -545,9 +545,18 @@ export class NodeClient extends BaseClient<NodeOptions> {
     };
   }
 
+  private toldUser = false;
+
   /** The user that the app or its framework put on the request, for example req.user of Express. */
   protected override foundUser(scope: NodeScope): User | undefined {
-    return scope.held && requestUser(scope.held.request, this.options);
+    const user = scope.held && requestUser(scope.held.request, this.options);
+    if (user && user.id === undefined && !this.toldUser) {
+      this.toldUser = true;
+      this.debug(
+        "req.user has no plain id that the SDK can send. Call setUser({ id: String(req.user.id) }).",
+      );
+    }
+    return user;
   }
 
   private tellId(id: string | undefined): string | undefined {

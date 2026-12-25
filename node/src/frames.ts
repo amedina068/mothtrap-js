@@ -1,7 +1,7 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { cutString, doubtful, type ExceptionValue, type Frame } from "@mothtrap/core";
+import { cutString, doubtful, type ExceptionValue, type Frame, hideUserInfo } from "@mothtrap/core";
 
 // A source file larger than this has no context lines.
 export const MAX_SOURCE_BYTES: number = 1024 * 1024;
@@ -142,7 +142,7 @@ const SECRET_PATTERNS: [RegExp, string | ((run: string) => string)][] = [
 export function scrubText(text: string): string {
   let out = text;
   for (const [pattern, by] of SECRET_PATTERNS) out = out.replace(pattern, by as string);
-  return out;
+  return hideUserInfo(out);
 }
 
 export interface FrameOptions {
