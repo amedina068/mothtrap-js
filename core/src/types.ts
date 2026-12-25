@@ -153,7 +153,7 @@ export interface BaseOptions {
   stackTraceLimit?: number | false;
   /** Default: 50. Maximum: 100. */
   maxBreadcrumbs?: number;
-  /** Add the IP address of the request to the user. Default: false. */
+  /** Add the IP address of the request to the user. Default: true. */
   sendUserIp?: boolean;
   /**
    * Node: send the email of the user that the SDK finds on the request. It does not

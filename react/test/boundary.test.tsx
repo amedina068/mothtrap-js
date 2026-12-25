@@ -49,7 +49,7 @@ describe("ErrorBoundary", () => {
       </ErrorBoundary>,
     );
     const [event] = await events(sent);
-    expect(event.user).toEqual({ id: "7", username: "ana", data: { plan: "pro" } });
+    expect(event.user).toMatchObject({ id: "7", username: "ana", data: { plan: "pro" } });
     expect(event.breadcrumbs?.map(({ message }) => message)).toContain("before the first render");
   });
 

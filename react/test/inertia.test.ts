@@ -18,6 +18,7 @@ function start() {
   const fake = fakeFetch();
   init({
     url: "https://errors.example.com",
+    sendUserIp: false,
     key: KEY,
     fetch: fake.fetch,
     breadcrumbs: { console: false, fetch: false, xhr: false, navigation: false, clicks: false },

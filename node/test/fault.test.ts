@@ -74,6 +74,7 @@ describe("a version of Node with the fault", () => {
       key: KEYS.server,
       fetch,
       globalHandlers: false,
+      sendUserIp: false,
       ...options,
     });
     return { sent, log };

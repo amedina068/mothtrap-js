@@ -49,6 +49,7 @@ function start(options: NodeOptions = {}): Sent[] {
     key: KEYS.server,
     fetch,
     globalHandlers: false,
+    sendUserIp: false,
     ...options,
   });
   return sent;

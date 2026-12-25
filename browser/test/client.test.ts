@@ -361,8 +361,8 @@ describe("captureMessage", () => {
 });
 
 describe("scope and user", () => {
-  test("the user of the app goes out with no option", async () => {
-    const { client, sent } = makeClient();
+  test("the user of the app goes out complete", async () => {
+    const { client, sent } = makeClient({ sendUserIp: false });
     client.setUser({ id: 42, email: "ana@example.com", name: "Ana", username: "ana" });
     client.captureMessage("x");
     expect((await sentEvents(client, sent))[0].user).toEqual({
@@ -373,10 +373,8 @@ describe("scope and user", () => {
     });
   });
 
-  test("sendUserIp adds infer_ip", async () => {
-    const { client, sent } = makeClient({
-      sendUserIp: true,
-    });
+  test("the server adds the address with no option", async () => {
+    const { client, sent } = makeClient();
     client.setUser({ id: "u-1", email: "ana@example.com", name: "Ana", username: "ana" });
     client.captureMessage("x");
     expect((await sentEvents(client, sent))[0].user).toEqual({
@@ -388,8 +386,8 @@ describe("scope and user", () => {
     });
   });
 
-  test("no user and no sendUserIp give no user object", async () => {
-    const { client, sent } = makeClient();
+  test("no user and sendUserIp: false give no user object", async () => {
+    const { client, sent } = makeClient({ sendUserIp: false });
     client.captureMessage("x");
     expect((await sentEvents(client, sent))[0].user).toBeUndefined();
   });

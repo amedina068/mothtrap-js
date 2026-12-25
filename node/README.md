@@ -86,7 +86,7 @@ Your code decides. Each field that you give goes out: `id`, `email`, `username`,
 
 - Passwords, tokens and other credentials become `[Filtered]`, also in nested fields. The SDK finds them by the name of the field, and by the form of the value.
 - If you give an object of a class, only its `id` goes out. Give a plain object with the fields that you choose.
-- `setUser(null)` removes the user.
+- `setUser(null)` removes the user. The event then also has no IP address.
 
 CAUTION: Do not give a full row of a database. Prisma, Drizzle, `pg`, Knex and `lean()` of Mongoose return a row as a plain object, and then each column goes out. The SDK cannot know that a column with the name `pw_digest` is a secret. Select the fields:
 
@@ -98,7 +98,7 @@ Mothtrap.setUser(row);
 Mothtrap.setUser({ id: row.id, username: row.username });
 ```
 
-If your code gives no user, the SDK looks at `req.user` of Express, which Passport sets. It then sends only the `id`. The options `sendUserEmail`, `sendUserName` and `sendUserIp` add the other fields. They do not change a user that you give, but `sendUserIp` adds the address when you gave no `ip_address`. The SDK does not find the user of Fastify, Koa, Hono or Nest.
+If your code gives no user, the SDK looks at `req.user` of Express, which Passport sets. It then sends only the `id`. The options `sendUserEmail` and `sendUserName` add the other fields. They do not change a user that you give. The SDK does not find the user of Fastify, Koa, Hono or Nest.
 
 The SDK runs no code of your app, so it does not read a getter. The `id` of a Mongoose or Sequelize model is a getter, so the SDK does not find this user. Call `setUser` in a middleware after the sign-in:
 
@@ -110,6 +110,28 @@ app.use((req, res, next) => {
 ```
 
 With `debug`, the console tells one time that the SDK found a user with no plain `id`. If the `id` of `req.user` is an email address, the SDK sends it only with `sendUserEmail`. If this `id` is a secret, the SDK does not send it. An `id` that you give has no such rule.
+
+### The IP address behind a proxy
+
+If a proxy or a load balancer is in front of your app, the address of the connection is the address of the proxy. The SDK does not read `X-Forwarded-For`, because any client can write it. Tell your framework which proxy it can trust:
+
+```js
+// Express, with one proxy. The SDK then reads req.ip.
+app.set("trust proxy", 1);
+
+// Fastify, with trustProxy: true. Give the address to the SDK.
+app.addHook("preHandler", async (request) => {
+  const { ip, user } = request;
+  Mothtrap.setUser({ id: user?.id, username: user?.username, ip_address: ip });
+});
+
+// Koa, with app.proxy = true. Give the address to the SDK.
+app.use(async (ctx, next) => {
+  const { user } = ctx.state;
+  Mothtrap.setUser({ id: user?.id, username: user?.username, ip_address: ctx.ip });
+  await next();
+});
+```
 
 ## Frameworks
 
@@ -309,7 +331,7 @@ process.on("SIGTERM", async () => {
 | `maxBreadcrumbs` | `50` | The breadcrumbs that each scope keeps. The maximum is 100. |
 | `sendUserEmail` | `false` | Adds the `email` of the user that the SDK finds. |
 | `sendUserName` | `false` | Adds the `username` and the `name` of the user that the SDK finds. |
-| `sendUserIp` | `false` | Adds the client address to the user, and sends the header `X-Forwarded-For`. |
+| `sendUserIp` | `true` | Adds the [IP address](#the-ip-address-behind-a-proxy) of the client to the user. `false` sends no address. |
 | `sendErrorProperties` | `false` | Sends all the own fields of an error, but no request, answer, header, body or config. |
 | `requestBody` | `never` | `never`, `small` (10 KiB or less) or `always` (64 KiB or less). The SDK reads `req.body`, and never sends a file. |
 | `requestHeaders` | `[]` | More request headers to send. |
@@ -359,12 +381,14 @@ Each list takes texts and `RegExp` values. If an event is missing, set `debug: t
 
 ## Privacy
 
+The events of a request have the IP address of the client. To turn it off, set `sendUserIp: false`.
+
 By default, the SDK does not send:
 
-- The email, the names and the IP address of the user that it finds. The user of `setUser` goes out as you give it, with no credentials.
+- The email and the names of the user that it finds. The user of `setUser` goes out as you give it, with no credentials.
 - The query string, the cookies and the body of a request.
 - The environment variables, the local variables and the arguments of the calls.
-- Request headers that are not in this list: `Accept`, `Accept-Language`, `Content-Type`, `Content-Length`, `Host`, `Origin`, `Referer`, `User-Agent` and `X-Request-Id`.
+- Request headers that are not in this list: `Accept`, `Accept-Language`, `Content-Type`, `Content-Length`, `Host`, `Origin`, `Referer`, `User-Agent` and `X-Request-Id`. `X-Forwarded-For` goes out only if you add it to `requestHeaders`.
 
 `scrub` replaces the values of sensitive keys, such as `password` and `token`, with `[Filtered]`. It also replaces card numbers, known tokens and passwords in URLs, in the text of an error, a message or a console breadcrumb.
 

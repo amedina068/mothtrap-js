@@ -222,6 +222,7 @@ describe("the client of an early init", () => {
   const early = () => {
     const fake = fakeFetch();
     const client = init({
+      sendUserIp: false,
       ...{ url: "https://errors.example.com", key: KEY, fetch: fake.fetch, breadcrumbs: quiet },
     });
     return { client, sent: fake.sent };

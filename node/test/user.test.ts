@@ -20,7 +20,7 @@ function start(options: NodeOptions = {}): Sent[] {
   const { fetch, sent } = fakeFetch();
   Mothtrap.init({
     ...{ url: "https://errors.example.com", key: KEYS.server, fetch, globalHandlers: false },
-    ...options,
+    ...{ sendUserIp: false, ...options },
   });
   return sent;
 }
@@ -43,7 +43,8 @@ const record = {
 
 describe("the user that the SDK finds on the request", () => {
   const capture = async (user: unknown, options: NodeOptions = {}, run?: () => void) => {
-    const { client, sent } = makeClient(options);
+    // The address has its own tests.
+    const { client, sent } = makeClient({ sendUserIp: false, ...options });
     const request = { headers: {}, socket: { remoteAddress: "10.0.0.7" }, user };
     client.captureRequest(request as RequestLike, () => {
       run?.call(client);
@@ -108,6 +109,60 @@ describe("the user that the SDK finds on the request", () => {
       "[mothtrap] debug: req.user has no plain id that the SDK can send. Call setUser({ id: String(req.user.id) }).",
     ]);
   });
+  test("the address of the request goes out by default, also with no user", async () => {
+    const address = async (request: object, options: NodeOptions = {}, run?: () => void) => {
+      const { client, sent } = makeClient(options);
+      client.captureMessage("no request");
+      client.captureRequest({ headers: {}, ...request } as RequestLike, () => {
+        run?.call(client);
+        client.captureMessage("x");
+      });
+      const [outside, event] = await sentEvents(client, sent);
+      // A job has no request, so it has no address.
+      expect(outside?.user).toBeUndefined();
+      return event;
+    };
+    const socket = { remoteAddress: "10.0.0.7" };
+    expect((await address({ socket }))?.user).toEqual({ ip_address: "10.0.0.7" });
+    expect((await address({ socket, user: record }))?.user).toEqual({
+      ...{ id: "7", ip_address: "10.0.0.7" },
+    });
+    // Express gives the address of the client behind a proxy that the app trusts.
+    expect((await address({ socket, ip: "203.0.113.9" }))?.user).toEqual({
+      ip_address: "203.0.113.9",
+    });
+    for (const sendUserIp of [undefined, true])
+      expect((await address({ socket }, { sendUserIp } as NodeOptions))?.user).toEqual({
+        ip_address: "10.0.0.7",
+      });
+    expect((await address({ socket }, { sendUserIp: false }))?.user).toBeUndefined();
+    const removed = await address({ socket, user: record }, {}, function (
+      this: Mothtrap.NodeClient,
+    ) {
+      this.setUser(null);
+    } as () => void);
+    expect(removed?.user).toBeUndefined();
+    // Any client can write this header.
+    const headers = { "x-forwarded-for": "203.0.113.66" };
+    for (const sendUserIp of [true, false])
+      expect(JSON.stringify(await address({ socket, headers }, { sendUserIp }))).not.toContain(
+        "203.0.113.66",
+      );
+    const named = await address({ socket, headers }, { requestHeaders: ["X-Forwarded-For"] });
+    expect(named?.request?.headers).toEqual({ "X-Forwarded-For": "203.0.113.66" });
+    for (const ip of ["unknown", "<script>", "", 7])
+      expect((await address({ socket, ip }))?.user).toBeUndefined();
+    // The function "trust proxy" of the app can throw. The event goes out.
+    const broken = Object.defineProperty({ headers: {} }, "ip", {
+      ...{ enumerable: true, configurable: true },
+      get: () => {
+        throw new Error("trust proxy");
+      },
+    });
+    const { client, sent } = makeClient();
+    client.captureRequest(broken as RequestLike, () => client.captureMessage("x"));
+    expect((await sentEvents(client, sent))[0]).not.toHaveProperty("user");
+  });
   test("ip_address of the app wins over the address of the request", async () => {
     const own = await capture(record, { sendUserIp: true }, function (this: Mothtrap.NodeClient) {
       this.setUser({ id: 8, ip_address: "1.2.3.4" });
@@ -166,6 +221,27 @@ describe.each(NO_SCOPE ? ["wrapped"] : ["automatic", "wrapped"])(
         expect(all[name], name).toEqual(user);
         expect(all[`${name} late`], name).toEqual(user);
       }
+    });
+    test("each request has its own address", async () => {
+      const sent = start({ sendUserIp: true });
+      const url = await serve(async (req, res) => {
+        const number = req.url!.slice(1);
+        Object.assign(req, { ip: `10.0.0.${number}` });
+        await sleep(Math.random() * 10);
+        Mothtrap.captureMessage(number);
+        res.end();
+        await sleep(5);
+        Mothtrap.captureMessage(`${number} late`);
+      });
+      const names = Array.from({ length: 30 }, (_, i) => `${i}`);
+      await Promise.all(
+        names.map((name) => fetch(`${url}/${name}`).then((answer) => answer.text())),
+      );
+      await sleep(30);
+      const all = await users(sent);
+      for (const name of names)
+        for (const event of [name, `${name} late`])
+          expect(all[event], event).toEqual({ ip_address: `10.0.0.${name}` });
     });
     test("setUser(null) applies to its own request only", async () => {
       const sent = start();

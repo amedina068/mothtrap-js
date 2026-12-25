@@ -7,7 +7,7 @@ import { collectRequest, type RequestLike } from "../src/request";
 const collect = (request: Partial<RequestLike>, options = {}) =>
   collectRequest(
     { headers: {}, ...request },
-    { requestBody: "always", requestHeaders: [], sendUserIp: false, rule: keyRule(), ...options },
+    { requestBody: "always", requestHeaders: [], rule: keyRule(), ...options },
   ).request;
 
 describe("a body that is a text", () => {

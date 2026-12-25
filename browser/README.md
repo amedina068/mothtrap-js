@@ -72,7 +72,7 @@ Your code decides. Each field that you give goes out: `id`, `email`, `username`,
 
 - Passwords, tokens and other credentials become `[Filtered]`, also in nested fields. The SDK finds them by the name of the field.
 - If you give an object of a class, only its `id` goes out. Give a plain object with the fields that you choose.
-- `setUser(null)` removes the user.
+- `setUser(null)` removes the user. The event then also has no IP address.
 
 CAUTION: Do not give a full row of a database. Usually, a row in the browser is a plain object, and then each column goes out. The SDK cannot know that a column with the name `pw_digest` is a secret. Select the fields:
 
@@ -84,7 +84,7 @@ Mothtrap.setUser(row);
 Mothtrap.setUser({ id: row.id, username: row.username });
 ```
 
-The SDK itself finds no user. With `sendUserIp`, it asks the server to add the IP address of the request. An `ip_address` that you give wins.
+The SDK itself finds no user. An `ip_address` that you give wins over the address that the server adds.
 
 ## Protect the browser key
 
@@ -151,7 +151,7 @@ Mothtrap.captureMessage("Order {order} failed", "error", { params: { order: 42 }
 | `beforeBreadcrumb` | none | `(breadcrumb) => breadcrumb \| null`. Changes or drops each breadcrumb. |
 | `breadcrumbs` | all on | `false`, or `{ console, fetch, xhr, navigation, clicks, urlQuery }`. See [Breadcrumbs](#breadcrumbs). |
 | `maxBreadcrumbs` | `50` | The breadcrumbs that an event keeps. The maximum is 100. |
-| `sendUserIp` | `false` | Asks the server to add the IP address of the request to the user. |
+| `sendUserIp` | `true` | Asks the server to add the IP address of the visitor to the user. `false` sends no address. |
 | `sendUserEmail`, `sendUserName` | `false` | No effect in a browser. They are for a user that the SDK finds by itself, as in Node. |
 | `sendErrorProperties` | `false` | Sends all the own fields of an error, but no request, answer, header, body or config. |
 | `scrub` | `true` | Replaces the values of sensitive keys, such as `password` and `token`, with `[Filtered]`. |
@@ -192,6 +192,7 @@ If an event is missing, set `debug: true` and read the cause in the console. If 
 
 By default, the SDK sends the page URL and the referrer with no query string, and the `User-Agent`. It sends no user until your code calls `setUser`.
 
+- The server adds the IP address of the visitor. To turn it off, set `sendUserIp: false`.
 - Each field that you give to `setUser` goes out, except the credentials. If a field must not go out, do not give it.
 - `scrub` reads the names of the keys. It does not read text. So `console.error("Bearer abc")` sends the token in a breadcrumb. To prevent this, use `beforeBreadcrumb` or set `breadcrumbs: { console: false }`.
 - `scrubAllow` applies everywhere. Never give it the name of a credential.

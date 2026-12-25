@@ -59,7 +59,7 @@ Your code decides. Each field that you give goes out: `id`, `email`, `username`,
 
 - Passwords, tokens and other credentials become `[Filtered]`, also in nested fields. The SDK finds them by the name of the field.
 - If you give an object of a class, only its `id` goes out. Give a plain object with the fields that you choose.
-- `setUser(null)` removes the user.
+- `setUser(null)` removes the user. The event then also has no IP address.
 
 CAUTION: Do not give a full row of a database. Usually, a row in the browser is a plain object, and then each column goes out. The SDK cannot know that a column with the name `pw_digest` is a secret. Select the fields:
 

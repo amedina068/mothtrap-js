@@ -595,7 +595,7 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
   private user(scope: Scope, moved: string[]): MothtrapEvent["user"] {
     const user = BROWSER || scope.user !== undefined ? scope.user : this.foundUser?.(scope);
     // The Node SDK knows the address of the request. A browser asks the server to add it.
-    const infer = this.options.sendUserIp && (BROWSER || !this.foundUser);
+    const infer = (BROWSER || !this.foundUser) && this.sendsIp(scope);
     if (!user && !infer) return undefined;
     const out: NonNullable<MothtrapEvent["user"]> = {};
     const { data, ...others } = { ...user } as User;
@@ -621,6 +621,11 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
     for (const key of Object.keys(more ?? {})) if (!own || !(key in own)) moved.push(key);
     out.data = { ...more, ...own };
     return compact(out);
+  }
+
+  /** False after setUser(null), because the app then asked for an event with no user. */
+  protected sendsIp(scope: Scope): boolean {
+    return this.options.sendUserIp !== false && scope.user !== null;
   }
 
   // In Node, the texts also lose their secrets. The browser build has no such rules.

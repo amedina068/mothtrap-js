@@ -10,6 +10,7 @@ All notable changes to `@mothtrap/vue` are in this file. The format is based on 
 
 - CAUTION: Each field that your code gives to `setUser()` now goes out, for example `email`, `name` and `phone`. No option is necessary. Before you upgrade, read each call of `setUser()` in your code, and the changelog of `@mothtrap/browser`.
 - CAUTION: The function `user` of `instrumentInertia` decides which fields go out. If it returns `page.props.auth.user`, each field of this object now goes out, except the credentials. Return only the fields that you want, for example `{ id, username }`.
+- The events now have the IP address of the client by default. To turn it off, set `sendUserIp: false`.
 - `instrumentInertia` keeps a user with no `id`. Before, it removed this user.
 
 ### Added

@@ -149,7 +149,8 @@ const scenarios = {
   },
 
   async user_default(env) {
-    start(env);
+    // The scenario is older than the default of sendUserIp, and it does not permit the address.
+    start(env, { sendUserIp: false });
     // A record of a class is no decision about each field, so the SDK sends only its id.
     class Account {
       constructor() {

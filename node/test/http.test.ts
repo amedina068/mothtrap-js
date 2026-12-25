@@ -131,7 +131,8 @@ describe("errorHandler and requestHandler", () => {
       trace_id: "0af7651916cd43dd8448eb211c80319c",
       parent_span_id: "b7ad6b7169203331",
     });
-    expect(event!.user).toBeUndefined();
+    // The address of the connection. Any client can write X-Forwarded-For.
+    expect(event!.user).toEqual({ ip_address: "127.0.0.1" });
     // The source lines of this file hold the secrets of HEADERS. The SDK
     // scrubs the bearer token there. The request data has none of them.
     expect(JSON.stringify(event!.request)).not.toMatch(
@@ -140,8 +141,8 @@ describe("errorHandler and requestHandler", () => {
     expect(JSON.stringify(sent)).not.toContain("secret-auth-token");
   });
 
-  test("sendUserIp sends the client address and X-Forwarded-For", async () => {
-    const sent = start({ sendUserIp: true });
+  test("requestHeaders sends X-Forwarded-For, and sendUserIp: false sends no address", async () => {
+    const sent = start({ sendUserIp: false, requestHeaders: ["X-Forwarded-For"] });
     const url = await listen(
       expressLike(
         [
@@ -155,7 +156,7 @@ describe("errorHandler and requestHandler", () => {
     );
     await fetch(`${url}/`, { headers: HEADERS });
     const [event] = await events(sent);
-    expect(event!.user).toEqual({ ip_address: "127.0.0.1" });
+    expect(event).not.toHaveProperty("user");
     expect(event!.request!.headers!["X-Forwarded-For"]).toBe("203.0.113.9");
   });
 

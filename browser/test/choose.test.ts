@@ -445,9 +445,10 @@ describe("the fields of an error", () => {
 });
 
 describe("the user that the app gives", () => {
-  const user = async (value: User | null, options: Partial<Options> = {}) => {
-    const { client, sent } = makeClient(options);
-    client.setUser(value);
+  const user = async (value: User | null | "none", options: Partial<Options> = {}) => {
+    // Without the option, the server adds the address. The other tests do not look at it.
+    const { client, sent } = makeClient({ sendUserIp: false, ...options });
+    if (value !== "none") client.setUser(value);
     client.captureMessage("x");
     return (await sentEvents(client, sent))[0]?.user;
   };
@@ -468,11 +469,20 @@ describe("the user that the app gives", () => {
     }
   });
   test("ip_address of the app wins over the address that the server adds", async () => {
-    expect(await user({ id: 7, ip_address: "1.2.3.4" }, { sendUserIp: true })).toEqual({
-      ...{ id: "7", ip_address: "1.2.3.4" },
-    });
-    expect(await user({ id: 7 }, { sendUserIp: true })).toEqual({ id: "7", infer_ip: true });
-    expect(await user(null, { sendUserIp: true })).toEqual({ infer_ip: true });
+    for (const options of [{}, { sendUserIp: true }, { sendUserIp: false }])
+      expect(await user({ id: 7, ip_address: "1.2.3.4" }, options)).toEqual({
+        ...{ id: "7", ip_address: "1.2.3.4" },
+      });
+  });
+  test("the server adds the address by default, but not after setUser(null)", async () => {
+    for (const sendUserIp of [undefined, true]) {
+      const options = { sendUserIp } as Partial<Options>;
+      expect(await user({ id: 7 }, options)).toEqual({ id: "7", infer_ip: true });
+      expect(await user("none", options)).toEqual({ infer_ip: true });
+      expect(await user(null, options)).toBeUndefined();
+    }
+    expect(await user({ id: 7 }, { sendUserIp: false })).toEqual({ id: "7" });
+    expect(await user("none", { sendUserIp: false })).toBeUndefined();
   });
   // The table of all the SDKs. See core/test/keys.test.ts.
   const personal = [
@@ -606,7 +616,7 @@ describe("the new data never costs the event or the data of the app", () => {
     expect(Object.keys(event?.contexts?.shop ?? {})).toHaveLength(80);
     expect(Object.keys(event?.contexts?.cart ?? {})).toHaveLength(80);
     expect(event?.breadcrumbs).toHaveLength(1);
-    expect(event?.user).toEqual({ id: "1", data: { k1: "mine", plan: "pro" } });
+    expect(event?.user).toMatchObject({ id: "1", data: { k1: "mine", plan: "pro" } });
     expect(event?.contexts?.exception).toBeUndefined();
   });
   test("a context of the app with the name exception stays", async () => {
@@ -620,7 +630,7 @@ describe("the new data never costs the event or the data of the app", () => {
     const [event] = await sentEvents(client, sent);
     expect(event?.contexts?.exception).toEqual({ mine: "a" });
     expect(event?.extra).toBeDefined();
-    expect(event?.user).toEqual({ id: "1", data: {} });
+    expect(event?.user).toEqual({ id: "1", infer_ip: true, data: {} });
   });
   test("an event of a page that closes keeps extra and loses the new data", async () => {
     const { client, sent } = makeClient({ sendErrorProperties: true });
@@ -708,7 +718,7 @@ describe("the new data never costs the event or the data of the app", () => {
     await vi.waitFor(() => expect(sent).toHaveLength(1));
     const event = sent[0]!.batch.items[0]!.data;
     expect(event.contexts?.exception).toEqual({ code: "E1" });
-    expect(event.user).toEqual({ id: "1", data: { plan: "pro" } });
+    expect(event.user).toEqual({ id: "1", infer_ip: true, data: { plan: "pro" } });
   });
 });
 
