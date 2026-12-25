@@ -86,7 +86,7 @@ Your code decides. Each field that you give goes out: `id`, `email`, `username`,
 
 - Passwords, tokens and other credentials become `[Filtered]`, also in nested fields. The SDK finds them by the name of the field, and by the form of the value.
 - If you give an object of a class, only its `id` goes out. Give a plain object with the fields that you choose.
-- `setUser(null)` removes the user. The event then also has no IP address.
+- `setUser(null)` removes the user. The event keeps the IP address of the request.
 
 CAUTION: Do not give a full row of a database. Prisma, Drizzle, `pg`, Knex and `lean()` of Mongoose return a row as a plain object, and then each column goes out. The SDK cannot know that a column with the name `pw_digest` is a secret. Select the fields:
 
@@ -255,6 +255,18 @@ worker.process(async (job) =>
     await handle(job);
   }),
 );
+```
+
+A timer or a queue worker that starts during a request keeps the URL, the user and the IP address of this request. To start it with no request, use a snapshot from the start of your app:
+
+```js
+import { AsyncLocalStorage } from "node:async_hooks";
+
+// At the top of the file, not in a request.
+const outside = AsyncLocalStorage.snapshot();
+
+// In a request.
+outside(() => setInterval(() => Mothtrap.withScope(cleanCarts), 60_000));
 ```
 
 CAUTION: The callback API of a connection pool, for example `pool.query(sql, callback)`, can run in the scope of another request. Then an event has the data of the wrong user. Use the promise API: `await pool.query(sql)`. [Requests and scopes](https://github.com/amedina068/mothtrap-js/blob/main/docs/node-requests.md) has the other cases.

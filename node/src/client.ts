@@ -527,7 +527,7 @@ export class NodeClient extends BaseClient<NodeOptions> {
     event.request = collected.request;
     const transaction = routeName(req);
     if (transaction) event.transaction ??= cutString(transaction, 200);
-    if (this.sendsIp(scope) && collected.ip && !event.user?.ip_address) {
+    if (options.sendUserIp !== false && collected.ip && !event.user?.ip_address) {
       event.user = { ...event.user, ip_address: collected.ip };
     }
     if (collected.trace) event.trace = collected.trace;

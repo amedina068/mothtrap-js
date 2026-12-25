@@ -1,4 +1,12 @@
-import { act, Component, forwardRef, memo, version as reactVersion, useState } from "react";
+import {
+  act,
+  Component,
+  forwardRef,
+  memo,
+  version as reactVersion,
+  useEffect,
+  useState,
+} from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   addBreadcrumb,
@@ -326,4 +334,28 @@ describe("a fallback that is a component", () => {
     const messages = (await events(sent)).map((event) => event.exceptions?.[0].message);
     expect(messages).toContain("fallback failed");
   });
+});
+
+type Account = { id: number; username: string } | null;
+// The hook of the README.
+function App({ user }: { user: Account }) {
+  useEffect(() => {
+    setUser(user ? { id: user.id, username: user.username } : null);
+  }, [user]);
+  return null;
+}
+
+test("a guest, a login and a logout keep the address with the hook of the README", async () => {
+  const sent = start();
+  const { root } = await render(<App user={null} />);
+  captureMessage("guest");
+  await act(async () => root.render(<App user={{ id: 1, username: "ana" }} />));
+  captureMessage("login");
+  await act(async () => root.render(<App user={null} />));
+  captureMessage("logout");
+  expect((await events(sent)).map((event) => event.user)).toEqual([
+    { infer_ip: true },
+    { id: "1", username: "ana", infer_ip: true },
+    { infer_ip: true },
+  ]);
 });

@@ -474,15 +474,18 @@ describe("the user that the app gives", () => {
         ...{ id: "7", ip_address: "1.2.3.4" },
       });
   });
-  test("the server adds the address by default, but not after setUser(null)", async () => {
+  test("the server adds the address by default, also after setUser(null)", async () => {
     for (const sendUserIp of [undefined, true]) {
       const options = { sendUserIp } as Partial<Options>;
       expect(await user({ id: 7 }, options)).toEqual({ id: "7", infer_ip: true });
       expect(await user("none", options)).toEqual({ infer_ip: true });
-      expect(await user(null, options)).toBeUndefined();
+      expect(await user(null, options)).toEqual({ infer_ip: true });
+      const own = { id: 7, ip_address: "1.2.3.4" };
+      expect(await user(own, options)).toEqual({ id: "7", ip_address: "1.2.3.4" });
     }
     expect(await user({ id: 7 }, { sendUserIp: false })).toEqual({ id: "7" });
-    expect(await user("none", { sendUserIp: false })).toBeUndefined();
+    for (const none of ["none", null] as const)
+      expect(await user(none, { sendUserIp: false })).toBeUndefined();
   });
   // The table of all the SDKs. See core/test/keys.test.ts.
   const personal = [
@@ -529,7 +532,8 @@ describe("the user that the app gives", () => {
     client.setUser({ id: 1, ...known });
     client.setUser(null);
     client.captureMessage("x");
-    expect((await sentEvents(client, sent))[0]).not.toHaveProperty("user");
+    // The address of the app goes away too. The address of the request stays.
+    expect((await sentEvents(client, sent))[0]?.user).toEqual({ infer_ip: true });
   });
   test("a field with a wrong type stays valid, and an empty field does not go out", async () => {
     const value = { id: 0, email: null, username: 5, name: { first: "Ana" }, ip_address: "" };

@@ -57,7 +57,7 @@ CAUTION: After an uncaught exception, the state of the process is not known. Use
 
 **The text.** These rules apply to the text of an error, of a message, of a console breadcrumb and of the user:
 
-- Card numbers, tokens with a known form, and the user info of a URL become `[Filtered]`. The user info is all the text before the last `@` of `https://user:password@host`. The SDK also finds it with no `https:`, for example in `admin:PASSWORD@proxy:8080`.
+- Card numbers, tokens with a known form, and the user info of a URL become `[Filtered]`. The user info is all the text before the last `@` of `https://user:password@host`. With no `https:`, a host must follow the `@`, for example in `admin:PASSWORD@proxy:8080`. The text `queue:emails@redis` stays.
 - These rules also apply to a percent-encoded text. If it has a secret, no part of it goes out.
 - The value after a sensitive key becomes `[Filtered]`, for example in `password=x`, `{ password: 'x' }` and JSON.
 - In `password: x`, the value must have 6 or more characters with a letter and a digit. A token must have 16 or more characters.

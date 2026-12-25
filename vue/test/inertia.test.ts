@@ -13,11 +13,11 @@ afterEach(async () => {
   await close(0);
 });
 
-function start() {
+function start(sendUserIp = false) {
   const fake = fakeFetch();
   init({
     url: "https://errors.example.com",
-    sendUserIp: false,
+    sendUserIp,
     key: KEY,
     fetch: fake.fetch,
     breadcrumbs: { console: false, fetch: false, xhr: false, navigation: false, clicks: false },
@@ -64,6 +64,18 @@ describe("instrumentInertia with the Inertia router", () => {
     fire("navigate", { page: { component: "A", url: "/a", props: { auth: { user: { id: 1 } } } } });
     fire("navigate", { page: { component: "Login", url: "/login", props: { auth: {} } } });
     expect((await lastEvent(sent)).user).toBeUndefined();
+  });
+
+  test("a guest, a login and a logout keep the address", async () => {
+    const sent = start(true);
+    stop = instrumentInertia(router, { user: (page) => page.props.auth?.user ?? null });
+    const visit = async (user?: object) => {
+      fire("navigate", { page: { component: "A", url: "/a", props: { auth: { user } } } });
+      return (await lastEvent(sent)).user;
+    };
+    expect(await visit()).toEqual({ infer_ip: true });
+    expect(await visit({ id: 1 })).toEqual({ id: "1", infer_ip: true });
+    expect(await visit()).toEqual({ infer_ip: true });
   });
 
   test("each field that the function returns goes out, also with no id", async () => {

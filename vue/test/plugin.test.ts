@@ -8,6 +8,7 @@ import {
   reactive,
   ref,
   version as vueVersion,
+  watch,
 } from "vue";
 import { fakeFetch } from "../../browser/test/helpers";
 import {
@@ -302,4 +303,30 @@ test("the version constant is the version of package.json", async () => {
   const { readFileSync } = await import("node:fs");
   const pkg = JSON.parse(readFileSync(`${process.cwd()}/package.json`, "utf8"));
   expect(SDK_VERSION).toBe(pkg.version);
+});
+
+test("a guest, a login and a logout keep the address with the watch of the README", async () => {
+  const fake = fakeFetch();
+  init({
+    ...{ url: "https://errors.example.com", key: KEY, fetch: fake.fetch },
+    breadcrumbs: { console: false, fetch: false, xhr: false, navigation: false, clicks: false },
+  });
+  const auth = reactive<{ user: { id: number; username: string } | null }>({ user: null });
+  const unwatch = watch(
+    () => auth.user,
+    (user) => setUser(user ? { id: user.id, username: user.username } : null),
+    { immediate: true },
+  );
+  const seen = async () => {
+    await nextTick();
+    captureMessage("x");
+    await getClient()?.flush(1000);
+    return fake.sent.at(-1)!.batch.items.at(-1)!.data.user;
+  };
+  expect(await seen()).toEqual({ infer_ip: true });
+  auth.user = { id: 1, username: "ana" };
+  expect(await seen()).toEqual({ id: "1", username: "ana", infer_ip: true });
+  auth.user = null;
+  expect(await seen()).toEqual({ infer_ip: true });
+  unwatch();
 });

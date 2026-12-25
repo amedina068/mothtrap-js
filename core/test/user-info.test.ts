@@ -12,6 +12,17 @@ describe("the user info of a URL", () => {
     [`admin:${SECRET}@proxy:8080`, "[Filtered]@proxy:8080"],
     [`mail:${SECRET}@smtp:25`, "[Filtered]@smtp:25"],
     [`proxy=admin:${SECRET}@db.internal/x`, "proxy=[Filtered]@db.internal/x"],
+    [`admin:${SECRET}@db.example.com`, "[Filtered]@db.example.com"],
+    [`admin:${SECRET}@db.example.com.`, "[Filtered]@db.example.com."],
+    [`admin:${SECRET}@10.0.0.1/x`, "[Filtered]@10.0.0.1/x"],
+    [`admin:${SECRET}@10.0.0.1:5432`, "[Filtered]@10.0.0.1:5432"],
+    [`admin:${SECRET}@10.0.0.1.nip.io`, "[Filtered]@10.0.0.1.nip.io"],
+    [`admin:${SECRET}@[2001:db8::1]:80`, "[Filtered]@[2001:db8::1]:80"],
+    [`admin:${SECRET}@::1`, "[Filtered]@::1"],
+    [`admin:${SECRET}@localhost`, "[Filtered]@localhost"],
+    [`admin:a@${SECRET}@proxy:8080`, "[Filtered]@proxy:8080"],
+    [`admin:${SECRET}@a@db.example.com`, "[Filtered]@db.example.com"],
+    [`user@corp.com:${SECRET}@mail.corp.com`, "user@[Filtered]@mail.corp.com"],
     [`//admin:${SECRET}@proxy`, "//[Filtered]@proxy"],
     [`smtp://user@corp.com:${SECRET}@mail`, "smtp://[Filtered]@mail"],
     [`smtp://user@corp.com:a/${SECRET}@mail`, "smtp://[Filtered]@mail"],
@@ -45,6 +56,18 @@ describe("the user info of a URL", () => {
     "https://x.com/r?email=ana%40example.com&q=a%20b",
     "npm:lodash@4.17.21",
     "nginx:1.25@sha256:abcdef",
+    "user:42@node1",
+    "queue:emails@redis",
+    "workspace:utils@1.0.0",
+    "workspace:utils@1.0.0-beta.next",
+    "workspace:utils@v1.0.0:12:5",
+    "dependency:lodash@4.17.21",
+    "dependency:spring@5.3.1.RELEASE",
+    "standup:daily@10:30",
+    "//ns:item[@id=1]",
+    "//ns:item[contains(@id,1)]/@name",
+    "//ns:list/ns:item/@id",
+    "https://fonts.googleapis.com/css2?family=Inter:wght@400;700&family=Lora:ital,wght@0,400;1,700",
     "Cannot find C:\\app\\node_modules\\@scope\\x",
     "C:/app/node_modules/@scope/x",
     "file:///C:/app/@scope/x",
@@ -97,10 +120,13 @@ describe("the user info of a URL", () => {
       for (const start of ["", "a:b@", "%40"])
         for (const end of edges) {
           const text = (size: number) => start + part.repeat(size / part.length) + end;
-          const large = time(text(32_000));
-          // Linear is 8 times and quadratic is 64 times. The 20 ms are for a slow computer.
-          if (large > 20 && large > 24 * time(text(4_000)) + 20)
-            slow.push([start, part, end, large]);
+          // Linear is 8 times and quadratic is 64 times. The 20 ms are for a slow computer. A
+          // loaded computer can make one try slow, but quadratic time fails in each try.
+          const isSlow = () => {
+            const large = time(text(32_000));
+            return large > 20 && large > 24 * time(text(4_000)) + 20;
+          };
+          if ([1, 2, 3, 4, 5].every(isSlow)) slow.push([start, part, end]);
         }
     expect(slow).toEqual([]);
   }, 60_000);

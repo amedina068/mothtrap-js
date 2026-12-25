@@ -1,4 +1,5 @@
 // The user that the SDK finds on a request, and the user that the app gives.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createServer, type RequestListener, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -141,7 +142,14 @@ describe("the user that the SDK finds on the request", () => {
     ) {
       this.setUser(null);
     } as () => void);
-    expect(removed?.user).toBeUndefined();
+    expect(removed?.user).toEqual({ ip_address: "10.0.0.7" });
+    const logout = await address({ socket, user: record }, {}, function (
+      this: Mothtrap.NodeClient,
+    ) {
+      this.setUser({ id: 8, ip_address: "1.2.3.4" });
+      this.setUser(null);
+    } as () => void);
+    expect(logout?.user).toEqual({ ip_address: "10.0.0.7" });
     // Any client can write this header.
     const headers = { "x-forwarded-for": "203.0.113.66" };
     for (const sendUserIp of [true, false])
@@ -260,6 +268,38 @@ describe.each(NO_SCOPE ? ["wrapped"] : ["automatic", "wrapped"])(
         other: { id: "other" },
         out: undefined,
       });
+    });
+    test("work that starts outside of the request has no data of the request", async () => {
+      // The README has this code.
+      const outside = AsyncLocalStorage.snapshot();
+      const sent = start({ sendUserIp: true });
+      const url = await serve((_req, res) => {
+        Mothtrap.setUser({ id: "ana" });
+        setTimeout(() => Mothtrap.captureMessage("inside"), 5);
+        outside(() =>
+          setTimeout(
+            () =>
+              Mothtrap.withScope(() => {
+                Mothtrap.setTag("job", "clean");
+                Mothtrap.captureMessage("outside");
+              }),
+            5,
+          ),
+        );
+        res.end();
+      });
+      await fetch(`${url}/orders`);
+      await sleep(40);
+      await Mothtrap.flush(2000);
+      const all = sent.flatMap((request) => request.batch.items.map((item) => item.data));
+      const [inside, job] = ["inside", "outside"].map((name) =>
+        all.find((event) => event.message?.formatted === name),
+      );
+      expect(inside?.user).toEqual({ id: "ana", ip_address: "127.0.0.1" });
+      expect(inside?.request?.url).toContain("/orders");
+      expect(job?.tags).toEqual({ job: "clean" });
+      expect(job).not.toHaveProperty("user");
+      expect(job).not.toHaveProperty("request");
     });
     test("parallel jobs with withScope never mix their users", async () => {
       const sent = start();

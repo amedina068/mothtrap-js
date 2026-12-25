@@ -10,7 +10,7 @@ All notable changes to `@mothtrap/node` are in this file. The format is based on
 
 - CAUTION: Each field that your code gives to `setUser()` now goes out: `email`, `username`, `name`, `ip_address` and your own fields, for example `phone` or `first_name`. Before, the SDK removed these fields without `sendUserEmail`, `sendUserName` or `sendUserIp`. It changed a phone number, an address and a birth date to `[Filtered]`.
 - The events now have the IP address of the client by default. To turn it off, set `sendUserIp: false`.
-- `setUser(null)` gives an event with no user and no address.
+- `setUser(null)` removes your user, and the event keeps the IP address of the request.
 - `sendUserIp` does not send the header `X-Forwarded-For` any more. If you want this header, add it to `requestHeaders`.
 - Before you upgrade, read each call of `setUser()` in your code. If a field must not go to Mothtrap, do not give it.
 - Credentials in the user are still `[Filtered]`, also in nested fields. The SDK now also finds them by the form of the value, for example a card number, a known token or the password of a URL.
