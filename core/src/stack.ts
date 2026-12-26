@@ -1,4 +1,4 @@
-import { BROWSER } from "./runtime";
+import { BROWSER, runtime } from "./runtime";
 import { cleanText } from "./secrets";
 import {
   cut,
@@ -12,7 +12,7 @@ import {
   textOf,
   words,
 } from "./serialize";
-import type { ExceptionValue, Frame, Mechanism } from "./types";
+import type { DebugImage, ExceptionValue, Frame, Mechanism, MothtrapEvent } from "./types";
 
 const MAX_FRAMES = 250;
 const MAX_CHAIN = 10;
@@ -96,6 +96,35 @@ function parse(stack: string, sure?: boolean): Frame[] {
 // Parses a V8, SpiderMonkey or JavaScriptCore stack. The result is newest first.
 export function parseStack(stack: unknown): Frame[] {
   return typeof stack === "string" ? parse(stack) : [];
+}
+
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+// The file of each stack in the registry. An event parses only the new stacks.
+const fileOf = new Map<string, string>();
+
+// The debug ids of the files in the stacks (PROTOCOL.md, section 10, "debug_meta"). The code
+// that @mothtrap/vite puts into each file writes the id at the stack of that file, so the
+// first frame is the file.
+export function debugMeta(exceptions: ExceptionValue[] = []): MothtrapEvent["debug_meta"] {
+  const ids = (globalThis as { __mothtrapDebugIds?: Record<string, string> }).__mothtrapDebugIds;
+  const files = new Set(exceptions.flatMap(({ frames = [] }) => frames.map((at) => at.abs_path)));
+  files.delete(undefined);
+  const images: DebugImage[] = [];
+  for (const stack in files.size ? ids : {}) {
+    let file = fileOf.get(stack);
+    if (file === undefined) {
+      // The first line of a V8 stack is "Error".
+      file = runtime.pathOf(parseStack(stack.split("\n", 2).join("\n"))[0]?.abs_path ?? "");
+      fileOf.set(stack, file);
+    }
+    const id: unknown = ids![stack];
+    // Another script can write here. The first id of a file wins: a library in the file can
+    // have an id too.
+    if (file && typeof id === "string" && UUID.test(id) && files.delete(file))
+      images.push({ type: "sourcemap", code_file: file, debug_id: id });
+    if (!files.size || images.length > 99) break;
+  }
+  return images.length ? { images } : undefined;
 }
 
 // The code that Node writes before the name of a SyntaxError: the place, the line and the

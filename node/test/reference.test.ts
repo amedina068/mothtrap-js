@@ -48,7 +48,7 @@ describe("the reference server", () => {
     expect(requests[0].status).toBe(202);
     expect(requests[0].schema_errors).toBeUndefined();
     expect(requests[0].key_source).toBe("header");
-    expect(requests[0].headers["mothtrap-protocol"]).toBe("1.3");
+    expect(requests[0].headers["mothtrap-protocol"]).toBe("1.4");
     expect(requests[0].response.accepted).toBe(3);
     const events = await reference.control("events");
     expect(events[0].data).toMatchObject({

@@ -92,7 +92,7 @@ export class BrowserTransport extends Transport {
 
   constructor(private readonly browser: BrowserTransportOptions) {
     const { url, key, compress, fetch, ...options } = browser;
-    const endpoint = `${url.replace(/\/+$/, "")}/api/ingest/v1/batch?key=${encodeURIComponent(key)}&protocol=1.3`;
+    const endpoint = `${url.replace(/\/+$/, "")}/api/ingest/v1/batch?key=${encodeURIComponent(key)}&protocol=1.4`;
     super({
       ...options,
       endpoint,

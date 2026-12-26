@@ -30,6 +30,14 @@ export interface Mechanism {
   is_exception_group?: boolean;
 }
 
+/** Protocol 1.4: the debug id of a JavaScript file in the stack. */
+export interface DebugImage {
+  type: "sourcemap";
+  /** The `abs_path` of the frames of the file. */
+  code_file: string;
+  debug_id: string;
+}
+
 export interface ExceptionValue {
   type?: string;
   message?: string;
@@ -98,6 +106,8 @@ export interface MothtrapEvent {
   tags?: Record<string, string>;
   extra?: Record<string, unknown>;
   fingerprint?: string[];
+  /** Protocol 1.4: the debug ids that find the source maps of the event. */
+  debug_meta?: { images: DebugImage[] } | undefined;
 }
 
 /** Values for one capture. They add to the values of the scope. */

@@ -17,7 +17,7 @@ import {
   textOf,
   words,
 } from "./serialize";
-import { attempt, errorFields, titleOf, toExceptions } from "./stack";
+import { attempt, debugMeta, errorFields, titleOf, toExceptions } from "./stack";
 import { atLeast, type Transport } from "./transport";
 import type {
   BaseOptions,
@@ -114,6 +114,7 @@ const isRegExp = (value: unknown): boolean | undefined =>
 export const cutFrames = (event: MothtrapEvent, max: number): void =>
   attempt(() => {
     for (const exception of event.exceptions ?? []) exception.frames?.splice(max);
+    event.debug_meta = debugMeta(event.exceptions);
   });
 
 /**
@@ -679,6 +680,8 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
       );
       if (!event) return this.drop("beforeSend");
     }
+    // Adds the debug ids of the paths that the app sends, and cuts nothing.
+    cutFrames(event, 1 / 0);
     const id = uuid();
     // Removes what the SDK adds by itself, and keeps the data that the app set. A
     // page that closes gives a copy of the event, because the app can change its own objects.

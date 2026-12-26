@@ -167,7 +167,7 @@ Mothtrap.captureMessage("Order {order} failed", "error", { params: { order: 42 }
 | `fetch` | the global `fetch` | The function that sends the requests. |
 | `sdk` | this package | The SDK name and version. Only for packages that use this SDK. |
 
-`beforeSend` and `beforeBreadcrumb` cannot be `async`. If a hook throws, returns a promise or returns another value, the SDK drops the data and logs one line. To drop data with no line, return `null`.
+`beforeSend` and `beforeBreadcrumb` cannot be `async`. If a hook throws, returns a promise or returns another value, the SDK drops the data and logs one line. To drop data with no line, return `null`. If `beforeSend` changes the `abs_path` of a frame, the event has no debug id for that file.
 
 ## Choose what to report
 
@@ -284,6 +284,7 @@ After a refused key or origin, the SDK sends nothing more on this page. Correct 
 
 | SDK | Protocol | Oldest Mothtrap server |
 |---|---|---|
+| 0.9 | 1.4 | v0.4.0. The debug ids need v0.12.0. |
 | 0.4 to 0.8 | 1.3 | v0.4.0. The allowed origins of a key need v0.6.0. |
 | 0.3 | 1.1 | v0.4.0. The allowed origins of a key need v0.6.0. |
 | 0.2 | 1.1 | v0.4.0 |
