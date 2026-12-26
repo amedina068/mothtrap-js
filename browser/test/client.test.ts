@@ -103,13 +103,16 @@ describe("captureException", () => {
       expect(seen).toEqual([undefined, undefined, undefined]);
     });
 
-    test("beforeSend gives a new event", async () => {
+    test("beforeSend gives a frozen event", async () => {
       const { client, sent } = makeClient({
-        beforeSend: (event) => Object.freeze({ ...event, exceptions: event.exceptions }) as never,
+        beforeSend: (event) => {
+          Object.freeze(event.exceptions![0]!.frames);
+          return Object.freeze({ ...event });
+        },
       });
       client.captureException(large(3));
       const [event] = await sentEvents(client, sent);
-      expect(event!.exceptions).toHaveLength(1);
+      expect(files(event)).toEqual([app, old]);
     });
 
     test("an event that is too large loses its oldest frames", async () => {

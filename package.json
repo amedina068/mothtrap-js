@@ -2,7 +2,7 @@
   "name": "mothtrap-js",
   "private": true,
   "version": "0.8.0",
-  "description": "The npm workspaces of the Mothtrap JavaScript SDKs: @mothtrap/browser, @mothtrap/vue, @mothtrap/react and @mothtrap/node.",
+  "description": "The npm workspaces of the Mothtrap JavaScript SDKs: @mothtrap/browser, @mothtrap/vue, @mothtrap/react, @mothtrap/node and @mothtrap/vite.",
   "license": "MIT",
   "type": "module",
   "workspaces": [
@@ -10,7 +10,8 @@
     "browser",
     "vue",
     "react",
-    "node"
+    "node",
+    "vite"
   ],
   "engines": {
     "node": ">=22.12"

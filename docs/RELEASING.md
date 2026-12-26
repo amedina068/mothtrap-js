@@ -1,6 +1,6 @@
 # Releasing mothtrap-js
 
-`release.yml` publishes `@mothtrap/browser`, `@mothtrap/vue`, `@mothtrap/react` and `@mothtrap/node` to npm from a tag `vX.Y.Z` on `main`. All the packages have one version.
+`release.yml` publishes `@mothtrap/browser`, `@mothtrap/vue`, `@mothtrap/react`, `@mothtrap/node` and `@mothtrap/vite` to npm from a tag `vX.Y.Z` on `main`. All the packages have one version.
 
 CAUTION: The publish starts when the checks are green. The `npm` environment waits for no approval, and it accepts each branch and tag. Push a tag only when you want the release.
 
@@ -12,6 +12,7 @@ CAUTION: The publish starts when the checks are green. The `npm` environment wai
    - `vue/package.json`, `vue/src/version.ts`, and the dependency of `@mothtrap/vue` on `@mothtrap/browser`
    - `react/package.json`, `react/src/version.ts`, and the dependency of `@mothtrap/react` on `@mothtrap/browser`
    - `node/package.json` and `node/src/version.ts`
+   - `vite/package.json` and `vite/src/version.ts`
 3. Run `npm install` to update `package-lock.json`.
 4. In the same pull request, move the `Unreleased` entries of each changelog to a new section `## [x.y.z] - YYYY-MM-DD`.
 5. If the release starts a new `0.x` line, update the support table of each package README.
@@ -27,7 +28,7 @@ CAUTION: The publish starts when the checks are green. The `npm` environment wai
 9. Make sure that `release.yml` is green. Its jobs run in this order:
    1. `version` checks the tag and the version of each package.
    2. `ci` and `contract` run all the checks and tests.
-   3. `build` packs the four packages.
+   3. `build` packs the five packages.
    4. `publish` runs `npm publish --provenance`. It runs only when the repository variable `NPM_PUBLISH_READY` is `true`.
 10. Get the SRI hash of the browser build from npm:
 

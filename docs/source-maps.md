@@ -1,6 +1,6 @@
 # Source maps
 
-[Source maps](../browser#source-maps) in the README of `@mothtrap/browser` has the steps for Vite and the Mothtrap CLI. For a Node app, use [`--enable-source-maps`](../node#source-maps).
+For a Vite app, use the plugin [`@mothtrap/vite`](../vite#readme). [Source maps](../browser#source-maps) in the README of `@mothtrap/browser` has the steps for the Mothtrap CLI. For a Node app that Vite does not build, use [`--enable-source-maps`](../node#source-maps).
 
 The server applies a map only to the events that come after the upload.
 

@@ -26,6 +26,8 @@ The packages are npm workspaces with one version. The private workspace `core` h
 
 The `browser`, `vue` and `react` drivers of the contract suite need Chromium. Run `npx playwright install chromium`, or set `PW_EXECUTABLE_PATH` to a local Chromium or Chrome.
 
+The tests of `@mothtrap/vite` make real builds with Vite 5, 6, 7 and 8, and send the maps to a server on this computer.
+
 The tests of `@mothtrap/react` run on React 19 and React 18. React 18 is a devDependency of the root package.
 
 [RELEASING.md](RELEASING.md) has the release steps.
