@@ -30,7 +30,7 @@ CAUTION: The publish starts when the checks are green. The `npm` environment wai
    1. `version` checks the tag and the version of each package.
    2. `ci` and `contract` run all the checks and tests.
    3. `build` packs the five packages.
-   4. `publish` runs `npm publish --provenance`. It runs only when the repository variable `NPM_PUBLISH_READY` is `true`.
+   4. `publish` runs `npm publish --provenance`. It runs only when the repository variable `NPM_PUBLISH_READY` is `true`. If the release has a new package, this job fails. Do the steps of [The first publish of a new package](#the-first-publish-of-a-new-package).
 10. Get the SRI hash of the browser build from npm:
 
     ```sh
@@ -49,12 +49,38 @@ A version with a suffix, for example `v0.8.0-beta.1`, gets the npm dist-tag `nex
 
 ## The npm setup
 
-This setup is complete. The repo has no npm token: the publish job gets a short-lived token through OIDC. To add a package, or to repair the setup, use these values:
+The repo has no npm token: the publish job gets a short-lived token through OIDC. To add a package, or to repair the setup, use these values:
 
 - Trusted publisher of each package on npm: GitHub Actions, user `amedina068`, repository `mothtrap-js`, workflow `release.yml`, environment `npm`.
 - Repository variable `NPM_PUBLISH_READY`: `true`. With another value, a tag runs the checks and publishes nothing.
 
-If npm does not accept a trusted publisher for a new package, publish its first version by hand from the tarball of a release run. Then add the trusted publisher.
+### The first publish of a new package
+
+npm does not accept a trusted publisher for a package that does not exist. Thus the `publish` job cannot publish the first version, and npm answers `404`. An owner of the npm scope `@mothtrap` publishes this version by hand.
+
+Before the release, make sure that the new package is the last one in the `publish` job. The job stops at the first error, so the packages after it do not go to npm.
+
+1. Wait until the `publish` job fails at the new package. Make sure that the other packages are on npm.
+2. Download the tarballs of the release run. GitHub keeps them for 7 days.
+
+   ```sh
+   gh run download <run-id> --repo amedina068/mothtrap-js --name npm-packages --dir packages
+   ```
+
+3. Log in to npm and publish the tarball of the new package. The path must start with `./`.
+
+   ```sh
+   npm login
+   npm publish ./packages/mothtrap-<package>-X.Y.Z.tgz --access public
+   ```
+
+4. On npm, open the settings of the package and add the trusted publisher with the values above.
+
+If the version has a suffix, add `--tag next` to `npm publish`.
+
+The `publish` job of this release stays red, which is expected. The version that you publish by hand has no provenance. The next release publishes the package through the job.
+
+### Protections
 
 These protections are possible in the GitHub repo settings, and they are off today:
 
