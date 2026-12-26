@@ -28,6 +28,8 @@ export default function mothtrap(options: MothtrapOptions = {}): Plugin[] {
   let written: Map<string, MapFile> | undefined;
   /** The output folders, and if the maps in them are ours. */
   const folders = new Map<string, boolean>();
+  /** The paths of the files that Vite wrote. */
+  const built = new Set<string>();
   let start = 0;
   /** The tokens that the app can put into its files by mistake. */
   const secrets = new Set<string>();
@@ -84,6 +86,7 @@ export default function mothtrap(options: MothtrapOptions = {}): Plugin[] {
         async handler(user, { mode }) {
           settings = problem = undefined;
           folders.clear();
+          built.clear();
           start = Date.now();
           try {
             settings = await readSettings(user, mode);
@@ -110,7 +113,10 @@ export default function mothtrap(options: MothtrapOptions = {}): Plugin[] {
           const found = takeMaps(bundle, remove);
           maps = settings ? found : [];
           const folder = output.dir ?? (output.file && dirname(output.file));
-          if (folder) folders.set(resolve(folder), remove);
+          if (folder) {
+            folders.set(resolve(folder), remove);
+            for (const name of Object.keys(bundle)) built.add(resolve(folder, name));
+          }
           for (const file of Object.values(bundle))
             if (file.type === "asset" && typeof file.source === "string") {
               const source = hide(file.source);
@@ -137,19 +143,27 @@ export default function mothtrap(options: MothtrapOptions = {}): Plugin[] {
           let removed = 0;
           // One output folder can be in another one.
           const left = new Set<string>();
+          const others = new Set<string>();
           for (const [folder, remove] of folders) {
             if (!remove) continue;
-            const result = removeMaps(folder, { since: start, publicDir, skip });
+            const result = removeMaps(folder, { since: start, publicDir, skip, built });
             removed += result.removed;
             for (const file of result.left) left.add(relative(root, file));
+            for (const file of result.others) others.add(relative(root, file));
           }
           if (removed)
             config?.logger.info(
               `[mothtrap] Removed ${removed} source ${removed === 1 ? "map" : "maps"} that another plugin put in the output.`,
             );
+          if (others.size)
+            config?.logger.info(
+              others.size === 1
+                ? `[mothtrap] 1 source map of another tool is still in the output: ${firstOf(others)}. If it shows your source, delete it before you deploy.`
+                : `[mothtrap] ${others.size} source maps of other tools are still in the output, for example ${firstOf(others)}. If they show your source, delete them before you deploy.`,
+            );
           if (left.size)
             warn(
-              `These source maps are still in the output: ${[...left].join(", ")}. Delete them before you deploy, because they show your source.`,
+              `These source maps are still in the output (${left.size}): ${firstOf(left)}. Delete them before you deploy, because they show your source.`,
             );
           await send([...files]);
         },
@@ -245,6 +259,8 @@ function takeMaps(bundle: Rollup.OutputBundle, remove: boolean): MapFile[] {
         delete bundle[name];
   return maps;
 }
+
+const firstOf = (names: Set<string>): string => [...names].slice(0, 3).join(", ");
 
 const textOf = (source: string | Uint8Array): string =>
   typeof source === "string" ? source : Buffer.from(source).toString("utf8");

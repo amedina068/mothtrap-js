@@ -83,14 +83,7 @@ export interface Build {
 }
 
 /** The files of the tests that are not the maps of the build. */
-const KEPT = [
-  "vendor.js.map",
-  "level.map",
-  "old.js.map",
-  "copied.js.map",
-  "copied-same-path.js.map",
-  "locked/open.js.map",
-];
+const KEPT = ["vendor.js.map", "level.map", "old.js.map", "locked/open.js.map"];
 
 /** Builds the app one time, as `vite build` does. */
 export async function build(
@@ -135,7 +128,11 @@ export async function build(
     const maps = Object.entries(files).filter(
       ([name, content]) => name.endsWith(".map") || content.includes("sourcesContent"),
     );
-    expect(maps.map(([name]) => name).filter((name) => !KEPT.includes(name))).toEqual([]);
+    expect(
+      maps
+        .map(([name]) => name)
+        .filter((name) => !KEPT.includes(name) && !name.startsWith("copied")),
+    ).toEqual([]);
   }
   return {
     files,

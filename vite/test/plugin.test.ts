@@ -168,11 +168,36 @@ export const openCart = () => [new Worker(), new Shared()];
       "old.js.map",
       "vendor.js.map",
     ]);
-    expect(lines[0]).toBe(
+    expect(lines.slice(0, 2)).toEqual([
       "info: [mothtrap] Removed 5 source maps that another plugin put in the output.",
-    );
+      "info: [mothtrap] 2 source maps of other tools are still in the output, for example dist/copied-same-path.js.map, dist/copied.js.map. If they show your source, delete them before you deploy.",
+    ]);
     const names = server.uploads().flatMap(({ files }) => files.map(({ name }) => name));
     for (const name of names) expect(files).toHaveProperty([`assets/${name.slice(0, -4)}`]);
+  });
+
+  test("no map stays in silence when a tool changes a file after the build", async () => {
+    const root = makeApp();
+    const map = (source: string) =>
+      JSON.stringify({ version: 3, sources: [source], sourcesContent: ["old"], mappings: "" });
+    const other: Plugin = {
+      name: "minifier",
+      closeBundle() {
+        writeFileSync(join(root, "dist/shop.js"), "new");
+        writeFileSync(join(root, "dist/shop.js.map"), map("shop.js"));
+        for (const name of ["a", "b", "c", "d"])
+          writeFileSync(join(root, `dist/copied-${name}.js.map`), map(`${name}.ts`));
+      },
+    };
+    const { files, lines } = await build(vite, root, {
+      plugins: [other],
+      build: { rollupOptions: { output: { entryFileNames: "shop.js" } } },
+    });
+    expect(files).not.toHaveProperty(["shop.js.map"]);
+    expect(lines.slice(0, 2)).toEqual([
+      "info: [mothtrap] Removed 1 source map that another plugin put in the output.",
+      "info: [mothtrap] 4 source maps of other tools are still in the output, for example dist/copied-a.js.map, dist/copied-b.js.map, dist/copied-c.js.map. If they show your source, delete them before you deploy.",
+    ]);
   });
 
   // An administrator can read and delete all the files.
@@ -200,7 +225,7 @@ export const openCart = () => [new Worker(), new Shared()];
       }).finally(open);
       expect(lines).toEqual([
         "info: [mothtrap] Removed 1 source map that another plugin put in the output.",
-        "warn: [mothtrap] These source maps are still in the output: dist/locked/open.js.map. Delete them before you deploy, because they show your source.",
+        "warn: [mothtrap] These source maps are still in the output (1): dist/locked/open.js.map. Delete them before you deploy, because they show your source.",
         `info: [mothtrap] The source maps are on ${server.url} (3 new, 0 unchanged).`,
       ]);
     },
