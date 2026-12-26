@@ -10,9 +10,14 @@ const PLACEHOLDER = "6d6f7468-7472-4170-8000-000000000000";
  */
 export const STATEMENT: string = `try{(e=>{let t=new e.Error().stack;t&&((e.__mothtrapDebugIds=e.__mothtrapDebugIds||{})[t]="${PLACEHOLDER}")})(globalThis)}catch(e){}`;
 
-/** The comment at the end of a file, before the comment with the name of the map. */
-const COMMENT =
-  /\n\/\/# debugId=([0-9a-f-]{36})[^\S\n]*(?=\s*(?:\n\/\/# sourceMappingURL=[^\n]*)?\s*$)/i;
+/** The place of the id in the statement, also after a minifier. The app has no code before it. */
+const STATEMENT_ID = new RegExp(`(__mothtrapDebugIds[^"'\`]{0,80}=\\s*(["'\`]))${PLACEHOLDER}\\2`);
+
+// The comments at the end of a file. A quote or a backtick means that the text is in a string of
+// the app, and the plugin changes nothing in the code of the app.
+const MAP_COMMENT = /\n\/\/# sourceMappingURL=[^\s'"`*]+\s*$/;
+const ID_COMMENT =
+  /\n\/\/# debugId=([0-9a-f-]{36})[^\S\n]*(?=\s*(?:\n\/\/# sourceMappingURL=[^\s'"`*]+)?\s*$)/i;
 
 /** A UUID of version 5: the same file name and the same code always give the same id. */
 export function debugIdOf(file: string, code: string): string {
@@ -24,16 +29,18 @@ export function debugIdOf(file: string, code: string): string {
 
 /** The code with its id, and with the comment of the debug id proposal for ECMA-426. */
 export function withDebugId(file: string, code: string): string {
-  if (!code.includes(PLACEHOLDER)) return code;
+  if (!STATEMENT_ID.test(code)) return code;
   const id = debugIdOf(file, code);
-  const body = code.replaceAll(PLACEHOLDER, id).replace(COMMENT, "").trimEnd();
-  const at = body.lastIndexOf("\n//# sourceMappingURL=");
-  return at < 0
-    ? `${body}\n//# debugId=${id}\n`
-    : `${body.slice(0, at)}\n//# debugId=${id}${body.slice(at)}\n`;
+  const body = code
+    .replace(STATEMENT_ID, (_, start, quote) => start + id + quote)
+    .replace(ID_COMMENT, "");
+  const comment = `//# debugId=${id}`;
+  const at = body.search(MAP_COMMENT);
+  if (at >= 0) return `${body.slice(0, at)}\n${comment}${body.slice(at)}`;
+  return `${body}${body.endsWith("\n") ? "" : "\n"}${comment}\n`;
 }
 
 /** The debug id in the comment of a file. */
 export function readDebugId(code: string): string | undefined {
-  return COMMENT.exec(code.slice(-4096))?.[1];
+  return ID_COMMENT.exec(code.slice(-4096))?.[1];
 }

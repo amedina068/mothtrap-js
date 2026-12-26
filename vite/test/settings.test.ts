@@ -82,6 +82,30 @@ test("the token of the login goes only to the server of the login", () => {
   expect(() => find({})).toThrow(text);
 });
 
+test("a token of the env does not go to a URL that only the project file has", () => {
+  const env = { MOTHTRAP_TOKEN: "7|env-token" };
+  projectFile('{"url": "https://file.example.com", "project": "shop"}');
+  const alone =
+    ".mothtrap.json has the URL https://file.example.com, and you have no login for it. To send your token there, set MOTHTRAP_URL=https://file.example.com.";
+  expect(() => find({}, env)).toThrow(alone);
+  expect(() => find({ token: "7|env-token" })).toThrow(alone);
+  expect(() => find({}, env, { CI: "true" })).toThrow(
+    "Set MOTHTRAP_URL and MOTHTRAP_TOKEN in the env of this build.",
+  );
+
+  login('url = "https://login.example.com"\ntoken = "7|login"\n');
+  expect(() => find({}, env)).toThrow(
+    ".mothtrap.json has the URL https://file.example.com, and your login is for https://login.example.com. To send your token there, set MOTHTRAP_URL=https://file.example.com.",
+  );
+
+  // The person trusts the server of the login, and the URL of the env.
+  login('url = "https://file.example.com/"\ntoken = "7|login"\n');
+  expect(find({}, env)).toMatchObject({ url: "https://file.example.com", token: "7|env-token" });
+  login('url = "https://login.example.com"\ntoken = "7|login"\n');
+  const both = { ...env, MOTHTRAP_URL: "https://file.example.com" };
+  expect(find({}, both)).toMatchObject({ url: "https://file.example.com", token: "7|env-token" });
+});
+
 test("never uses a token of the project file", () => {
   projectFile('{"url": "https://errors.example.com", "token": "7|shared", "project": "shop"}');
   expect(() => find({})).toThrow(

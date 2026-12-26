@@ -11,11 +11,12 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { originalPositionFor, TraceMap } from "@jridgewell/trace-mapping";
 import * as vite8 from "vite";
 import * as vite5 from "vite5";
 import * as vite6 from "vite6";
 import * as vite7 from "vite7";
-import { afterAll } from "vitest";
+import { afterAll, expect } from "vitest";
 import mothtrap, { type MothtrapOptions } from "../src/index";
 
 const fixture = join(dirname(fileURLToPath(import.meta.url)), "app");
@@ -63,6 +64,16 @@ export function filesOf(folder: string): Record<string, string> {
   return out;
 }
 
+/** The original place of a text of a minified file. */
+export function placeOf(code: string, text: string, map: any) {
+  const before = code.slice(0, code.indexOf(text)).split("\n");
+  const { source, line } = originalPositionFor(new TraceMap(map), {
+    line: before.length,
+    column: before.at(-1)!.length,
+  });
+  return `${source?.replace(/^(\.\.\/)+/, "")}:${line}`;
+}
+
 export interface Build {
   files: Record<string, string>;
   /** The lines that the plugin printed, with their level. */
@@ -70,6 +81,9 @@ export interface Build {
   /** All the output of the build. */
   output: string;
 }
+
+/** The files of the tests that are not the maps of the build. */
+const KEPT = ["vendor.js.map", "level.map", "old.js.map"];
 
 /** Builds the app one time, as `vite build` does. */
 export async function build(
@@ -104,9 +118,16 @@ export async function build(
     ...config,
     plugins: Array.isArray(plugins) ? [...own, ...plugins] : own,
   });
-  const out = join(root, config.build?.outDir ?? "dist");
+  const files = filesOf(join(root, config.build?.outDir ?? "dist"));
+  // Without build.sourcemap, no source of the app goes to the output.
+  if (own.length && config.build?.sourcemap === undefined) {
+    const maps = Object.entries(files).filter(
+      ([name, content]) => name.endsWith(".map") || content.includes("sourcesContent"),
+    );
+    expect(maps.map(([name]) => name).filter((name) => !KEPT.includes(name))).toEqual([]);
+  }
   return {
-    files: filesOf(out),
+    files,
     lines: all.filter((line) => line.includes("[mothtrap]")),
     output: all.join("\n"),
   };

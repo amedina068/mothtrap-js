@@ -44,7 +44,7 @@ export class FakeServer {
   version = "0.12.0";
   token = "7|abcdefghijklmnopqrstuvwxyz";
   /** Replaces the answer of a request. */
-  reply: (method: string, path: string) => Reply | "hang" = () => undefined;
+  reply: (method: string, path: string, body: Buffer) => Reply | "hang" = () => undefined;
   private server!: Server;
 
   async listen(): Promise<this> {
@@ -64,7 +64,7 @@ export class FakeServer {
         body: Buffer.concat(chunks),
       };
       this.requests.push(entry);
-      const own = this.reply(entry.method, path);
+      const own = this.reply(entry.method, path, entry.body);
       if (own === "hang") return;
       const { status, body, headers } = own ?? this.answer(entry);
       response.writeHead(status, { "content-type": "application/json", ...headers });

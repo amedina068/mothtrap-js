@@ -1,8 +1,9 @@
 // The Mothtrap plugin for Vite. It puts a debug id into each JavaScript file and into its source
 // map, and uploads the maps. The SDK sends the ids of the files in a stack, so the server finds
 // the maps with no release.
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import type { Plugin, ResolvedConfig, Rollup, UserConfig } from "vite";
+import { isSourceMap, removeMaps } from "./clean";
 import { readDebugId, STATEMENT, withDebugId } from "./debug-id";
 import { findSettings, type MothtrapOptions, Problem, type Settings } from "./settings";
 import { type MapFile, upload } from "./upload";
@@ -25,6 +26,9 @@ export default function mothtrap(options: MothtrapOptions = {}): Plugin[] {
   /** The maps of the output that Vite writes now, and the maps on the disk. */
   let maps: MapFile[] = [];
   let written: Map<string, MapFile> | undefined;
+  /** The output folders, and if the maps in them are ours. */
+  const folders = new Map<string, boolean>();
+  let start = 0;
   /** The tokens that the app can put into its files by mistake. */
   const secrets = new Set<string>();
   let leaked = false;
@@ -57,12 +61,14 @@ export default function mothtrap(options: MothtrapOptions = {}): Plugin[] {
     // After the minifier, and before a plugin that makes a hash of the files.
     generateBundle: {
       order: "pre",
-      handler(_, bundle) {
-        for (const chunk of Object.values(bundle))
-          if (chunk.type === "chunk") {
-            const code = withDebugId(chunk.fileName, hide(chunk.code));
-            if (code !== chunk.code) chunk.code = code;
-          }
+      handler(output, bundle) {
+        for (const chunk of Object.values(bundle)) {
+          if (chunk.type !== "chunk") continue;
+          const code = withDebugId(chunk.fileName, hide(chunk.code));
+          if (code === chunk.code) continue;
+          chunk.code = code;
+          if (output.sourcemap !== "inline" && !code.startsWith("#!")) moveDown(chunk, bundle);
+        }
       },
     },
   });
@@ -77,6 +83,8 @@ export default function mothtrap(options: MothtrapOptions = {}): Plugin[] {
         order: "post",
         async handler(user, { mode }) {
           settings = problem = undefined;
+          folders.clear();
+          start = Date.now();
           try {
             settings = await readSettings(user, mode);
           } catch (error) {
@@ -98,8 +106,11 @@ export default function mothtrap(options: MothtrapOptions = {}): Plugin[] {
         order: "post",
         handler(output, bundle) {
           // An environment of the app can set its own build.sourcemap.
-          const found = takeMaps(bundle, ours && output.sourcemap === "hidden");
+          const remove = ours && output.sourcemap === "hidden";
+          const found = takeMaps(bundle, remove);
           maps = settings ? found : [];
+          const folder = output.dir ?? (output.file && dirname(output.file));
+          if (folder) folders.set(resolve(folder), remove);
           for (const file of Object.values(bundle))
             if (file.type === "asset" && typeof file.source === "string") {
               const source = hide(file.source);
@@ -113,11 +124,20 @@ export default function mothtrap(options: MothtrapOptions = {}): Plugin[] {
         for (const map of maps) written.set(map.debugId, map);
         maps = [];
       },
-      // Vite also calls it after an error. Then there is no output.
-      async closeBundle() {
-        const files = written?.values();
-        written = undefined;
-        if (files) await send([...files]);
+      // After the other plugins. Vite also calls it after an error. Then there is no output.
+      closeBundle: {
+        order: "post",
+        sequential: true,
+        async handler() {
+          const files = written?.values();
+          written = undefined;
+          if (!files) return;
+          const skip = new Set([...folders].filter(([, remove]) => !remove).map(([path]) => path));
+          for (const [folder, remove] of folders)
+            if (remove && !skip.has(folder))
+              removeMaps(folder, { since: start, publicDir: config?.publicDir ?? "", skip });
+          await send([...files]);
+        },
       },
     },
   ];
@@ -147,7 +167,9 @@ export default function mothtrap(options: MothtrapOptions = {}): Plugin[] {
           throw new Problem(`build.sourcemap is ${value}. Remove it from the config of Vite.`);
         return;
       }
-      const { sent, known } = await upload(files, prefix, settings);
+      const { sent, known, refused, reason } = await upload(files, prefix, settings);
+      if (refused)
+        return warn(`${refused} of ${files.length} source maps are not on Mothtrap. ${reason}`);
       config?.logger.info(
         `[mothtrap] The source maps are on ${settings.url} (${sent} new, ${known} unchanged).`,
       );
@@ -164,6 +186,18 @@ export default function mothtrap(options: MothtrapOptions = {}): Plugin[] {
     if (base.startsWith("//")) return `https:${base}${folder}`;
     return `~/${base.replace(/^\.?\/*/, "")}${folder}`;
   }
+}
+
+/**
+ * Puts an empty line before the code. Do not remove it: some tools add text to the first line of a
+ * file after the build, and without this line they move the code away from the map on the server.
+ */
+function moveDown(chunk: Rollup.OutputChunk, bundle: Rollup.OutputBundle): void {
+  chunk.code = `\n${chunk.code}`;
+  if (chunk.map) chunk.map.mappings = `;${chunk.map.mappings}`;
+  const asset = bundle[chunk.sourcemapFileName ?? `${chunk.fileName}.map`];
+  if (asset?.type === "asset")
+    asset.source = textOf(asset.source).replace('"mappings":"', '"mappings":";');
 }
 
 /** The maps of the bundle with their debug ids. With `remove`, they do not go to the disk. */
@@ -189,6 +223,11 @@ function takeMaps(bundle: Rollup.OutputBundle, remove: boolean): MapFile[] {
     }
     if (remove) delete bundle[name];
   }
+  // For example the map of an inline worker, which has no file.
+  if (remove)
+    for (const [name, file] of Object.entries(bundle))
+      if (file.type === "asset" && isSourceMap(name, () => textOf(file.source)))
+        delete bundle[name];
   return maps;
 }
 

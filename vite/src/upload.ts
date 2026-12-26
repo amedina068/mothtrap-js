@@ -16,6 +16,10 @@ export interface Uploaded {
   sent: number;
   /** The maps that the server had before this build. */
   known: number;
+  /** The maps that did not go. The others are on the server. */
+  refused?: number;
+  /** The first of these maps, and what to do. */
+  reason?: string;
 }
 
 /** The limits of one build, in milliseconds. */
@@ -32,7 +36,8 @@ export const LIMITS: Limits = { first: 5_000, idle: 30_000, total: 300_000 };
 
 /** The limits of the server for one request. */
 const MAX_FILES = 20;
-const MAX_BYTES = 48 * 1024 * 1024;
+const MAX_MIB = 48;
+const MAX_BYTES = MAX_MIB * 1024 * 1024;
 const MAX_IDS = 1000;
 /** No answer of the API is larger. */
 const MAX_ANSWER = 4 * 1024 * 1024;
@@ -50,7 +55,10 @@ interface Form {
   parts: Buffer[];
 }
 
-/** Sends the maps that the server does not have. Throws a `Problem` with the reason. */
+/**
+ * Sends the maps that the server does not have. A map that the server refuses does not stop the
+ * others. All the other errors stop the upload, and throw a `Problem` with the reason.
+ */
 export async function upload(
   maps: MapFile[],
   prefix: (folder: string) => string,
@@ -70,17 +78,33 @@ export async function upload(
   const missing = await api.missing(path, project, maps);
   const wanted = maps.filter((map) => missing.has(map.debugId));
   let sent = 0;
+  let refused = 0;
+  let reason: string | undefined;
+  const refuse = ({ file }: MapFile, why: string) => {
+    refused++;
+    reason ??= `The first one is ${file}.map. ${why}`;
+  };
+  const sendGroup = async (folder: string, group: MapFile[]): Promise<void> => {
+    const answer = await api.send("POST", `${path}/source-maps`, form(prefix(folder), group));
+    if (answer.status === 201) sent += group.length;
+    else if (answer.status !== 413 && answer.status !== 422) throw api.problem(answer);
+    else if (group.length === 1) refuse(group[0]!, api.problem(answer).message);
+    // One bad map is enough to refuse the group.
+    else for (const map of group) await sendGroup(folder, [map]);
+  };
   try {
-    for (const [folder, group] of groups(wanted)) {
-      const answer = await api.send("POST", `${path}/source-maps`, form(prefix(folder), group));
-      if (answer.status !== 201) throw api.problem(answer);
-      sent += group.length;
-    }
+    const small = wanted.filter((map) => {
+      if (map.content.length <= MAX_BYTES) return true;
+      refuse(map, `It is larger than ${MAX_MIB} MiB.`);
+      return false;
+    });
+    for (const [folder, group] of groups(small)) await sendGroup(folder, group);
   } catch (error) {
     if (!sent || !(error instanceof Problem)) throw error;
     throw new Problem(`${error.message} ${sent} of ${wanted.length} maps are on the server.`);
   }
-  return { sent, known: maps.length - wanted.length };
+  const known = maps.length - wanted.length;
+  return reason ? { sent, known, refused, reason } : { sent, known };
 }
 
 class Api {
@@ -151,14 +175,14 @@ class Api {
       );
     if (status === 413)
       return new Problem(
-        "The proxy of the Mothtrap server refused the size of the upload. Set its body limit to 50 MiB.",
+        "The proxy of the Mothtrap server refused its size. Set the body limit of the proxy to 50 MiB.",
       );
     if (status >= 300 && status < 400)
       return new Problem(
         `${url} sends to another address${headers.location ? ` (${headers.location.slice(0, 200)})` : ""}. Set MOTHTRAP_URL to the final address.`,
       );
-    if (status === 409 || status === 422)
-      return new Problem(`The Mothtrap server refused the maps: ${reason ?? `HTTP ${status}`}`);
+    if ((status === 409 || status === 422) && reason)
+      return new Problem(`The answer of the Mothtrap server: ${reason}`);
     return new Problem(`${url} answered HTTP ${status}. ${AGAIN}`);
   }
 

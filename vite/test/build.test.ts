@@ -1,6 +1,5 @@
-import { originalPositionFor, TraceMap } from "@jridgewell/trace-mapping";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { build, change, makeApp, VERSIONS } from "./app";
+import { build, change, makeApp, placeOf, VERSIONS } from "./app";
 import { FakeServer } from "./server";
 
 let server: FakeServer;
@@ -16,16 +15,6 @@ function login() {
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-
-/** The original place of a text of a minified file. */
-function placeOf(code: string, text: string, map: any) {
-  const before = code.slice(0, code.indexOf(text)).split("\n");
-  const { source, line } = originalPositionFor(new TraceMap(map), {
-    line: before.length,
-    column: before.at(-1)!.length,
-  });
-  return `${source?.replace(/^(\.\.\/)+/, "")}:${line}`;
-}
 
 describe.each(VERSIONS)("Vite %s", (_, vite) => {
   test("uploads the map of each file with its debug id, and writes no map", async () => {
@@ -43,6 +32,8 @@ describe.each(VERSIONS)("Vite %s", (_, vite) => {
     for (const { name, map } of upload!.files) {
       const code = files[`assets/${name.slice(0, -4)}`]!;
       expect(map.debugId).toMatch(UUID);
+      // A tool can add text to the first line after the build. Then the map stays correct.
+      expect(code.startsWith("\n")).toBe(true);
       // The statement at the start and the comment at the end.
       expect(code.split(map.debugId)).toHaveLength(3);
       expect(code.trimEnd().split("\n").at(-1)).toBe(`//# debugId=${map.debugId}`);
@@ -95,6 +86,49 @@ describe.each(VERSIONS)("Vite %s", (_, vite) => {
     // The two other files have the new name of the worker, or of the entry.
     expect(last!.files).toHaveLength(3);
   });
+
+  test.each([{ minify: false }, { minify: undefined }, { minify: undefined, sourcemap: true }])(
+    "changes nothing in the code of the app: %o",
+    async (config) => {
+      // Each text that the plugin looks for is also in the strings of this app.
+      const root = makeApp({
+        "src/texts.js": `globalThis.texts = [
+  "a\\n//# sourceMappingURL=" + globalThis.name,
+  "b\\n//# sourceMappingURL=app.js.map",
+  "c\\n//# debugId=6d6f7468-7472-4170-8000-000000000001\\n//# sourceMappingURL=app.js.map",
+  "6d6f7468-7472-4170-8000-000000000000",
+  '__mothtrapDebugIds[t]="6d6f7468-7472-4170-8000-000000000000"',
+];
+globalThis.last =
+  "d\\n//# debugId=6d6f7468-7472-4170-8000-000000000002\\n//# sourceMappingURL=app.js.map";
+`,
+      });
+      const options = {
+        build: {
+          ...config,
+          modulePreload: false,
+          rollupOptions: {
+            input: `${root}/src/texts.js`,
+            output: { entryFileNames: "[name].js" },
+          },
+        },
+      } as const;
+      login();
+      const plain = (await build(vite, root, { ...options, plugins: false })).files["texts.js"]!;
+      const code = (await build(vite, root, options)).files["texts.js"]!;
+      const { map } = server.uploads()[0]!.files[0]!;
+      expect(code).toMatch(new RegExp(`__mothtrapDebugIds[^;]+["\`]${map.debugId}["\`]`));
+      const rest = code
+        .replace(/^\n/, "")
+        .replace(/try ?\{[\s\S]*?__mothtrapDebugIds[\s\S]*?catch ?(\(\w+\))? ?\{\s*\};?\s*/, "")
+        .replace(
+          new RegExp(`//# debugId=${map.debugId}\\n(?=(//# sourceMappingURL=texts.js.map\\n?)?$)`),
+          "",
+        );
+      // The comment can add a line break at the end of the file.
+      expect(rest.replace(/\n$/, "")).toBe(plain.replace(/\n$/, ""));
+    },
+  );
 
   test("keeps the maps of an app that sets build.sourcemap", async () => {
     login();

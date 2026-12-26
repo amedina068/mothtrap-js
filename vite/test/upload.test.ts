@@ -122,12 +122,6 @@ test("a bad token, an unknown project and an old server have different texts", a
 
 test.each([
   [403, { message: "This token needs releases:write." }, "It needs the ability releases:write"],
-  [413, "<html>", "Set its body limit to 50 MiB."],
-  [
-    422,
-    { message: "Bad", errors: { "files.0": ["The map is not valid."] } },
-    "The map is not valid.",
-  ],
   [500, "", "answered HTTP 500. To upload the maps, run the build again."],
 ])("gives the reason of HTTP %i", async (status, body, text) => {
   server.reply = (_, path) => (path.endsWith("/source-maps") ? { status, body } : undefined);
@@ -138,6 +132,58 @@ test("tells how many maps are on the server when a later request fails", async (
   let count = 0;
   server.reply = (_, path) =>
     path.endsWith("/source-maps") && ++count === 2 ? { status: 503 } : undefined;
+  await expect(send(maps(45))).rejects.toThrow("20 of 45 maps are on the server.");
+  expect(count).toBe(2);
+});
+
+/** The answer of a server that refuses each request with one of these maps. */
+const refuse =
+  (status: number, ...bad: number[]) =>
+  (_: string, path: string, body: Buffer) =>
+    path.endsWith("/source-maps") && bad.some((at) => body.includes(`file-${at}.js.map`))
+      ? { status, body: { errors: { "files.0": ["The map is not valid."] } } }
+      : undefined;
+
+test("one map that the server refuses does not stop the others", async () => {
+  server.reply = refuse(422, 3, 30);
+  expect(await send(maps(45))).toEqual({
+    sent: 43,
+    known: 0,
+    refused: 2,
+    reason:
+      "The first one is build/assets/file-3.js.map. The answer of the Mothtrap server: The map is not valid.",
+  });
+  // Two groups with a bad map, their 40 maps, and the last group.
+  expect(server.uploads()).toHaveLength(43);
+
+  server.reply = refuse(413, 1);
+  server.stored.clear();
+  expect(await send(maps(3))).toMatchObject({
+    sent: 2,
+    refused: 1,
+    reason:
+      "The first one is build/assets/file-1.js.map. The proxy of the Mothtrap server refused its size. Set the body limit of the proxy to 50 MiB.",
+  });
+});
+
+test("a map that is too large does not go", async () => {
+  const [large, small] = maps(2) as [MapFile, MapFile];
+  large.content = Buffer.alloc(48 * 1024 * 1024 + 1, " ");
+  expect(await send([large, small])).toEqual({
+    sent: 1,
+    known: 0,
+    refused: 1,
+    reason: "The first one is build/assets/file-0.js.map. It is larger than 48 MiB.",
+  });
+  expect(server.uploads().map(({ files }) => files.map(({ name }) => name))).toEqual([
+    ["file-1.js.map"],
+  ]);
+});
+
+test("a token that stops working stops the upload", async () => {
+  let count = 0;
+  server.reply = (_, path) =>
+    path.endsWith("/source-maps") && ++count === 2 ? { status: 403 } : undefined;
   await expect(send(maps(45))).rejects.toThrow("20 of 45 maps are on the server.");
   expect(count).toBe(2);
 });

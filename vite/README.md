@@ -55,6 +55,8 @@ In CI, set these values in the env of the build:
 
 The plugin also reads these values from the `.env` files of the app. The options `url`, `token` and `project` of `mothtrap()` come before them.
 
+A URL in `.mothtrap.json` gets your token only if it is also the URL of your login, because a pull request can change that file.
+
 ## What the build does
 
 - Each JavaScript file gets a debug id. The SDK sends the ids of the files in the stack, and the server finds the maps with them. A release is not necessary.
@@ -75,11 +77,13 @@ The build shows one line that starts with `[mothtrap]`. It tells you what to do.
 |---|---|
 | `There is no login.` | Run the command in the line. In CI, set `MOTHTRAP_URL` and `MOTHTRAP_TOKEN`. |
 | `Your login is for ..., and this app uses ...` | Run the command in the line. |
+| `.mothtrap.json has the URL ...` | Set `MOTHTRAP_URL` in the env. |
 | `Your login sees no project "..."` | Correct the project in `.mothtrap.json` or in `MOTHTRAP_PROJECT`. |
+| `3 of 124 source maps are not on Mothtrap.` | The line has the name of the first map, and the reason. The other maps are on the server. |
 | `The Mothtrap server is too old.` | Update the server to v0.12.0 or later. |
 | `build.sourcemap is false.` | Remove `build.sourcemap` from the config of Vite. |
 
-If a script changes your files after the build, for example a minifier, the lines are not correct. Remove that script, or run it as a Vite plugin.
+A tool can add text to the first line or to the end of your files after the build, and the lines stay correct. After other changes, for example with a minifier, the lines are not correct. Run such a tool as a Vite plugin.
 
 ## Support
 

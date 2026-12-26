@@ -101,7 +101,8 @@ function loginFile(env: Env): { url?: string | undefined; token?: string | undef
 /**
  * Finds the server, the token and the project, or throws a `Problem`. The order is: the option,
  * the env (also the `.env` files of the app), `.mothtrap.json`, and the login of the CLI. The
- * token of the login goes only to the server of the login.
+ * token of the login goes only to the server of the login. A pull request can change
+ * `.mothtrap.json`, so its URL gets a token only if it is also the URL of the login.
  */
 export function findSettings(
   options: MothtrapOptions,
@@ -112,14 +113,19 @@ export function findSettings(
   const file = projectFile(root);
   const login = loginFile(env);
   const loginUrl = login.url && serverUrl(login.url);
-  const named = text(options.url) ?? text(appEnv.MOTHTRAP_URL) ?? text(file.url);
+  const own = text(options.url) ?? text(appEnv.MOTHTRAP_URL);
+  const named = own ?? text(file.url);
   const url = named ? serverUrl(named) : loginUrl;
   const token = text(options.token) ?? text(appEnv.MOTHTRAP_TOKEN);
   const project =
     text(options.project) ?? text(appEnv.MOTHTRAP_PROJECT) ?? text(file.project) ?? undefined;
-  if (url && token) return { url, token, login: false, project };
+  if (url && token && (own || url === loginUrl)) return { url, token, login: false, project };
   if (env.CI) throw new Problem("Set MOTHTRAP_URL and MOTHTRAP_TOKEN in the env of this build.");
   if (!url) throw new Problem(`There is no login. Run: ${LOGIN}`);
+  if (token)
+    throw new Problem(
+      `.mothtrap.json has the URL ${url}, and ${loginUrl ? `your login is for ${loginUrl}` : "you have no login for it"}. To send your token there, set MOTHTRAP_URL=${url}.`,
+    );
   if (loginUrl === url && login.token) return { url, token: login.token, login: true, project };
   throw new Problem(
     `${login.token ? `Your login is for ${loginUrl}, and this app uses ${url}` : "There is no login"}. Run: ${LOGIN} --url ${url}`,

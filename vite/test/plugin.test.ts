@@ -1,10 +1,13 @@
-import { existsSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { createContext, runInContext } from "node:vm";
 import laravel from "laravel-vite-plugin";
+import type { Plugin } from "vite";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import mothtrap from "../src/index";
 import { PLUGIN_VERSION } from "../src/version";
-import { build, makeApp, VERSIONS } from "./app";
+import { build, makeApp, placeOf, VERSIONS } from "./app";
 import { FakeServer } from "./server";
 
 let server: FakeServer;
@@ -35,6 +38,42 @@ describe.each([VERSIONS[0]!, VERSIONS[3]!])("Vite %s", (_, vite) => {
     expect(sent()).toHaveLength(2);
     expect(mapsOf(files)).toEqual([]);
     expect(files["server.js"] ?? files["server.mjs"]).toMatch(/\/\/# debugId=/);
+  });
+
+  test("the first line of a program for Node stays the first line", async () => {
+    const root = makeApp({
+      "src/tool.js":
+        '#!/usr/bin/env node\nimport { label } from "./label.js";\nconsole.log(label("server"));\n',
+    });
+    const { files } = await build(vite, root, { build: { ssr: "src/tool.js" } });
+    const [name, code] = Object.entries(files).find(([name]) => name.startsWith("tool."))!;
+    expect(code.startsWith("#!/usr/bin/env node\n")).toBe(true);
+    expect(code).toMatch(/\/\/# debugId=/);
+    expect(execFileSync(process.execPath, [join(root, "dist", name)], { encoding: "utf8" })).toBe(
+      "The server page\n",
+    );
+    const { map } = server.uploads()[0]!.files[0]!;
+    expect(placeOf(code, "console.log", map)).toBe("src/tool.js:3");
+  });
+
+  test("a file for a script tag runs, and its map is exact", async () => {
+    const root = makeApp();
+    const { files } = await build(vite, root, {
+      build: {
+        rollupOptions: {
+          input: join(root, "src/cart.js"),
+          preserveEntrySignatures: "strict",
+          output: { format: "iife", name: "Shop", entryFileNames: "shop.js" },
+        },
+      },
+    });
+    const code = files["shop.js"]!;
+    const { map } = server.uploads()[0]!.files[0]!;
+    const page: any = createContext({ Error });
+    runInContext(code, page);
+    expect(() => page.Shop.openCart("x")).toThrow("No cart for x, The order page");
+    expect(Object.values(page.__mothtrapDebugIds)).toEqual([map.debugId]);
+    expect(placeOf(code, "No cart for", map)).toBe("src/cart.js:5");
   });
 
   test("works with each format, and with the plugins of a worker", async () => {
@@ -71,6 +110,54 @@ describe.each([VERSIONS[0]!, VERSIONS[3]!])("Vite %s", (_, vite) => {
     ).toEqual(["~/", "~/assets/"]);
     for (const [name, code] of Object.entries(files))
       if (name.endsWith(".js")) expect(code).toMatch(/\/\/# debugId=[0-9a-f-]{36}\n$/);
+  });
+
+  test("no map of an inline worker or of another plugin goes to the output", async () => {
+    const root = makeApp({
+      "public/vendor.js.map": '{"version":3,"sources":["v.js"],"mappings":""}',
+      "dist/old.js.map": '{"version":3,"sources":["old.js"],"mappings":""}',
+      "src/inline.js": 'self.onmessage = () => self.postMessage("done");\n',
+      "src/shared.js": 'self.onconnect = () => console.log("done");\n',
+      "src/cart.js": `import Worker from "./inline.js?worker&inline";
+import Shared from "./shared.js?sharedworker&inline";
+export const openCart = () => [new Worker(), new Shared()];
+`,
+    });
+    const past = new Date(Date.now() - 60_000);
+    utimesSync(join(root, "dist/old.js.map"), past, past);
+    const map = '{"version":3,"sources":["a.js"],"sourcesContent":["secret"],"mappings":""}';
+    let folder = "";
+    const other: Plugin = {
+      name: "service-worker",
+      enforce: "post",
+      configResolved(config) {
+        folder = join(config.root, config.build.outDir);
+      },
+      generateBundle: {
+        order: "post",
+        handler() {
+          this.emitFile({ type: "asset", fileName: "late.js.map", source: map });
+          this.emitFile({ type: "asset", fileName: "assets/late.css.map", source: map });
+          this.emitFile({ type: "asset", fileName: "level.map", source: '{"walls":[]}' });
+        },
+      },
+      async closeBundle() {
+        await new Promise((done) => setTimeout(done, 50));
+        writeFileSync(join(folder, "sw.js.map"), map);
+      },
+    };
+    // The helper `build` looks for a map in the output.
+    const { files } = await build(vite, root, {
+      plugins: [other],
+      build: { emptyOutDir: false },
+    });
+    expect(
+      Object.keys(files)
+        .filter((name) => name.endsWith(".map"))
+        .sort(),
+    ).toEqual(["level.map", "old.js.map", "vendor.js.map"]);
+    const names = server.uploads().flatMap(({ files }) => files.map(({ name }) => name));
+    for (const name of names) expect(files).toHaveProperty([`assets/${name.slice(0, -4)}`]);
   });
 
   test("the token never goes into a file, also when the app shows its env", async () => {
@@ -158,6 +245,19 @@ test("the build succeeds with one line when the upload fails", async () => {
   const next = await build(vite, root);
   expect(next.files).toEqual(failed.files);
   expect(sent()).toHaveLength(3);
+});
+
+test("a map that the server refuses gets one line", async () => {
+  server.reply = (_, path, body) =>
+    path.endsWith("/source-maps") && body.includes("cart-")
+      ? { status: 422, body: { message: "The map is not valid." } }
+      : undefined;
+  const { lines } = await build(vite, makeApp());
+  expect(lines).toEqual([
+    expect.stringMatching(
+      /^warn: \[mothtrap\] 1 of 3 source maps are not on Mothtrap\. The first one is assets\/cart-.{8}\.js\.map\. The answer of the Mothtrap server: The map is not valid\.$/,
+    ),
+  ]);
 });
 
 test("an app that turns off the maps gets one line", async () => {
