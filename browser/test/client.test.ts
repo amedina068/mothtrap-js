@@ -60,6 +60,91 @@ describe("captureException", () => {
     }
   });
 
+  describe("the debug ids of an event that changes after the capture", () => {
+    const registry = globalThis as { __mothtrapDebugIds?: Record<string, unknown> };
+    const site = "https://shop.example.com/build/assets";
+    const app = `${site}/app-3f9c2a1b.js`;
+    const old = `${site}/vendor-CyK3x9aQ.js`;
+    const debug_id = "85314830-023f-5cf1-a267-535f4e37bb17";
+    // The last frame of the large stack is the only one of its file.
+    const large = (frames: number) =>
+      Object.assign(new Error("large"), {
+        stack: `Error: large\n${`    at f (${app}:1:2)\n`.repeat(frames - 1)}    at g (${old}:1:2)`,
+      });
+    beforeEach(() => {
+      registry.__mothtrapDebugIds = {
+        [`Error\n    at ${app}:1:40`]: debug_id,
+        [`Error\n    at ${old}:1:40`]: debug_id,
+      };
+    });
+    afterEach(() => {
+      delete registry.__mothtrapDebugIds;
+    });
+    const files = (event: any) => event.debug_meta?.images.map((image: any) => image.code_file);
+
+    test("beforeSend changes a path or removes the frames", async () => {
+      const seen: unknown[] = [];
+      const { client, sent } = makeClient({
+        beforeSend: (event) => {
+          seen.push(event.debug_meta);
+          const [exception] = event.exceptions!;
+          if (event.level === "warning") delete exception!.frames;
+          else if (event.level === "info") exception!.frames = [];
+          else for (const frame of exception!.frames!) frame.abs_path = "/app.js";
+          return event;
+        },
+      });
+      client.captureException(large(3));
+      client.captureException(large(3), { level: "warning" });
+      client.captureException(large(3), { level: "info" });
+      const events = await sentEvents(client, sent);
+      expect(events).toHaveLength(3);
+      expect(JSON.stringify(events)).not.toContain("debug_meta");
+      expect(seen).toEqual([undefined, undefined, undefined]);
+    });
+
+    test("beforeSend gives a new event", async () => {
+      const { client, sent } = makeClient({
+        beforeSend: (event) => Object.freeze({ ...event, exceptions: event.exceptions }) as never,
+      });
+      client.captureException(large(3));
+      const [event] = await sentEvents(client, sent);
+      expect(event!.exceptions).toHaveLength(1);
+    });
+
+    test("an event that is too large loses its oldest frames", async () => {
+      const { client, sent } = makeClient();
+      client.captureException(large(80));
+      // Four contexts of 300 KiB each.
+      const wide = Array.from({ length: 20 }, () => Array(15).fill("x".repeat(1000)));
+      for (const name of ["a", "b", "c", "d"]) client.setContext(name, { wide });
+      client.captureException(large(80));
+      const [all, cut] = await sentEvents(client, sent);
+      expect(files(all)).toEqual([app, old]);
+      expect(cut!.exceptions![0]!.frames).toHaveLength(50);
+      expect(files(cut)).toEqual([app]);
+    });
+
+    test("a page that closes sends 10 frames", async () => {
+      const { client, sent } = makeClient();
+      // More than the 30 KiB of a request of a page that closes.
+      client.captureException(large(240));
+      client.transport.flushQueue(true);
+      await vi.waitFor(() => expect(sent).toHaveLength(1));
+      const event = sent[0]!.batch.items[0]!.data;
+      expect(event.exceptions?.[0]?.frames).toHaveLength(10);
+      expect(files(event)).toEqual([app]);
+    });
+
+    test("a value of another script does not stop the event", async () => {
+      registry.__mothtrapDebugIds = { [`Error\n    at ${app}:1:40`]: 1n };
+      const { client, sent } = makeClient();
+      client.captureException(large(3));
+      const [event] = await sentEvents(client, sent);
+      expect(event).not.toHaveProperty("debug_meta");
+    });
+  });
+
   test("the version constant is the version of package.json", () => {
     const pkg = JSON.parse(readFileSync(`${process.cwd()}/package.json`, "utf8"));
     expect(SDK_VERSION).toBe(pkg.version);

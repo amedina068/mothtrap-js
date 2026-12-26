@@ -107,7 +107,7 @@ export interface MothtrapEvent {
   extra?: Record<string, unknown>;
   fingerprint?: string[];
   /** Protocol 1.4: the debug ids that find the source maps of the event. */
-  debug_meta?: { images: DebugImage[] };
+  debug_meta?: { images: DebugImage[] } | undefined;
 }
 
 /** Values for one capture. They add to the values of the scope. */

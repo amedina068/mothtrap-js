@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { exceptionTreeErrors } from "../../.mothtrap-protocol/contract/server/server.mjs";
+import { runtime } from "../src/runtime";
 import { debugMeta, parseStack, toExceptions } from "../src/stack";
 import type { ExceptionValue } from "../src/types";
 
@@ -504,6 +505,46 @@ describe("debugMeta", () => {
       [`@${site}/app.js:9:9`]: id(2),
     };
     expect(debugMeta(thrown("app.js"))).toEqual({ images: [image("app.js", 1)] });
+  });
+
+  test("reads each stack one time, and only when an event has frames", () => {
+    const reads: string[] = [];
+    const pathOf = vi.spyOn(runtime, "pathOf").mockImplementation((path) => {
+      reads.push(path);
+      return path;
+    });
+    registry.__mothtrapDebugIds = {
+      [`@${site}/once-a.js:1:40`]: id(1),
+      [`@${site}/once-b.js:1:40`]: id(2),
+    };
+    expect(debugMeta([{ frames: [] }, {}])).toBeUndefined();
+    expect(reads).toEqual([]);
+    // The first file has the only frame, so the second stack is not necessary.
+    debugMeta(thrown("once-a.js"));
+    expect(reads).toEqual([`${site}/once-a.js`]);
+    debugMeta(thrown("once-a.js", "once-b.js"));
+    debugMeta(thrown("once-b.js"));
+    expect(reads).toEqual([`${site}/once-a.js`, `${site}/once-b.js`]);
+    pathOf.mockRestore();
+  });
+
+  test("takes only a UUID from the registry", () => {
+    const loop: Record<string, unknown> = {};
+    loop.self = loop;
+    const values = [
+      1n,
+      loop,
+      "x".repeat(2_000_000),
+      id(1).toUpperCase(),
+      { toString: () => id(1) },
+    ];
+    for (const value of values) {
+      registry.__mothtrapDebugIds = {
+        [`@${site}/app.js:1:40`]: value as string,
+        [`@${site}/app.js:1:90`]: id(2),
+      };
+      expect(debugMeta(thrown("app.js"))).toEqual({ images: [image("app.js", 2)] });
+    }
   });
 
   test("sends 100 ids at most", () => {

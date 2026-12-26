@@ -365,7 +365,7 @@ process.on("SIGTERM", async () => {
 | `fetch` | `node:http` or `node:https` | A function with the form of `fetch` that sends the requests, for example a mock in a test. |
 | `sdk` | this package | The SDK name and version. Only for packages that use this SDK. |
 
-`beforeSend` and `beforeBreadcrumb` cannot be `async`. If a hook throws, returns a promise or returns another value, the SDK drops the data and logs one line. To drop data with no line, return `null`.
+`beforeSend` and `beforeBreadcrumb` cannot be `async`. If a hook throws, returns a promise or returns another value, the SDK drops the data and logs one line. To drop data with no line, return `null`. If `beforeSend` changes the `abs_path` of a frame, the event has no debug id for that file.
 
 ### HTTPS and internal hosts
 
