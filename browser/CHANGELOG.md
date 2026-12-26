@@ -4,6 +4,8 @@ All notable changes to `@mothtrap/browser` are in this file. The format is based
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-26
+
 ### Added
 
 - The SDK sends the debug ids of the JavaScript files in the stack (protocol 1.4). Then Mothtrap v0.12.0 or later finds a source map with no release. The plugin `@mothtrap/vite` puts the ids into your build. With no debug id in the build, the events do not change.

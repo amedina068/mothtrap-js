@@ -187,6 +187,7 @@ If a component error makes no event:
 
 | SDK | Vue | Protocol | Oldest Mothtrap server |
 |---|---|---|---|
+| 0.9 | 3.3 and later | 1.4 | v0.4.0. The allowed origins of a key need v0.6.0, and the debug ids need v0.12.0. |
 | 0.4 to 0.8 | 3.3 and later | 1.3 | v0.4.0. The allowed origins of a key need v0.6.0. |
 | 0.3 | 3.3 and later | 1.1 | v0.4.0. The allowed origins of a key need v0.6.0. |
 | 0.2 | 3.3 and later | 1.1 | v0.4.0 |

@@ -4,6 +4,12 @@ All notable changes to `@mothtrap/vue` are in this file. The format is based on 
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-26
+
+### Added
+
+- The changes of `@mothtrap/browser`: the SDK sends the debug ids of the JavaScript files in the stack. With the plugin `@mothtrap/vite` and Mothtrap v0.12.0 or later, you see your source with no release. With no debug id in the build, the events do not change.
+
 ## [0.8.0] - 2026-12-24
 
 ### Changed

@@ -279,6 +279,7 @@ The SDK logs its problems to the console with the prefix `[mothtrap]`. The [tabl
 
 | SDK | React | Protocol | Oldest Mothtrap server |
 |---|---|---|---|
+| 0.9 | 18, 19 | 1.4 | v0.4.0. The allowed origins of a key need v0.6.0, and the debug ids need v0.12.0. |
 | 0.4 to 0.8 | 18, 19 | 1.3 | v0.4.0. The allowed origins of a key need v0.6.0. |
 
 The package also works with Inertia (`@inertiajs/react`) 1, 2 and 3, and with SSR. On a server, `init` does nothing.
