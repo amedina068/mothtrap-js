@@ -61,13 +61,15 @@ A URL in `.mothtrap.json` gets your token only if it is also the URL of your log
 
 - Each JavaScript file gets a debug id. The SDK sends the ids of the files in the stack, and the server finds the maps with them. A release is not necessary.
 - The plugin uploads only the maps that the server does not have.
-- No map stays in your output, so your source is not public. If you set `build.sourcemap`, the plugin does not remove your maps.
+- No map stays in your output, so your source is not public. The plugin also removes the maps of this build that another plugin writes. If you set `build.sourcemap`, your maps stay.
 - The same source gives the same files, with a login and with no login.
 - Your token goes only to your server. The token of your login goes only to the server of that login.
 - An upload that fails does not stop the build. You see one line with the reason. The upload stops after 5 minutes, after 30 seconds with no progress, or after 5 seconds with no first answer.
 - `vite dev`, `vite build --watch` and the library mode do not change.
 
 Two builds can have the same code and different lines in the source, for example after a change in a comment. Then the newest map is in use for both.
+
+`vite-plugin-pwa` with the option `closeBundleOrder: "post"` writes its maps after this plugin. With that option, set `sourcemap: false` in `workbox` or `injectManifest`.
 
 ## If the maps are not on Mothtrap
 

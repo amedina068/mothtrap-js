@@ -1,7 +1,7 @@
 // The Mothtrap plugin for Vite. It puts a debug id into each JavaScript file and into its source
 // map, and uploads the maps. The SDK sends the ids of the files in a stack, so the server finds
 // the maps with no release.
-import { dirname, resolve } from "node:path";
+import { dirname, relative, resolve } from "node:path";
 import type { Plugin, ResolvedConfig, Rollup, UserConfig } from "vite";
 import { isSourceMap, removeMaps } from "./clean";
 import { readDebugId, STATEMENT, withDebugId } from "./debug-id";
@@ -133,9 +133,24 @@ export default function mothtrap(options: MothtrapOptions = {}): Plugin[] {
           written = undefined;
           if (!files) return;
           const skip = new Set([...folders].filter(([, remove]) => !remove).map(([path]) => path));
-          for (const [folder, remove] of folders)
-            if (remove && !skip.has(folder))
-              removeMaps(folder, { since: start, publicDir: config?.publicDir ?? "", skip });
+          const { root = "", publicDir = "" } = config ?? {};
+          let removed = 0;
+          // One output folder can be in another one.
+          const left = new Set<string>();
+          for (const [folder, remove] of folders) {
+            if (!remove) continue;
+            const result = removeMaps(folder, { since: start, publicDir, skip });
+            removed += result.removed;
+            for (const file of result.left) left.add(relative(root, file));
+          }
+          if (removed)
+            config?.logger.info(
+              `[mothtrap] Removed ${removed} source ${removed === 1 ? "map" : "maps"} that another plugin put in the output.`,
+            );
+          if (left.size)
+            warn(
+              `These source maps are still in the output: ${[...left].join(", ")}. Delete them before you deploy, because they show your source.`,
+            );
           await send([...files]);
         },
       },

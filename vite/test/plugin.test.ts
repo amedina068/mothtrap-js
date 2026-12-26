@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, existsSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { join, relative } from "node:path";
 import { createContext, runInContext } from "node:vm";
 import laravel from "laravel-vite-plugin";
 import type { Plugin } from "vite";
@@ -114,8 +114,8 @@ describe.each([VERSIONS[0]!, VERSIONS[3]!])("Vite %s", (_, vite) => {
 
   test("no map of an inline worker or of another plugin goes to the output", async () => {
     const root = makeApp({
-      "public/vendor.js.map": '{"version":3,"sources":["v.js"],"mappings":""}',
-      "dist/old.js.map": '{"version":3,"sources":["old.js"],"mappings":""}',
+      "public/vendor.js.map": '{"version":3,"sources":["../src/main.js"],"mappings":""}',
+      "dist/old.js.map": '{"version":3,"sources":["../src/main.js"],"mappings":""}',
       "src/inline.js": 'self.onmessage = () => self.postMessage("done");\n',
       "src/shared.js": 'self.onconnect = () => console.log("done");\n',
       "src/cart.js": `import Worker from "./inline.js?worker&inline";
@@ -125,40 +125,86 @@ export const openCart = () => [new Worker(), new Shared()];
     });
     const past = new Date(Date.now() - 60_000);
     utimesSync(join(root, "dist/old.js.map"), past, past);
-    const map = '{"version":3,"sources":["a.js"],"sourcesContent":["secret"],"mappings":""}';
-    let folder = "";
+    const text = readFileSync(join(root, "src/label.js"), "utf8");
+    const map = (source: string, content = text) =>
+      JSON.stringify({ version: 3, sources: [source], sourcesContent: [content], mappings: "" });
+    const source = join(makeApp(), "src/label.js");
+    const late: Record<string, string> = {
+      // The path is from the folder of the map, or from the folder of the command.
+      "sw.js.map": map("../src/label.js"),
+      "runtime.js.map": map("src/label.js"),
+      // Workbox keeps its source in the temporary folder.
+      "temporary.js.map": map(relative(root, source)),
+      // Two maps of a package that the plugin copied.
+      "copied.js.map": map("../lib/label.js"),
+      "copied-same-path.js.map": map("src/label.js", "export const other = 1;"),
+    };
     const other: Plugin = {
       name: "service-worker",
       enforce: "post",
-      configResolved(config) {
-        folder = join(config.root, config.build.outDir);
-      },
       generateBundle: {
         order: "post",
         handler() {
-          this.emitFile({ type: "asset", fileName: "late.js.map", source: map });
-          this.emitFile({ type: "asset", fileName: "assets/late.css.map", source: map });
+          for (const fileName of ["late.js.map", "assets/late.css.map"])
+            this.emitFile({ type: "asset", fileName, source: map("src/label.js") });
           this.emitFile({ type: "asset", fileName: "level.map", source: '{"walls":[]}' });
         },
       },
       async closeBundle() {
         await new Promise((done) => setTimeout(done, 50));
-        writeFileSync(join(folder, "sw.js.map"), map);
+        for (const [name, content] of Object.entries(late))
+          writeFileSync(join(root, "dist", name), content);
       },
     };
     // The helper `build` looks for a map in the output.
-    const { files } = await build(vite, root, {
+    const { files, lines } = await build(vite, root, {
       plugins: [other],
       build: { emptyOutDir: false },
     });
-    expect(
-      Object.keys(files)
-        .filter((name) => name.endsWith(".map"))
-        .sort(),
-    ).toEqual(["level.map", "old.js.map", "vendor.js.map"]);
+    expect(mapsOf(files).sort()).toEqual([
+      "copied-same-path.js.map",
+      "copied.js.map",
+      "level.map",
+      "old.js.map",
+      "vendor.js.map",
+    ]);
+    expect(lines[0]).toBe(
+      "info: [mothtrap] Removed 5 source maps that another plugin put in the output.",
+    );
     const names = server.uploads().flatMap(({ files }) => files.map(({ name }) => name));
     for (const name of names) expect(files).toHaveProperty([`assets/${name.slice(0, -4)}`]);
   });
+
+  // An administrator can read and delete all the files.
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "a folder that the build cannot read or change does not stop the build",
+    async () => {
+      const root = makeApp({ "dist/closed/a.js": "", "dist/locked/a.js": "" });
+      const open = () => {
+        for (const name of ["closed", "locked"]) chmodSync(join(root, "dist", name), 0o700);
+      };
+      const other: Plugin = {
+        name: "service-worker",
+        closeBundle() {
+          const map = '{"version":3,"sources":["src/label.js"],"mappings":""}';
+          writeFileSync(join(root, "dist/locked/open.js.map"), map);
+          writeFileSync(join(root, "dist/sw.js.map"), map);
+          chmodSync(join(root, "dist/locked"), 0o500);
+          chmodSync(join(root, "dist/closed"), 0);
+        },
+      };
+      const { lines } = await build(vite, root, {
+        plugins: [other],
+        build: { emptyOutDir: false },
+        after: open,
+      }).finally(open);
+      expect(lines).toEqual([
+        "info: [mothtrap] Removed 1 source map that another plugin put in the output.",
+        "warn: [mothtrap] These source maps are still in the output: dist/locked/open.js.map. Delete them before you deploy, because they show your source.",
+        `info: [mothtrap] The source maps are on ${server.url} (3 new, 0 unchanged).`,
+      ]);
+    },
+  );
 
   test("the token never goes into a file, also when the app shows its env", async () => {
     vi.stubEnv("MOTHTRAP_URL", undefined);

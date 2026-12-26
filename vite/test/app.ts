@@ -83,7 +83,14 @@ export interface Build {
 }
 
 /** The files of the tests that are not the maps of the build. */
-const KEPT = ["vendor.js.map", "level.map", "old.js.map"];
+const KEPT = [
+  "vendor.js.map",
+  "level.map",
+  "old.js.map",
+  "copied.js.map",
+  "copied-same-path.js.map",
+  "locked/open.js.map",
+];
 
 /** Builds the app one time, as `vite build` does. */
 export async function build(
@@ -92,10 +99,13 @@ export async function build(
   {
     options,
     plugins = true,
+    after,
     ...config
   }: Omit<vite8.InlineConfig, "plugins"> & {
     options?: MothtrapOptions;
     plugins?: vite8.PluginOption[] | boolean;
+    /** Runs before the helper reads the output. */
+    after?: () => void;
   } = {},
 ): Promise<Build> {
   const all: string[] = [];
@@ -118,6 +128,7 @@ export async function build(
     ...config,
     plugins: Array.isArray(plugins) ? [...own, ...plugins] : own,
   });
+  after?.();
   const files = filesOf(join(root, config.build?.outDir ?? "dist"));
   // Without build.sourcemap, no source of the app goes to the output.
   if (own.length && config.build?.sourcemap === undefined) {
