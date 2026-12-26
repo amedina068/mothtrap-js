@@ -185,16 +185,16 @@ async function slowProxy(bytes: number): Promise<{ url: string; proxy: Server["c
     client.on("error", () => target.destroy());
     target.on("error", () => client.destroy());
     client.on("close", () => target.destroy());
+    let left = bytes;
     client.on("data", (chunk: Buffer) => {
+      target.write(chunk);
+      left -= chunk.length;
+      if (left > 0) return;
       client.pause();
-      let at = 0;
-      const next = () => {
-        if (at >= chunk.length) return void client.resume();
-        target.write(chunk.subarray(at, at + bytes));
-        at += bytes;
-        setTimeout(next, 20);
-      };
-      next();
+      setTimeout(() => {
+        left = bytes;
+        client.resume();
+      }, 20);
     });
   });
   await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
@@ -206,8 +206,8 @@ async function slowProxy(bytes: number): Promise<{ url: string; proxy: Server["c
 
 test("a slow upload that moves can continue, until the total limit", async () => {
   const { url, proxy } = await slowProxy(512 * 1024);
-  // 40 MiB at 512 KiB for each 20 ms: more than 1.6 seconds. The system keeps the last 6 MiB
-  // of an upload in its memory, so the plugin sees no byte move for about 0.3 seconds.
+  // 40 MiB at 512 KiB for each 20 ms: more than 1.6 seconds. The system keeps the last 10 MiB
+  // of an upload in its memory, so the plugin sees no byte move for about 0.4 seconds.
   const files = maps(1, "x".repeat(40 * 1024 * 1024));
   const start = Date.now();
   expect(await send(files, { url }, { idle: 1200 })).toEqual({ sent: 1, known: 0 });
