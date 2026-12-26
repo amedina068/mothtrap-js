@@ -680,8 +680,9 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
       );
       if (!event) return this.drop("beforeSend");
     }
-    // Adds the debug ids of the paths that the app sends, and cuts nothing.
-    cutFrames(event, 1 / 0);
+    // The debug ids of the paths that the app sends. A copy, because the app can freeze its event.
+    const { exceptions } = event;
+    event = { ...event, debug_meta: attempt(() => debugMeta(exceptions)) };
     const id = uuid();
     // Removes what the SDK adds by itself, and keeps the data that the app set. A
     // page that closes gives a copy of the event, because the app can change its own objects.
