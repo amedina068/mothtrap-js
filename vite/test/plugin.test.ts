@@ -1,0 +1,212 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import laravel from "laravel-vite-plugin";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import mothtrap from "../src/index";
+import { PLUGIN_VERSION } from "../src/version";
+import { build, makeApp, VERSIONS } from "./app";
+import { FakeServer } from "./server";
+
+let server: FakeServer;
+beforeEach(async () => {
+  server = await new FakeServer().listen();
+  vi.stubEnv("MOTHTRAP_URL", server.url);
+  vi.stubEnv("MOTHTRAP_TOKEN", server.token);
+});
+afterEach(() => server.close());
+
+const vite = VERSIONS[3]![1];
+const mapsOf = (files: Record<string, string>) =>
+  Object.keys(files).filter((name) => name.endsWith(".map"));
+const sent = () => server.uploads().flatMap(({ files }) => files.map(({ name }) => name));
+
+test("the version of the User-Agent is the version of the package", () => {
+  const url = new URL("../package.json", import.meta.url);
+  expect(JSON.parse(readFileSync(url, "utf8")).version).toBe(PLUGIN_VERSION);
+});
+
+describe.each([VERSIONS[0]!, VERSIONS[3]!])("Vite %s", (_, vite) => {
+  test("a build for the server also gets ids and an upload", async () => {
+    const root = makeApp({
+      "src/server.js":
+        'export async function render() {\n  return (await import("./cart.js")).openCart("x");\n}\n',
+    });
+    const { files } = await build(vite, root, { build: { ssr: "src/server.js" } });
+    expect(sent()).toHaveLength(2);
+    expect(mapsOf(files)).toEqual([]);
+    expect(files["server.js"] ?? files["server.mjs"]).toMatch(/\/\/# debugId=/);
+  });
+
+  test("works with each format, and with the plugins of a worker", async () => {
+    const seen: string[] = [];
+    const root = makeApp();
+    const { files } = await build(vite, root, {
+      worker: {
+        format: "es",
+        plugins: () => [
+          {
+            name: "own",
+            transform(_, id) {
+              seen.push(id);
+            },
+          },
+        ],
+      },
+      build: {
+        modulePreload: false,
+        rollupOptions: { output: { entryFileNames: "[name].js", chunkFileNames: "[name].js" } },
+      },
+    });
+    expect(seen.join()).toContain("worker.js");
+    expect(
+      sent()
+        .map((name) => name.replace(/-.*/, ""))
+        .sort(),
+    ).toEqual(["cart.js.map", "index.js.map", "worker"]);
+    expect(
+      server
+        .uploads()
+        .map(({ prefix }) => prefix)
+        .sort(),
+    ).toEqual(["~/", "~/assets/"]);
+    for (const [name, code] of Object.entries(files))
+      if (name.endsWith(".js")) expect(code).toMatch(/\/\/# debugId=[0-9a-f-]{36}\n$/);
+  });
+
+  test("the token never goes into a file, also when the app shows its env", async () => {
+    vi.stubEnv("MOTHTRAP_URL", undefined);
+    vi.stubEnv("MOTHTRAP_TOKEN", undefined);
+    const root = makeApp({
+      ".env": `MOTHTRAP_URL=${server.url}\nMOTHTRAP_TOKEN="${server.token}"\nMOTHTRAP_KEY=key-of-the-app\n`,
+      "src/cart.js": "export const openCart = () => alert(JSON.stringify(import.meta.env));\n",
+    });
+    const plain = await build(vite, root, { build: { sourcemap: true } });
+    expect(sent()).toHaveLength(3);
+    expect(JSON.stringify(plain.files)).not.toContain("MOTHTRAP");
+    expect(plain.lines).toHaveLength(1);
+
+    const open = await build(vite, root, {
+      envPrefix: ["VITE_", "MOTHTRAP_"],
+      build: { sourcemap: true },
+    });
+    const all = JSON.stringify(open.files) + open.output + JSON.stringify(server.uploads());
+    expect(all).toContain("MOTHTRAP_TOKEN");
+    expect(all).not.toContain(server.token);
+    expect(all).not.toContain(server.token.slice(2));
+    expect(open.lines.filter((line) => line.startsWith("warn"))).toEqual([
+      "warn: [mothtrap] Your API token was in a file of the build. The plugin removed it. Remove MOTHTRAP_ from envPrefix.",
+    ]);
+  });
+});
+
+test("with the Laravel plugin, the maps have the URL path of public/build", async () => {
+  const root = makeApp({
+    "resources/js/app.js": "window.pay = () => {\n  throw new Error('No card');\n};\n",
+    artisan: "",
+  });
+  const options = {
+    plugins: [laravel({ input: ["resources/js/app.js"], refresh: true })],
+    build: { outDir: "public/build" },
+  };
+  const first = await build(vite, root, options);
+  expect(server.uploads()[0]!.prefix).toBe("~/build/assets/");
+  expect(Object.keys(JSON.parse(first.files["manifest.json"]!))).toEqual(["resources/js/app.js"]);
+  expect(mapsOf(first.files)).toEqual([]);
+
+  // The build empties public/build, and the files are the same.
+  const second = await build(vite, root, options);
+  expect(second.files).toEqual(first.files);
+
+  vi.stubEnv("ASSET_URL", "https://cdn.example.com");
+  server.stored.clear();
+  await build(vite, root, options);
+  expect(server.uploads()[1]!.prefix).toBe("https://cdn.example.com/build/assets/");
+});
+
+test.each([
+  ["/shop/", "~/shop/assets/"],
+  ["./", "~/assets/"],
+  ["https://cdn.example.com/a/", "https://cdn.example.com/a/assets/"],
+  ["//cdn.example.com/", "https://cdn.example.com/assets/"],
+])("the base %s gives the prefix %s", async (base, prefix) => {
+  await build(vite, makeApp(), { base });
+  expect(server.uploads()[0]!.prefix).toBe(prefix);
+});
+
+test("the options are the server, the token and the project", async () => {
+  vi.stubEnv("MOTHTRAP_URL", "https://other.example.com");
+  vi.stubEnv("MOTHTRAP_TOKEN", "7|another-token");
+  server.projects.push({ id: 8, slug: "blog" });
+  await build(vite, makeApp(), {
+    options: { url: server.url, token: server.token, project: "blog" },
+  });
+  expect(server.requests.at(-1)!.path).toBe("/projects/blog/source-maps");
+});
+
+test("the build succeeds with one line when the upload fails", async () => {
+  const root = makeApp();
+  server.reply = () => ({ status: 500 });
+  const failed = await build(vite, root);
+  expect(failed.lines).toEqual([
+    `warn: [mothtrap] The source maps are not on Mothtrap. ${server.url} answered HTTP 500. To upload the maps, run the build again.`,
+  ]);
+  // A map never goes to the public folder.
+  expect(mapsOf(failed.files)).toEqual([]);
+
+  // The next build sends the maps.
+  server.reply = () => undefined;
+  const next = await build(vite, root);
+  expect(next.files).toEqual(failed.files);
+  expect(sent()).toHaveLength(3);
+});
+
+test("an app that turns off the maps gets one line", async () => {
+  const { lines, files } = await build(vite, makeApp(), { build: { sourcemap: false } });
+  expect(lines).toEqual([
+    "warn: [mothtrap] The source maps are not on Mothtrap. build.sourcemap is false. Remove it from the config of Vite.",
+  ]);
+  expect(mapsOf(files)).toEqual([]);
+  expect(server.requests).toEqual([]);
+});
+
+test("a build that fails uploads nothing", async () => {
+  const root = makeApp({ "src/cart.js": "export function (" });
+  await expect(build(vite, root)).rejects.toThrow();
+  expect(server.requests).toEqual([]);
+  expect(existsSync(join(root, "dist"))).toBe(false);
+});
+
+test("does nothing in a library, in the watch mode and in the dev server", async () => {
+  const root = makeApp();
+  const { files, lines } = await build(vite, root, {
+    build: { lib: { entry: "src/cart.js", formats: ["es"], fileName: "cart" } },
+  });
+  expect(JSON.stringify(files)).not.toMatch(/debugId|mothtrap/i);
+  expect(lines).toEqual([]);
+
+  const dev = await vite.createServer({
+    root,
+    configFile: false,
+    logLevel: "silent",
+    server: { middlewareMode: true, ws: false },
+    plugins: [mothtrap()],
+  });
+  expect((await dev.transformRequest("/src/label.js"))!.code).not.toContain("mothtrap");
+  await dev.close();
+
+  const watcher = (await vite.build({
+    root,
+    configFile: false,
+    logLevel: "silent",
+    plugins: [mothtrap()],
+    build: { watch: {} },
+  })) as any;
+  await new Promise<void>((resolve) => {
+    watcher.on("event", ({ code }: { code: string }) => code === "END" && resolve());
+  });
+  await watcher.close();
+  const html = readFileSync(join(root, "dist/index.html"), "utf8");
+  const entry = readFileSync(join(root, "dist", /assets\/index-[^"]+\.js/.exec(html)![0]), "utf8");
+  expect(entry).not.toContain("mothtrap");
+  expect(server.requests).toEqual([]);
+});

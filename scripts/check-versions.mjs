@@ -39,12 +39,15 @@ const places = [
   ],
   ["node/package.json", node.version],
   ["node/src/version.ts", match("node/src/version.ts", /SDK_VERSION = "([^"]+)"/)],
+  ["vite/package.json", JSON.parse(read("vite/package.json")).version],
+  ["vite/src/version.ts", match("vite/src/version.ts", /PLUGIN_VERSION = "([^"]+)"/)],
 ];
 const changelogs = [
   "browser/CHANGELOG.md",
   "vue/CHANGELOG.md",
   "react/CHANGELOG.md",
   "node/CHANGELOG.md",
+  "vite/CHANGELOG.md",
 ];
 
 const release = process.argv[2];

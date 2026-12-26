@@ -257,7 +257,7 @@ import { captureException, setUser } from '@mothtrap/react'
 The README of `@mothtrap/browser` also has:
 
 - [What to report](https://github.com/amedina068/mothtrap-js/tree/main/browser#choose-what-to-report) and [privacy](https://github.com/amedina068/mothtrap-js/tree/main/browser#privacy)
-- [Source maps](https://github.com/amedina068/mothtrap-js/tree/main/browser#source-maps)
+- [Source maps with Vite](https://github.com/amedina068/mothtrap-js/tree/main/vite#readme)
 - [The Content Security Policy](https://github.com/amedina068/mothtrap-js/tree/main/browser#content-security-policy)
 
 ## When Mothtrap is down

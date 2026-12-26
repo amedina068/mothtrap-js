@@ -211,7 +211,20 @@ The browser tools can show the SDK as the source of a `console.warn` or `console
 
 ## Source maps
 
-To see your source in the stack trace of a minified bundle, upload the source maps of each release. The server must be v0.6.0 or later.
+To see your source in the stack trace of a minified bundle, upload its source maps.
+
+With Vite and Mothtrap v0.12.0 or later, use the plugin [`@mothtrap/vite`](https://github.com/amedina068/mothtrap-js/tree/main/vite#readme). Each build uploads its maps, and you need no release:
+
+```js
+// vite.config.js
+import mothtrap from "@mothtrap/vite";
+
+export default { plugins: [mothtrap()] };
+```
+
+### With the CLI
+
+For another build tool, or for Mothtrap v0.6.0 or later, upload the maps of each release with the Mothtrap CLI.
 
 1. In Mothtrap, open **Account**, then **API tokens**. Make a token with the ability `releases:write`, and put it in `MOTHTRAP_TOKEN`.
 2. Give one release name to the build and to `init`. With Vite:

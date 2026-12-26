@@ -12,6 +12,7 @@ The JavaScript SDKs of [Mothtrap](https://mothtrap.amedina.me), a self-hosted er
 | Vue 3, with or without Inertia | [`@mothtrap/vue`](https://www.npmjs.com/package/@mothtrap/vue) | [vue](vue#readme) |
 | React 18 or 19, Next.js, with or without Inertia | [`@mothtrap/react`](https://www.npmjs.com/package/@mothtrap/react) | [react](react#readme) |
 | Node.js 18 or later | [`@mothtrap/node`](https://www.npmjs.com/package/@mothtrap/node) | [node](node#readme) |
+| Source maps of a Vite build | [`@mothtrap/vite`](https://www.npmjs.com/package/@mothtrap/vite) | [vite](vite#readme) |
 
 Each README has the setup, the options, the privacy defaults and the troubleshooting table.
 

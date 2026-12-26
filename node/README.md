@@ -419,7 +419,7 @@ If you build the app with TypeScript or a bundler, deploy the `.map` files with 
 node --enable-source-maps dist/server.js
 ```
 
-Do not upload the maps of a Node app to Mothtrap. The upload is only for web pages.
+If Vite builds your server code, use the plugin [`@mothtrap/vite`](https://github.com/amedina068/mothtrap-js/tree/main/vite#readme) instead. For another build tool, do not upload the maps of a Node app to Mothtrap.
 
 ## When Mothtrap is down
 
