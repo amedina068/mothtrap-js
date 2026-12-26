@@ -8,6 +8,7 @@ CAUTION: The publish starts when the checks are green. The `npm` environment wai
 
 1. Make sure that CI and Contract are green on `main`.
 2. In a pull request, change the version in these files:
+   - `package.json` of the repo
    - `browser/package.json` and `browser/src/version.ts`
    - `vue/package.json`, `vue/src/version.ts`, and the dependency of `@mothtrap/vue` on `@mothtrap/browser`
    - `react/package.json`, `react/src/version.ts`, and the dependency of `@mothtrap/react` on `@mothtrap/browser`

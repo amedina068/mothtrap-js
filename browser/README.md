@@ -297,12 +297,12 @@ After a refused key or origin, the SDK sends nothing more on this page. Correct 
 
 | SDK | Protocol | Oldest Mothtrap server |
 |---|---|---|
-| 0.9 | 1.4 | v0.4.0. The debug ids need v0.12.0. |
+| 0.9 | 1.4 | v0.4.0. The allowed origins of a key need v0.6.0, and the debug ids need v0.12.0. |
 | 0.4 to 0.8 | 1.3 | v0.4.0. The allowed origins of a key need v0.6.0. |
 | 0.3 | 1.1 | v0.4.0. The allowed origins of a key need v0.6.0. |
 | 0.2 | 1.1 | v0.4.0 |
 
-The SDK works in Chrome, Edge, Firefox and Safari of the last 5 years. The bundle is about 12.5 KiB with gzip.
+The SDK works in Chrome, Edge, Firefox and Safari of the last 5 years. The bundle is about 12.7 KiB with gzip.
 
 [Changelog](https://github.com/amedina068/mothtrap-js/blob/main/browser/CHANGELOG.md)
 
