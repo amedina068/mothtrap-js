@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { scrubText } from "../src/frames";
 import * as Mothtrap from "../src/index";
@@ -41,6 +42,26 @@ describe("captureException", () => {
       version: SDK_VERSION,
       packages: [{ name: "npm:@mothtrap/node", version: SDK_VERSION }],
     });
+  });
+
+  test("the debug id of a file has the path of its frames", async () => {
+    const registry = globalThis as { __mothtrapDebugIds?: Record<string, string> };
+    const path = join(process.cwd(), "dist", "server.mjs");
+    const debug_id = "85314830-023f-5cf1-a267-535f4e37bb17";
+    const error = new Error("render");
+    error.stack = `Error: render\n    at render (${pathToFileURL(path)}:9:120)`;
+    try {
+      registry.__mothtrapDebugIds = { [`Error\n    at ${pathToFileURL(path)}:1:40`]: debug_id };
+      const { client, sent } = makeClient();
+      client.captureException(error);
+      const [event] = await sentEvents(client, sent);
+      expect(event!.exceptions![0]!.frames![0]!.abs_path).toBe(path);
+      expect(event!.debug_meta).toEqual({
+        images: [{ type: "sourcemap", code_file: path, debug_id }],
+      });
+    } finally {
+      delete registry.__mothtrapDebugIds;
+    }
   });
 
   test("the version constant is the version of package.json", () => {

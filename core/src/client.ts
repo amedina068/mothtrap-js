@@ -17,7 +17,7 @@ import {
   textOf,
   words,
 } from "./serialize";
-import { attempt, errorFields, titleOf, toExceptions } from "./stack";
+import { attempt, debugMeta, errorFields, titleOf, toExceptions } from "./stack";
 import { atLeast, type Transport } from "./transport";
 import type {
   BaseOptions,
@@ -669,6 +669,7 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
       fingerprint: fingerprint?.length
         ? fingerprint.map((part) => cutString(safeText(part), 200))
         : undefined,
+      debug_meta: attempt(() => debugMeta(partial.exceptions)),
     } as MothtrapEvent);
     if (!BROWSER) this.extend?.(event, scope);
     const { beforeSend } = options;

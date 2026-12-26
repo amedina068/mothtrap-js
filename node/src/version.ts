@@ -2,4 +2,4 @@
 export const SDK_VERSION = "0.8.0";
 
 /** The protocol version that the SDK speaks (PROTOCOL.md, section 15). */
-export const PROTOCOL_VERSION = "1.3";
+export const PROTOCOL_VERSION = "1.4";

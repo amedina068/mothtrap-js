@@ -179,6 +179,19 @@ const scenarios = {
     );
     await flush();
   },
+  async debug_ids() {
+    init();
+    const { pay } = await import("./debug/pay.mjs");
+    await import("./debug/other.mjs");
+    try {
+      pay();
+    } catch (error) {
+      Mothtrap.captureException(error);
+    }
+    await flush();
+    const debug_id = "85314830-023f-5cf1-a267-535f4e37bb17";
+    output.expect = { debug_ids: [{ file: join("debug", "pay.mjs"), debug_id }] };
+  },
   async message_template() {
     init();
     Mothtrap.captureMessage("Order {order} failed", "error", { params: { order: 42 } });

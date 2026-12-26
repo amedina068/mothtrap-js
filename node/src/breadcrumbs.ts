@@ -15,9 +15,11 @@ import {
   needStack,
   runtime,
 } from "@mothtrap/core";
+import { framePath } from "./frames";
 import { all, listen } from "./server";
 
 runtime.isProxy = types.isProxy;
+runtime.pathOf = framePath;
 runtime.crypto = webcrypto as Crypto;
 
 let channels: boolean | undefined;

@@ -128,6 +128,17 @@ const scenarios = {
     await Mothtrap.flush(5000);
   },
 
+  async debug_ids(env) {
+    start(env);
+    const { pay } = await import("/debug/pay.js");
+    await import("/debug/other.js");
+    setTimeout(pay, 0);
+    await sleep(50);
+    await Mothtrap.flush(5000);
+    const debug_id = "85314830-023f-5cf1-a267-535f4e37bb17";
+    return { expect: { debug_ids: [{ file: "/debug/pay.js", debug_id }] } };
+  },
+
   async message_template(env) {
     start(env);
     Mothtrap.captureMessage("Order {order} failed", "error", { params: { order: 42 } });

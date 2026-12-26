@@ -39,6 +39,7 @@
   "capabilities": [
     "exception_source",
     "exception_group",
+    "debug_ids",
     "outage_pause",
     "background_queue",
     "queue_bound",

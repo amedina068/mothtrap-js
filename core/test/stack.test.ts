@@ -1,6 +1,6 @@
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test } from "vitest";
 import { exceptionTreeErrors } from "../../.mothtrap-protocol/contract/server/server.mjs";
-import { parseStack, toExceptions } from "../src/stack";
+import { debugMeta, parseStack, toExceptions } from "../src/stack";
 import type { ExceptionValue } from "../src/types";
 
 describe("parseStack", () => {
@@ -445,5 +445,72 @@ describe("SuppressedError", () => {
     const circle = make(undefined, undefined);
     Object.assign(circle, { error: circle, suppressed: circle });
     expect(toExceptions(circle, { type: "generic" })).toHaveLength(1);
+  });
+});
+
+describe("debugMeta", () => {
+  const registry = globalThis as { __mothtrapDebugIds?: Record<string, string> };
+  const site = "https://shop.example.com/build/assets";
+  const id = (digit: number) => `${digit}5314830-023f-5cf1-a267-535f4e37bb17`;
+  const image = (file: string, digit: number) => ({
+    type: "sourcemap",
+    code_file: `${site}/${file}`,
+    debug_id: id(digit),
+  });
+  const thrown = (...files: string[]): ExceptionValue[] => [
+    { frames: files.map((file) => ({ abs_path: `${site}/${file}` })) },
+  ];
+  afterEach(() => {
+    delete registry.__mothtrapDebugIds;
+  });
+
+  test.each([
+    [
+      "V8",
+      `Error\n    at ${site}/app.js:1:40`,
+      `Error\n    at Object.<anonymous> (${site}/lazy.js?t=1:1:40)\n    at load (${site}/app.js:2:1)`,
+    ],
+    [
+      "JavaScriptCore",
+      `module code@${site}/app.js:1:40\nevaluate@[native code]\nmoduleEvaluation@[native code]`,
+      `global code@${site}/lazy.js:1:40`,
+    ],
+    ["SpiderMonkey", `@${site}/app.js:1:40\n`, `@${site}/lazy.js:1:40\nload@${site}/app.js:2:1\n`],
+  ])("reads the stacks of %s", (_, app, lazy) => {
+    registry.__mothtrapDebugIds = { [app]: id(1), [lazy]: id(2) };
+    expect(debugMeta(thrown("lazy.js", "app.js", "lazy.js"))).toEqual({
+      images: [image("app.js", 1), image("lazy.js", 2)],
+    });
+  });
+
+  test("sends only the files in the stacks of the event", () => {
+    registry.__mothtrapDebugIds = {
+      [`@${site}/app.js:1:40`]: id(1),
+      [`@${site}/other.js:1:40`]: id(2),
+      [`@${site}/cause.js:1:40`]: id(3),
+    };
+    expect(debugMeta([...thrown("app.js"), ...thrown("cause.js")])).toEqual({
+      images: [image("app.js", 1), image("cause.js", 3)],
+    });
+    expect(debugMeta(thrown("no-id.js"))).toBeUndefined();
+    expect(debugMeta(undefined)).toBeUndefined();
+  });
+
+  test("the first id of a file wins, and a stack with no file has no id", () => {
+    registry.__mothtrapDebugIds = {
+      Error: id(4),
+      "[object Object]": id(5),
+      [`@${site}/app.js:1:40`]: id(1),
+      [`@${site}/app.js:9:9`]: id(2),
+    };
+    expect(debugMeta(thrown("app.js"))).toEqual({ images: [image("app.js", 1)] });
+  });
+
+  test("sends 100 ids at most", () => {
+    const files = Array.from({ length: 120 }, (_, index) => `chunk-${index}.js`);
+    registry.__mothtrapDebugIds = Object.fromEntries(
+      files.map((file) => [`@${site}/${file}:1:40`, id(1)]),
+    );
+    expect(debugMeta(thrown(...files))?.images).toHaveLength(100);
   });
 });

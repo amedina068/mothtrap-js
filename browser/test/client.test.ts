@@ -35,6 +35,31 @@ describe("captureException", () => {
     });
   });
 
+  test("it sends the debug ids of the files in the stack", async () => {
+    const registry = globalThis as { __mothtrapDebugIds?: Record<string, string> };
+    const url = "https://shop.example.com/build/assets/app-3f9c2a1b.js";
+    const debug_id = "85314830-023f-5cf1-a267-535f4e37bb17";
+    const error = new Error("minified");
+    error.stack = `Error: minified\n    at p2t (${url}:262:312077)`;
+    try {
+      registry.__mothtrapDebugIds = {
+        [`Error\n    at ${url}:1:40`]: debug_id,
+        "Error\n    at https://shop.example.com/build/assets/other.js:1:40": debug_id,
+      };
+      const { client, sent } = makeClient();
+      client.captureException(error);
+      client.captureException(thrown("no id"));
+      client.captureMessage("no stack");
+      const [first, ...others] = await sentEvents(client, sent);
+      expect(first!.debug_meta).toEqual({
+        images: [{ type: "sourcemap", code_file: url, debug_id }],
+      });
+      for (const event of others) expect(event).not.toHaveProperty("debug_meta");
+    } finally {
+      delete registry.__mothtrapDebugIds;
+    }
+  });
+
   test("the version constant is the version of package.json", () => {
     const pkg = JSON.parse(readFileSync(`${process.cwd()}/package.json`, "utf8"));
     expect(SDK_VERSION).toBe(pkg.version);

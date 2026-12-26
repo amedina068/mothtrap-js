@@ -459,6 +459,7 @@ After a refused key, the SDK sends nothing more in this process. Correct the cau
 
 | SDK | Node | Protocol | Oldest Mothtrap server |
 |---|---|---|---|
+| 0.9 | 18 and later | 1.4 | v0.4.0. The debug ids need v0.12.0. |
 | 0.4 to 0.8 | 18 and later | 1.3 | v0.4.0 |
 
 The SDK works with ES modules, CommonJS and Bun, and has no dependencies.
