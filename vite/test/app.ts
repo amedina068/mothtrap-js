@@ -1,4 +1,7 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import {
+  chmodSync,
   cpSync,
   mkdirSync,
   mkdtempSync,
@@ -37,7 +40,9 @@ afterAll(() => {
 
 /** A new folder with a small app: an entry, a shared file, a lazy chunk, a worker and a style. */
 export function makeApp(files: Record<string, string> = {}): string {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "mothtrap-vite-")));
+  // On Windows, the temporary folder can have a short name such as RUNNER~1. Vite needs the long
+  // name.
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "mothtrap-vite-")));
   folders.push(root);
   cpSync(fixture, root, { recursive: true });
   for (const [name, content] of Object.entries(files)) {
@@ -51,6 +56,21 @@ export function makeApp(files: Record<string, string> = {}): string {
 export function change(root: string, name: string, edit: (code: string) => string): void {
   const path = join(root, name);
   writeFileSync(path, edit(readFileSync(path, "utf8")));
+}
+
+/** Makes a file impossible to delete, as a program that uses it does on Windows. */
+export async function hold(file: string): Promise<() => Promise<void>> {
+  if (process.platform !== "win32") {
+    chmodSync(dirname(file), 0o500);
+    return async () => chmodSync(dirname(file), 0o700);
+  }
+  const open = `$file = [IO.File]::Open('${file}', 'Open', 'Read', 'Read'); 'open'; Start-Sleep 60`;
+  const program = spawn("powershell", ["-NoProfile", "-Command", open]);
+  await once(program.stdout, "data");
+  return async () => {
+    program.kill();
+    await once(program, "exit");
+  };
 }
 
 /** The files of a folder, by their path with slashes. */
@@ -81,6 +101,9 @@ export interface Build {
   /** All the output of the build. */
   output: string;
 }
+
+/** A path as the plugin shows it: with the separator of the system. */
+export const shown = (path: string) => path.split("/").join(sep);
 
 /** The files of the tests that are not the maps of the build. */
 const KEPT = ["vendor.js.map", "level.map", "old.js.map", "locked/open.js.map"];
