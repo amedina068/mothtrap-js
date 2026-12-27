@@ -144,7 +144,7 @@ import { init } from '@mothtrap/react'
 init({
   url: process.env.NEXT_PUBLIC_MOTHTRAP_URL,
   key: process.env.NEXT_PUBLIC_MOTHTRAP_BROWSER_KEY,
-  release: process.env.NEXT_PUBLIC_RELEASE,
+  release: process.env.NEXT_PUBLIC_MOTHTRAP_RELEASE,
 })
 ```
 
@@ -158,7 +158,7 @@ import { init } from '@mothtrap/react'
 init({
   url: process.env.NEXT_PUBLIC_MOTHTRAP_URL,
   key: process.env.NEXT_PUBLIC_MOTHTRAP_BROWSER_KEY,
-  release: process.env.NEXT_PUBLIC_RELEASE,
+  release: process.env.NEXT_PUBLIC_MOTHTRAP_RELEASE,
 })
 
 export function Mothtrap() {
@@ -188,7 +188,7 @@ A server component can render `ErrorBoundary`. Give a node to its `fallback` the
 
 ### Source maps of Next.js
 
-The Mothtrap CLI does not work with the maps of Turbopack. [Source maps: Next.js](https://github.com/amedina068/mothtrap-js/blob/main/docs/source-maps.md#nextjs) has the script for the upload.
+The Mothtrap CLI 0.3.0 or later uploads the maps of a Next.js build. [Source maps: Next.js](https://github.com/amedina068/mothtrap-js/blob/main/docs/source-maps.md#nextjs) has the steps.
 
 ## The error boundary
 
