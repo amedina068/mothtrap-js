@@ -29,7 +29,7 @@ done && find . -name '*.map' -delete
 
 ## Next.js
 
-Do not use the Mothtrap CLI for Next.js. With Turbopack, a map does not have the name of its script, and the server finds a map by that name. The script below gives each map the name of its script.
+Use the [Mothtrap CLI](https://github.com/amedina068/mothtrap-cli#source-maps) 0.3.0 or later. It finds the `.next` folder and gives each map the name of its script, also for a build with Turbopack.
 
 1. Make a [token](../browser#source-maps) and put it in `MOTHTRAP_TOKEN`.
 2. Turn on the maps of the browser files:
@@ -39,30 +39,16 @@ Do not use the Mothtrap CLI for Next.js. With Turbopack, a map does not have the
    export default { productionBrowserSourceMaps: true }
    ```
 
-3. Build, upload the maps and delete them. Replace `1` with the id of the project:
+3. Give the same release to the SDK and to the CLI. Build, then upload the maps and delete them:
 
    ```sh
-   set -e
-   export RELEASE="$(git rev-parse HEAD)"
-   export MOTHTRAP_URL=https://errors.example.com
-   NEXT_PUBLIC_RELEASE="$RELEASE" npx next build
-   cd .next/static/chunks
-   grep -rl '^//# sourceMappingURL=' --include='*.js' . | sed 's|^\./||' | while read -r script; do
-     name="${script##*/}"
-     folder="${script%"$name"}"
-     map="$(sed -n 's|^//# sourceMappingURL=||p' "$script" | tail -n 1)"
-     # The browser asks for app/orders/%5Bid%5D, not for app/orders/[id].
-     path="$(printf %s "$folder" | sed 's/\[/%5B/g; s/\]/%5D/g; s/@/%40/g')"
-     curl -sS --fail-with-body -X POST "$MOTHTRAP_URL/api/v1/projects/1/source-maps" \
-       -H "Authorization: Bearer $MOTHTRAP_TOKEN" \
-       -F "release=$RELEASE" \
-       -F "url_prefix=~/_next/static/chunks/$path" \
-       -F "files[]=@\"$folder$map\";filename=$name.map" || exit 1
-   done
-   cd -
-   find .next/static -name '*.map' -delete
+   export NEXT_PUBLIC_MOTHTRAP_RELEASE="$(git rev-parse HEAD)"
+   npx next build
+   mothtrap sourcemaps upload --delete-after
    ```
+
+   In the browser code, give this value to the SDK: `release: process.env.NEXT_PUBLIC_MOTHTRAP_RELEASE`.
 
 4. Deploy. The maps are not in the deploy, so your source is not public.
 
-If you use `basePath` or `assetPrefix`, put its path before `/_next` in `url_prefix`.
+The CLI reads `basePath` and `assetPrefix` from the config of the build. To see the names of the maps before the upload, add `--dry-run`.
