@@ -16,7 +16,7 @@ import { removeMaps } from "../src/clean";
 const first = process.cwd();
 let base: string;
 beforeEach(() => {
-  base = realpathSync(mkdtempSync(join(tmpdir(), "mothtrap-clean-")));
+  base = realpathSync.native(mkdtempSync(join(tmpdir(), "mothtrap-clean-")));
 });
 afterEach(() => {
   process.chdir(first);
@@ -87,9 +87,9 @@ test("reads a file URL, the sections of a map, and a map of a file of this build
 });
 
 // On macOS, the temporary folder is a link: /var is /private/var. A container can build in it.
-test.skipIf(process.platform === "win32")("works in a temporary folder that is a link", () => {
+test("works in a temporary folder that is a link", () => {
   write(join(base, "private/var/0a1b/sw.js"), "sw");
-  symlinkSync(join(base, "private/var"), join(base, "var"));
+  symlinkSync(join(base, "private/var"), join(base, "var"), "junction");
   for (const name of ["app", "private/var/app", "var/app"]) {
     const root = join(base, name);
     mkdirSync(root, { recursive: true });

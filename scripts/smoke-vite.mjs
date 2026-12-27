@@ -22,7 +22,8 @@ import { fileURLToPath } from "node:url";
 import { FakeServer } from "../vite/test/server.ts";
 
 const repository = join(dirname(fileURLToPath(import.meta.url)), "..");
-const base = realpathSync(mkdtempSync(join(tmpdir(), "mothtrap-smoke-")));
+// On Windows, the temporary folder can have a short name such as RUNNER~1.
+const base = realpathSync.native(mkdtempSync(join(tmpdir(), "mothtrap-smoke-")));
 const app = join(base, "my shop");
 const windows = process.platform === "win32";
 
