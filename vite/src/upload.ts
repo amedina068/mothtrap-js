@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { request as httpRequest, type IncomingHttpHeaders } from "node:http";
 import { request as httpsRequest } from "node:https";
+import { Readable } from "node:stream";
 import { LOGIN, Problem, type Settings } from "./settings";
 import { PLUGIN_VERSION } from "./version";
 
@@ -246,10 +247,21 @@ class Api {
       request.on("error", (error: NodeJS.ErrnoException) =>
         fail(`is not available (${error.code ?? "network error"})`),
       );
-      for (const part of parts) request.write(part);
-      request.end();
+      Readable.from(pieces(parts)).pipe(request);
     });
   }
+}
+
+/** The size of one write to the network. */
+const PIECE = 64 * 1024;
+
+/**
+ * The body in small pieces. Windows tells the progress of a write only at its end, so one large
+ * write on a slow connection looks like no progress.
+ */
+function* pieces(parts: Buffer[]): Generator<Buffer> {
+  for (const part of parts)
+    for (let at = 0; at < part.length; at += PIECE) yield part.subarray(at, at + PIECE);
 }
 
 const slugs = (projects: { slug: string }[]): string => {

@@ -37,15 +37,17 @@ test("reads the login of the CLI and the project file of a parent folder", () =>
   expect(find({}).project).toBe("12");
 });
 
-test("reads the login file from XDG_CONFIG_HOME, with the two kinds of TOML text", () => {
-  if (process.platform === "win32") return;
+test("reads the login file from the folder of the env, with the two kinds of TOML text", () => {
+  const windows = process.platform === "win32";
+  const name = windows ? "APPDATA" : "XDG_CONFIG_HOME";
   login('url=\'https://a.example.com\' # one\ntoken = "7|a\\"b"\n', join(home, "xdg"));
-  expect(find({}, {}, { XDG_CONFIG_HOME: join(home, "xdg") })).toMatchObject({
+  expect(find({}, {}, { [name]: join(home, "xdg") })).toMatchObject({
     url: "https://a.example.com",
     token: '7|a"b',
   });
-  // A relative path is not valid.
-  expect(() => find({}, {}, { XDG_CONFIG_HOME: "xdg" })).toThrow("There is no login.");
+  // A relative path is not valid. Windows has no XDG_CONFIG_HOME.
+  if (!windows)
+    expect(() => find({}, {}, { XDG_CONFIG_HOME: "xdg" })).toThrow("There is no login.");
 });
 
 test("an option is first, then the env, then the files", () => {
@@ -138,7 +140,7 @@ test("refuses a value that is not correct", () => {
 test("reads process.env by default", () => {
   vi.stubEnv("HOME", home);
   vi.stubEnv("XDG_CONFIG_HOME", undefined);
-  if (process.platform === "win32") return;
+  vi.stubEnv("APPDATA", join(home, ".config"));
   login('url = "https://errors.example.com"\ntoken = "7|abc"\n');
   expect(findSettings({}, app, {}).login).toBe(true);
 });

@@ -130,3 +130,38 @@ jobs:
           npm init --yes
           npm install --ignore-scripts ./mothtrap-node-*.tgz
           node "$GITHUB_WORKSPACE/scripts/smoke.mjs"
+
+  # The plugin reads and deletes files of the app, so the paths of the system are important.
+  # The job `test` runs the same tests on Linux.
+  vite:
+    name: The Vite plugin on ${{ matrix.os }}
+    needs: check
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install the dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Run the tests of the plugin
+        run: npm test --workspace vite
+
+      - name: Build a real app with the packed plugin
+        if: ${{ !cancelled() }}
+        run: |
+          npm run build --workspace vite
+          node scripts/smoke-vite.mjs
