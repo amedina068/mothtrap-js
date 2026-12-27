@@ -2,7 +2,7 @@
 
 The React SDK of [Mothtrap](https://mothtrap.amedina.me), a self-hosted error tracker. It sends the errors of React components, and all the other errors of the page, to your Mothtrap server.
 
-[npm](https://www.npmjs.com/package/@mothtrap/react) · [Mothtrap server](https://github.com/amedina068/mothtrap) · [Website](https://mothtrap.amedina.me) · Other SDKs: [Browser](https://github.com/amedina068/mothtrap-js/tree/main/browser), [Vue](https://github.com/amedina068/mothtrap-js/tree/main/vue), [Node.js](https://github.com/amedina068/mothtrap-js/tree/main/node), [PHP](https://github.com/amedina068/mothtrap-php), [Laravel](https://github.com/amedina068/mothtrap-laravel), [Python](https://github.com/amedina068/mothtrap-python)
+[npm](https://www.npmjs.com/package/@mothtrap/react) · [Mothtrap server](https://github.com/amedina068/mothtrap) · [Website](https://mothtrap.amedina.me) · [CLI](https://github.com/amedina068/mothtrap-cli) · [Protocol](https://github.com/amedina068/mothtrap-protocol) · Other SDKs: [Browser](https://github.com/amedina068/mothtrap-js/tree/main/browser), [Vue](https://github.com/amedina068/mothtrap-js/tree/main/vue), [Node.js](https://github.com/amedina068/mothtrap-js/tree/main/node), [PHP](https://github.com/amedina068/mothtrap-php), [Laravel](https://github.com/amedina068/mothtrap-laravel), [Python](https://github.com/amedina068/mothtrap-python)
 
 ## Install
 

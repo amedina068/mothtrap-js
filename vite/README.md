@@ -2,6 +2,8 @@
 
 The [Mothtrap](https://mothtrap.amedina.me) plugin for Vite. After `vite build`, your errors show the original file and line. You need no release and no second command.
 
+[npm](https://www.npmjs.com/package/@mothtrap/vite) · [Mothtrap server](https://github.com/amedina068/mothtrap) · [Website](https://mothtrap.amedina.me) · [CLI](https://github.com/amedina068/mothtrap-cli) · [Protocol](https://github.com/amedina068/mothtrap-protocol) · SDKs: [Browser](https://github.com/amedina068/mothtrap-js/tree/main/browser), [Vue](https://github.com/amedina068/mothtrap-js/tree/main/vue), [React](https://github.com/amedina068/mothtrap-js/tree/main/react), [Node.js](https://github.com/amedina068/mothtrap-js/tree/main/node), [PHP](https://github.com/amedina068/mothtrap-php), [Laravel](https://github.com/amedina068/mothtrap-laravel), [Python](https://github.com/amedina068/mothtrap-python)
+
 It works with Vite 5, 6, 7 and 8, in client and server builds, and with the Laravel plugin. Mothtrap must be v0.12.0 or later.
 
 ## Install
