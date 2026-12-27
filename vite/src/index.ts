@@ -2,6 +2,7 @@
 // map, and uploads the maps. The SDK sends the ids of the files in a stack, so the server finds
 // the maps with no release.
 import { dirname, relative, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Plugin, ResolvedConfig, Rollup, UserConfig } from "vite";
 import { isSourceMap, removeMaps } from "./clean";
 import { readDebugId, STATEMENT, withDebugId } from "./debug-id";
@@ -146,8 +147,17 @@ export default function mothtrap(options: MothtrapOptions = {}): Plugin[] {
           const others = new Set<string>();
           for (const [folder, remove] of folders) {
             if (!remove) continue;
-            const result = removeMaps(folder, { since: start, publicDir, skip, built });
-            removed += result.removed;
+            const remaining = () => {
+              const result = removeMaps(folder, { since: start, publicDir, skip, built });
+              removed += result.removed;
+              return result;
+            };
+            let result = remaining();
+            // On Windows, a virus scanner or an editor can use a new file for a short time.
+            if (result.left.length) {
+              await sleep(500);
+              result = remaining();
+            }
             for (const file of result.left) left.add(relative(root, file));
             for (const file of result.others) others.add(relative(root, file));
           }
