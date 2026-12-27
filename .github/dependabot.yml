@@ -17,6 +17,13 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+    # The root package has React 18 for the tests on React 18. The react
+    # workspace has the newest major version.
+    ignore:
+      - dependency-name: react
+        update-types: ["version-update:semver-major"]
+      - dependency-name: react-dom
+        update-types: ["version-update:semver-major"]
     groups:
       npm-dev:
         dependency-type: development
