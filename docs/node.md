@@ -51,33 +51,37 @@ CAUTION: After an uncaught exception, the state of the process is not known. Use
 
 ## Scrub rules
 
-`scrub` has two groups of rules.
+`scrub` filters credentials before they leave your app. It has the default rules of the Mothtrap server. The rules apply to each error, message, tag, context, breadcrumb and request, to `extra` and to the data of the user.
 
-**The names of the keys.** The value of a sensitive key becomes `[Filtered]`, for example `password`, `token`, `secret`, `cookie`, `session`, `card_number`, `cvc`, `otp` and `pin`. This applies to the query, the body, `extra`, the contexts, `user.data` and the data of the breadcrumbs. The keys `code` and `key` of a query are also sensitive.
+**The names of the keys.** The value of a sensitive key becomes `[Filtered]`, for example `password`, `token`, `secret`, `cookie`, `card_number`, `cvc`, `otp` and `pin`. This also applies to a key in a text: `password=x`, `{ password: 'x' }`, `--api-key x`, `<password>x</password>` and JSON.
 
-**The text.** These rules apply to the text of an error, of a message, of a console breadcrumb and of the user:
-
-- Card numbers, tokens with a known form, and the user info of a URL become `[Filtered]`. The user info is all the text before the last `@` of `https://user:password@host`. With no `https:`, a host with a domain or a port must follow the `@`, for example in `admin:PASSWORD@proxy:8080`. The text `queue:emails@redis` stays.
-- These rules also apply to a percent-encoded text. If it has a secret, no part of it goes out.
-- The value after a sensitive key becomes `[Filtered]`, for example in `password=x`, `{ password: 'x' }` and JSON.
-- In the webhook URL of a Microsoft Teams workflow or of Google Chat, the values of `sig`, `key` and `token` become `[Filtered]`. This also applies in JSON text with `\u0026`, and in the query of another URL.
+- The keys `code` and `key` are sensitive in a query, a form and a body. In other data, `code` is often the cause of an error, so it stays.
+- A name that only contains such a word stays, for example `password_policy` and `token_type`. But if the value of `token_type` is a random text, it becomes `[Filtered]`.
 - In `password: x`, the value must have 6 or more characters with a letter and a digit. A token must have 16 or more characters.
 
-In the user, the digits of `id` and `username` are never a card number. This also applies to a field with the name of a phone, for example `phone` or `mobile_number`, if its value has the form of a phone number. The other rules apply to these fields. With `scrub: false`, the SDK still filters the credentials of the user by the name of the field, but the object `data` of the user goes out as it is.
+**The values.** These values become `[Filtered]` with each key:
 
-Other places have a part of the text rules:
+- Card numbers, private keys, JSON Web Tokens, the hashes of passwords and tokens with a known form.
+- The password of a URL, for example in `https://user:password@host`. With no `https:`, a host must follow the `@`, for example in `admin:PASSWORD@proxy:8080`. The text `queue:emails@redis` stays.
+- The secret part of a webhook URL: Slack, Discord, Telegram, Zapier, Make, Microsoft Teams and Google Chat.
+- A secret in a percent-encoded text.
 
-- A body that is only text and contains a sensitive word, for example `password`, becomes `[Filtered]`. In each other body, the card numbers and the tokens with a known form become `[Filtered]`.
-- In the source lines, a bearer token, a Mothtrap key, a JSON Web Token and the user info of a URL become `[Filtered]`.
+**The URL of a request.** A part of the path with 32 or more characters and a digit becomes `[Filtered]`, but a UUID stays. The route also tells which part is a secret, for example in `/reset/:token`.
+
+In the user, the digits of `id` and `username` are never a card number. A phone number also stays. With `scrub: false`, the SDK still filters the credentials of the user, but the object `data` of the user goes out as it is.
+
+Two places have other rules:
+
+- In the source lines, a bearer token, a Mothtrap key, a JSON Web Token and the password of a URL become `[Filtered]`.
 - In the URL of an outgoing request, a part of the path that looks like a key or an email address becomes `[Filtered]`.
 
 These values go out:
 
-- A secret in the text of a value in your tags, `extra`, contexts and breadcrumbs. There, the SDK reads only the names of the keys.
 - A secret in usual text, for example `the password is x` or `password: Mark`.
 - A token in a URL with no scheme, for example `TOKEN@host`, because it has the form of an email address.
 - The `name` of a team, a plan, a company or a product.
+- An email address in a text. To hide it, use the switch of the project on the server.
 
 `Authorization`, `Cookie`, `Set-Cookie` and `Proxy-Authorization` go out only if you add them to `requestHeaders`. With `scrub`, their values are still `[Filtered]`. A header that is a URL, for example `Referer`, has no query string.
 
-`scrubAllow` does not count upper case, `-` and `_`. The rules for card numbers and tokens still apply to an allowed key. The Mothtrap server applies its own rules to each event.
+`scrubAllow` does not count upper case, `-` and `_`. The rules for the values still apply to an allowed key.

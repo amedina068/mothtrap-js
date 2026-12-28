@@ -14,17 +14,34 @@ describe("a body that is a text", () => {
   const body = (type: string, value: unknown, options = {}) =>
     collect({ headers: { "content-type": type }, body: value }, options).body;
 
-  test("a sensitive word hides the whole text", () => {
-    for (const [type, value] of [
-      ["application/json", '{"email":"a@example.com","password":"hunter2"'],
-      ["application/json", Buffer.from("{'Api-Key': 'hunter2'}")],
-      ["application/json", '"password=hunter2"'],
-      ["text/plain", "user=a&access token=hunter2"],
-      ["text/plain", `${"x".repeat(5000)} secret=hunter2`],
-      ["text/xml", "<Password>hunter2</Password>"],
+  test("only the secret goes away", () => {
+    const F = "[Filtered]";
+    for (const [type, value, expected] of [
+      // The body is cut.
+      [
+        "application/json",
+        '{"email":"a@example.com","password":"hunter2"',
+        `{"email":"a@example.com","password":"${F}"`,
+      ],
+      ["application/json", Buffer.from("{'Api-Key': 'hunter2'}"), `{'Api-Key': '${F}'}`],
+      ["application/json", '"password=hunter2"', `password=${F}`],
+      ["text/plain", "user=a&access_token=hunter2", `user=a&access_token=${F}`],
+      ["text/plain", "user=a&access token=hunter2", `user=a&access token=${F}`],
+      ["text/xml", "<Password>hunter2</Password>", `<Password>${F}</Password>`],
     ] as const) {
-      expect(body(type, value), String(value)).toBe("[Filtered]");
+      expect(body(type, value), String(value)).toBe(expected);
     }
+    for (let before = 1000; before < 1030; before++)
+      expect(body("text/plain", `${"x".repeat(before)} secret=hunter2`)).not.toContain("hun");
+  });
+
+  test("a private key in many texts hides the body", () => {
+    const lines = [
+      "-----BEGIN PRIVATE KEY-----",
+      "MIIEowIBAAKCAQEA1234",
+      "-----END PRIVATE KEY-----",
+    ];
+    expect(body("application/json", { lines })).toBe("[Filtered]");
   });
 
   test("another text goes out, cut to 1,024 characters", () => {

@@ -16,15 +16,12 @@ import {
   normalizeMap,
   property,
   type RequestData,
-  scrubbed,
+  type Rules,
   sendAll,
   type Trace,
-  textOf,
   type User,
 } from "@mothtrap/core";
 import type { RequestBodyPolicy } from "./types";
-
-const PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY/;
 
 // The headers that the SDK sends by default.
 export const DEFAULT_HEADERS: string[] = [
@@ -109,6 +106,7 @@ export function filterHeaders(
 ): Record<string, string> {
   const extra = options.requestHeaders.map((name) => name.toLowerCase());
   const allowed = new Set([...DEFAULT_HEADERS, ...extra]);
+  const { rules } = options.rule;
   const out: Record<string, string> = {};
   for (const [name, raw] of Object.entries(headers)) {
     const lower = name.toLowerCase();
@@ -116,29 +114,29 @@ export function filterHeaders(
     const value = headerValue(raw);
     if (value === undefined) continue;
     const url = URL_HEADERS.test(lower) || isUrl(value);
-    out[headerCase(lower)] = cutString(url ? bareUrl(value) : value, 1024);
+    const text = url ? bareUrl(value) : value;
+    out[headerCase(lower)] = cutString(rules ? rules.header(lower, text, url) : text, 1024);
   }
-  // The key rule comes last, so it wins.
-  return (normalizeMap(out, options.rule) as Record<string, string> | undefined) ?? {};
+  return out;
 }
 
-// The query as an object. A repeated key gives a list.
-export function queryData(search: string, rule: KeyRule): Record<string, string | string[]> {
+// The query or the form as an object. A repeated key gives a list.
+function pairs(text: string): Record<string, string | string[]> {
   const out: Record<string, string | string[]> = {};
   let count = 0;
-  for (const [key, value] of new URLSearchParams(search)) {
-    const text = cutString(scrubbed(rule, key, value, true), 1024);
+  for (const [key, value] of new URLSearchParams(text)) {
+    const part = cutString(value, 1024);
     const before = out[key];
     if (before === undefined) {
       if (count++ >= MAX_QUERY_KEYS) break;
-      out[key] = text;
+      out[key] = part;
     } else if (Array.isArray(before)) {
-      if (before.length < MAX_QUERY_KEYS) before.push(text);
+      if (before.length < MAX_QUERY_KEYS) before.push(part);
     } else {
-      out[key] = [before, text];
+      out[key] = [before, part];
     }
   }
-  return (normalizeMap(out, rule) as Record<string, string | string[]> | undefined) ?? {};
+  return (normalizeMap(out, sendAll) as Record<string, string | string[]> | undefined) ?? {};
 }
 
 function byteSize(value: unknown): number {
@@ -182,16 +180,12 @@ export function bodyData(
       // The text goes out as it is.
     }
   }
-  if (typeof body === "string" && form) body = new URLSearchParams(body);
-  const scrub = options.rule !== sendAll;
-  // A text has no keys to filter, so one sensitive word hides all of it. A private
-  // key can be in many strings, for example one string for each line.
-  if (
-    scrub &&
-    (typeof body === "string" ? options.rule(body) === 1 : PRIVATE_KEY.test(textOf(body, sendAll)))
-  )
-    return { body: "[Filtered]" };
-  return { body: normalize(body, options.rule, false, scrub) };
+  const { rules } = options.rule;
+  // The rules read the text, because a password with "&" is more than one value.
+  if (typeof body === "string" && form) return { body: pairs(rules ? rules.query(body) : body) };
+  const clean = (rules: Rules, copy: unknown) =>
+    typeof copy === "string" ? rules.body(copy) : rules.bodyValue(copy);
+  return { body: normalize(body, options.rule, false, undefined, undefined, clean) };
 }
 
 // Reads the W3C traceparent header into the trace object of the event.
@@ -221,7 +215,7 @@ export function requestUser(req: RequestLike, options: UserOptions): User | unde
       if (/^(string|number|bigint)$/.test(typeof value)) out[name] = value;
     }
     const id = String(out.id);
-    if ((/@|%40/.test(id) && !options.sendUserEmail) || hideSecrets(id, undefined, false) !== id)
+    if ((/@|%40/.test(id) && !options.sendUserEmail) || hideSecrets(id, undefined, true) !== id)
       delete out.id;
     return out;
   });
@@ -260,19 +254,25 @@ export function slimRequest(req: RequestLike, options: RequestOptions): RequestL
 }
 
 // The request data of an event, the client address and the trace ids.
-export function collectRequest(req: RequestLike, options: RequestOptions): CollectedRequest {
-  const raw = (req.originalUrl ?? req.url ?? "/").split("#")[0]!;
-  const mark = raw.indexOf("?");
-  const path = mark < 0 ? raw : raw.slice(0, mark);
-  const search = mark < 0 ? "" : raw.slice(mark + 1);
+// `transaction` can be the template of the route. It tells which part of the path is a secret.
+export function collectRequest(
+  req: RequestLike,
+  options: RequestOptions,
+  transaction?: string,
+): CollectedRequest {
+  const raw = req.originalUrl ?? req.url ?? "/";
   const host = headerValue(req.headers.host ?? req.headers[":authority"]) ?? "localhost";
   const scheme = req.protocol ?? (req.socket?.encrypted ? "https" : "http");
+  const full = `${scheme}://${host}${/^[?#]|^$/.test(raw) ? "/" : ""}${raw}`;
+  const { rules } = options.rule;
+  const [clean = ""] = (rules ? rules.url(full, transaction) : full).split("#");
+  const mark = clean.indexOf("?");
   const request: RequestData = {
     method: (req.method ?? "GET").toUpperCase(),
     // No query string and no fragment: they can hold tokens.
-    url: cutString(`${scheme}://${host}${path || "/"}`, 2048),
+    url: cutString(mark < 0 ? clean : clean.slice(0, mark), 2048),
   };
-  const query = queryData(search, options.rule);
+  const query = pairs(mark < 0 ? "" : clean.slice(mark + 1));
   if (Object.keys(query).length > 0) request.query = query;
   const headers = filterHeaders(req.headers, options);
   if (Object.keys(headers).length > 0) request.headers = headers;

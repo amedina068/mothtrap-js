@@ -3,20 +3,24 @@
 // object or list, and a maximum count of values and characters for each call.
 
 import { BROWSER, runtime } from "./runtime";
-import { hideSecrets } from "./secrets";
+import { exactKey } from "./scrub/keys";
+import { Rules } from "./scrub/rules";
 
 const MAX_DEPTH = 5;
 const MAX_STRING = 1024;
+const MAX_NAME = 256;
 const MAX_KEYS = 100;
 const MAX_NODES = 5000;
 const MAX_CHARS = 256 * 1024;
 // The characters of one breadcrumb. It runs on the path of the app, for each console call.
 const MAX_QUIET_CHARS = 16 * 1024;
+// The characters of one text that the rules of the Node build read.
+const MAX_READ = 8 * MAX_STRING;
 
 const FILTERED = "[Filtered]";
-// The form of a phone number: 15 digits at most, as in the standard E.164. Most cards have 16.
-const PHONE = /^\s*\+?(?:[\s()./-]*\d){1,15}[\s()./-]*$/;
-
+// The rule of the browser build for the keys. The Node build has all the rules of the server, in the
+// folder scrub. This rule must be small.
+//
 // The words of the server PII rule 3, and more. A key that contains one is
 // sensitive. A short word is also in normal words, for example "compass", so the
 // key must end with it. "ssn" and "dsn" are in "classname" and "kidsname". There a
@@ -30,16 +34,8 @@ const SENSITIVE =
 const USUAL =
   /author(?!i[sz]|.{0,6}(otp|pin|sid|sig|pass|clave))|(token|session)s?_?(count|limit|lifetime|minutes|seconds)(?=]|$)|boarding_pass$/gm;
 
-// More usual words. The browser has no space for them. An "s" that starts a secret
-// word is not a plural, for example in possessionsecret.
-const MORE_USUAL =
-  /(authentic(ity)?(?!a)|possession(s(?!e|i[dg]|sn))?|secretar(y|ies|iats?|ias?|ios?)(?![a-z])|(?<![a-z])assess(?=id(?![a-z])))(?!.{0,4}clave)/gm;
-
 // The last part of a parameter of a URL, for example "code" of "coupon[code]".
-const COMMON = BROWSER ? /^(code|key)$/m : /(^|[.[\]])(code|key)]?$/m;
-// The same words with a usual parent, for example "country[code]".
-const USUAL_PARENT =
-  /((countr|currenc)(y|ies)|postal|zip|errors?|status|exception)[.[]code]?$|(sort|cache)[.[]key]?$/m;
+const COMMON = /^(code|key)$/m;
 
 // The words of a key, in two lines. The two lines have userPin and user-pin as
 // user_pin. Only the first line splits an acronym from the next word, so DBPass
@@ -51,12 +47,14 @@ export const words = (key: string): string =>
     .join("\n");
 
 /**
- * What to do with the value of a key: 0 sends it, 1 filters it, 2 sends it with
- * no secret in its texts, 3 leaves the key out, and 4 is 2 for a phone number: its
- * digits are not a card number. In a parameter of a URL, "code" is a login code and "key" is an API
- * key. In an object, they are the code of an error and the key of a list.
+ * True when the value of a key must not go out. In a parameter of a URL, "code" is a login code and
+ * "key" is an API key. In an object, they are the code of an error and the key of a list. In Node,
+ * the rule has the rules of the server for the full value.
  */
-export type KeyRule = (key: string, param?: boolean) => number;
+export interface KeyRule {
+  (key: string, param?: boolean): boolean;
+  rules?: Rules;
+}
 
 // A name with no upper case and no separator.
 export const squash = (name: unknown): string => safeText(name).toLowerCase().replace(/[-_ ]/g, "");
@@ -66,24 +64,30 @@ export const listOf = <T>(option: T | T[] | null | undefined): T[] =>
   ([] as T[]).concat(option ?? []);
 
 // The rule for scrub: false.
-export const sendAll: KeyRule = () => 0;
+export const sendAll: KeyRule = () => false;
 
 // The rule for the keys. The option scrubAllow gives the names that it does not filter.
-export function keyRule(allow?: string[]): KeyRule {
+export function browserRule(allow?: string[]): KeyRule {
   const allowed = listOf(allow).map(squash);
   return (key, param) => {
     const name = words(key);
-    const sure = param && COMMON.test(name) && (BROWSER || !USUAL_PARENT.test(name));
-    if (!sure && !SENSITIVE.test(name)) return 0;
-    if (allowed.includes(squash(key))) return 2;
-    const rest = (BROWSER ? name : name.replace(MORE_USUAL, "*")).replace(USUAL, "*");
-    return sure || SENSITIVE.test(rest) ? 1 : 2;
+    if (allowed.includes(squash(key))) return false;
+    return (param && COMMON.test(name)) || SENSITIVE.test(name.replace(USUAL, "*"));
   };
 }
 
-export const defaultRule: KeyRule = keyRule();
+function nodeRule(allow?: string[]): KeyRule {
+  const rules = new Rules(listOf(allow).map((name) => exactKey(safeText(name))));
+  const rule: KeyRule = (key, param) => (param ? rules.ofInput() : rules).textRule(key) !== "no";
+  rule.rules = rules;
+  return rule;
+}
 
-export const isSensitiveKey = (key: string): boolean => defaultRule(key) === 1;
+export const keyRule: (allow?: string[]) => KeyRule = BROWSER ? browserRule : nodeRule;
+
+export const defaultRule: KeyRule = /* @__PURE__ */ keyRule();
+
+export const isSensitiveKey = (key: string): boolean => defaultRule(key);
 
 // The start of the text. The cut does not divide a character of two parts, for example an emoji.
 export const cut = (value: string, max: number): string =>
@@ -135,11 +139,11 @@ interface State {
   chars: number;
   seen: WeakSet<object>;
   rule: KeyRule;
-  /** True: replace the secrets in the texts. See secrets.ts. */
-  guard?: boolean | undefined;
-  /** True: the key is the name of a phone number. */
-  phone?: boolean | undefined;
   quiet: Quiet;
+  /** The words of a key that does not go out. */
+  skip?: RegExp | undefined;
+  /** In Node, a text is longer than its limit. The rules must read it before the cut. */
+  long?: boolean;
 }
 
 /**
@@ -209,14 +213,24 @@ function walk(value: unknown, depth: number, state: State): unknown {
 
 // The text, cut to its limit. It counts in the budget of the characters.
 function take(value: string, state: State): string {
-  // The rest of a long text does not go out, so a scrub of it only takes time.
-  const text = cutString(
-    !BROWSER && state.guard
-      ? hideSecrets(value.slice(0, 8 * MAX_STRING), state.rule, !(state.phone && PHONE.test(value)))
-      : value,
-  );
+  let text = cutString(value);
   state.chars -= text.length;
+  if (!BROWSER && text !== value && state.rule.rules) {
+    state.long = true;
+    // The rest of a long text does not go out, so a scrub of it only takes time.
+    text = value.slice(0, MAX_READ);
+  }
   return text;
+}
+
+// The copy with each text and each name cut to its limit.
+function cutAll(value: unknown): unknown {
+  if (typeof value === "string") return cutString(value);
+  if (Array.isArray(value)) return value.map(cutAll);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [cutString(key, MAX_NAME), cutAll(item)]),
+  );
 }
 
 function read(value: unknown, depth: number, state: State): unknown {
@@ -228,11 +242,7 @@ function read(value: unknown, depth: number, state: State): unknown {
       return take(value, state);
     case "number":
       // JSON has no NaN and no Infinity.
-      if (!Number.isFinite(value)) return take(String(value), state);
-      // A card number can be a number.
-      return !BROWSER && state.guard && value >= 1e12 && take(`${value}`, state) === FILTERED
-        ? FILTERED
-        : value;
+      return Number.isFinite(value) ? value : take(String(value), state);
     case "boolean":
       return value;
     case "bigint":
@@ -272,6 +282,9 @@ function read(value: unknown, depth: number, state: State): unknown {
     // A collection can be very large, so stop at the limit.
     for (let [key, item] of (object as Map<string, any>).entries()) {
       if (tag === "Headers" && isUrl(item)) item = bareUrl(item);
+      // In a query, "code" is a login code.
+      if (!BROWSER && tag === "URLSearchParams")
+        item = state.rule.rules?.ofInput().entry(key, String(item).slice(0, MAX_READ)) ?? item;
       if (entries.push([key, item]) >= MAX_KEYS) break;
     }
     source = tag === "Set" ? entries.map(([item]) => item) : Object.fromEntries(entries);
@@ -290,12 +303,15 @@ function read(value: unknown, depth: number, state: State): unknown {
     let count = 0;
     for (const key of Object.keys(source)) {
       if (count++ >= MAX_KEYS || state.nodes < 0 || state.chars < 0) break;
-      // A map can have a token as its key.
-      const name = cutString(!BROWSER && state.guard ? hideSecrets(key) : key, 256);
+      let name = cutString(key, MAX_NAME);
       state.chars -= name.length;
-      const verdict = state.rule(key, tag === "URLSearchParams");
-      if (verdict === 3) continue;
-      if (verdict === 1) {
+      if (!BROWSER && name !== key && state.rule.rules) {
+        state.long = true;
+        name = key.slice(0, MAX_READ);
+      }
+      if (state.skip?.test(words(key))) continue;
+      // In Node, the rules read the copy.
+      if ((BROWSER || !state.rule.rules) && state.rule(key, tag === "URLSearchParams")) {
         out[name] = FILTERED;
         continue;
       }
@@ -308,16 +324,7 @@ function read(value: unknown, depth: number, state: State): unknown {
       } catch {
         child = "[Unreadable]";
       }
-      const { guard, phone } = state;
-      if (!BROWSER) {
-        state.guard = guard || verdict > 1;
-        state.phone = verdict === 4;
-      }
       const next = walk(child, depth + 1, state);
-      if (!BROWSER) {
-        state.guard = guard;
-        state.phone = phone;
-      }
       if (next !== undefined) out[name] = next;
     }
     // A native object with no fields of its own, for example a File or a Promise.
@@ -327,25 +334,32 @@ function read(value: unknown, depth: number, state: State): unknown {
   }
 }
 
+type Limits = [
+  quiet?: Quiet,
+  skip?: RegExp,
+  chars?: number,
+  /** Only for Node: applies the rules of one place of the event to the copy. */
+  clean?: (rules: Rules, copy: any) => unknown,
+];
+
 /**
  * Returns a copy of the value that fits the budget. Never throws. A breadcrumb
- * is quiet: it has a smaller budget, and it runs no accessor of the app. With
- * guard, the texts have no secret.
+ * is quiet: it has a smaller budget, and it runs no accessor of the app. In Node,
+ * the texts of the copy have no secret.
  */
 export function normalize(
   value: unknown,
   rule: KeyRule = defaultRule,
-  quiet: Quiet = false,
-  guard: boolean = false,
-  chars: number = quiet ? MAX_QUIET_CHARS : MAX_CHARS,
+  ...[quiet = false, skip, chars = quiet ? MAX_QUIET_CHARS : MAX_CHARS, clean]: Limits
 ): unknown {
   const seen = new WeakSet<object>();
-  const state: State = { nodes: MAX_NODES, chars, seen, rule, quiet };
-  if (!BROWSER) state.guard = guard;
-  return walk(value, 0, state);
+  const state: State = { nodes: MAX_NODES, chars, seen, rule, quiet, skip };
+  const copy = walk(value, 0, state);
+  const { rules } = rule;
+  if (BROWSER || !rules) return copy;
+  const safe = clean ? clean(rules, copy) : rules.deep(copy);
+  return state.long ? cutAll(safe) : safe;
 }
-
-type Limits = [quiet?: Quiet, guard?: boolean, chars?: number];
 
 // A value as text, after the budget and the rules for the keys.
 export function textOf(value: unknown, rule?: KeyRule, ...limits: Limits): string {
@@ -359,9 +373,13 @@ export function textOf(value: unknown, rule?: KeyRule, ...limits: Limits): strin
 
 // The value of one key, for example of a parameter of a URL, after the rule for its key.
 export function scrubbed<T>(rule: KeyRule, key: string, value: T, param?: boolean): T | string {
-  const verdict = rule(key, param);
-  if (verdict === 1) return FILTERED;
-  return !BROWSER && verdict === 2 ? (normalize(value, rule, false, true) as T) : value;
+  if (BROWSER || !rule.rules) return rule(key, param) ? FILTERED : value;
+  const clean = (rules: Rules, copy: unknown) =>
+    (param ? rules.ofInput() : rules).entry(key, copy) as T;
+  // The caller cuts a text.
+  return typeof value === "string"
+    ? clean(rule.rules, value.slice(0, MAX_READ))
+    : (normalize(value, rule, false, undefined, undefined, clean) as T);
 }
 
 // Normalizes each value of a map. The map itself counts as depth 0.

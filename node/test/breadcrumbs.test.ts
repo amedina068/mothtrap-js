@@ -356,7 +356,7 @@ describe("the console", () => {
       ...{ type: "debug", category: "console", level: "warning" },
       message: 'careful {"password":"[Filtered]","n":1} 5',
     });
-    expect(error?.message).toMatch(/^TypeError: bad \[Filtered\] x+\.\.\.$/);
+    expect(error?.message).toMatch(/^TypeError: bad Bearer \[Filtered\] x+\.\.\.$/);
     expect(error?.message?.length).toBeLessThanOrEqual(1024);
   });
 

@@ -7,10 +7,8 @@ import {
   normalizeMap,
   property,
   safeText,
-  sendAll,
   tagOf,
   textOf,
-  words,
 } from "./serialize";
 import type { DebugImage, ExceptionValue, Frame, Mechanism, MothtrapEvent } from "./types";
 
@@ -248,9 +246,7 @@ export function errorFields(
       )
         out[key] = value;
     }
-    const visible = (key: string, param?: boolean) =>
-      PRIVATE_FIELDS.test(words(key)) ? 3 : rule(key, param);
-    return normalizeMap(out, visible, "auto", !BROWSER && rule !== sendAll);
+    return normalizeMap(out, rule, "auto", PRIVATE_FIELDS);
   } catch {
     // A hostile field never costs the event.
     return undefined;

@@ -4,6 +4,19 @@ All notable changes to `@mothtrap/node` are in this file. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- `scrub` now has the default rules of the Mothtrap server. Before, some secrets left the app, and only the server filtered them.
+- The SDK now filters less text that is not a secret. For example, `password_policy`, `token_type` and the user name of a URL stay. If a text body has a secret, only the secret becomes `[Filtered]`, and not the full body.
+- In your tags, `extra`, contexts and breadcrumbs, `scrub` now also reads the texts. Before, it read only the names of the keys.
+- In `extra` and in contexts, a card number that is a number stays, because an id or a time can have the same form. In a body, it becomes `[Filtered]`.
+
+### Security
+
+- These secrets no longer go out: the webhook URLs of Slack, Discord, Telegram, Zapier, Make and the old Teams connector, the values of command options such as `--api-key x`, the hashes of passwords, and the text of an XML element such as `<password>x</password>`.
+- If the route of Express tells that a part of the path is a secret, for example `/reset/:token`, this part of the URL becomes `[Filtered]`. A long token in the path also becomes `[Filtered]`.
+- The message of a breadcrumb that you add has the same rules as the message of an error.
+
 ## [0.9.1] - 2026-12-28
 
 ### Fixed

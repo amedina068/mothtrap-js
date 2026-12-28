@@ -189,7 +189,9 @@ describe("errorHandler and requestHandler", () => {
     });
     await Mothtrap.flush(1000);
     const events = JSON.stringify(sent);
-    expect(events).toContain("u005c");
+    // After four levels, the rest of the text becomes [Filtered].
+    expect(events).toContain("[Filtered]");
+    expect(events).not.toContain("hunter2");
     expect(events.length).toBeLessThan(20 * text.length);
     expect(performance.now() - started).toBeLessThan(2000);
   });

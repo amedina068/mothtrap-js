@@ -210,23 +210,30 @@ test.each(["yes", "ON", "true", "1"])("MOTHTRAP_ENABLED=no and MOTHTRAP_DEBUG=%s
 
 test("the value rules stay on for an allowed key, and scrub: false turns all off", async () => {
   const extra = { max_tokens: 5, session: "Bearer abc123def456", author: "Ana 4242424242424242" };
-  const error = Object.assign(new Error("x"), { code: "sk-0123456789abcdef0123" });
+  const error = Object.assign(new Error("x"), { code: "sk-0123456789abcdef0123456789abcdef" });
   const event = async (options: NodeOptions) => {
     const { client, sent } = makeClient(options);
     client.captureException(error, { extra });
     return (await sentEvents(client, sent))[0]!;
   };
   const on = await event({ scrubAllow: ["session", "maxTokens"] });
-  expect(on.extra).toEqual({ max_tokens: 5, session: "[Filtered]", author: "Ana [Filtered]" });
+  expect(on.extra).toEqual({
+    max_tokens: 5,
+    session: "Bearer [Filtered]",
+    author: "Ana [Filtered]",
+  });
   expect(on.contexts?.exception).toEqual({ code: "[Filtered]" });
   Reflect.deleteProperty(error, "x");
   const { client, sent } = makeClient({ scrub: false });
-  client.captureException(Object.assign(new Error("y"), { code: "sk-0123456789abcdef0123" }), {
-    extra,
-  });
+  client.captureException(
+    Object.assign(new Error("y"), { code: "sk-0123456789abcdef0123456789abcdef" }),
+    {
+      extra,
+    },
+  );
   const off = (await sentEvents(client, sent))[0]!;
   expect(off.extra).toEqual(extra);
-  expect(off.contexts?.exception).toEqual({ code: "sk-0123456789abcdef0123" });
+  expect(off.contexts?.exception).toEqual({ code: "sk-0123456789abcdef0123456789abcdef" });
 });
 
 test("ignoreTransactions uses the route of Express, for an automatic and a manual capture", async () => {
@@ -267,10 +274,11 @@ describe("the user that the app gives", () => {
     expect(await send({ data: own })).toEqual({ id: "1", data: own });
   });
   test("a credential is filtered by its key and by its value", async () => {
-    const secrets = { password: "x", api_key: "x", card_number: card, session: { a: 1 } };
+    const secrets = { password: "x", api_key: "x", card_number: card, credentials: { a: 1 } };
     const texts = {
       note: `card ${card}`,
-      card: 4111111111111111,
+      // An id and a time can have the form of a card number, as a number.
+      order: 4111111111111111,
       link: "https://ana:hunter2@h.test/",
       header: "Bearer abc.def-123456",
       text: "password=hunter2",
@@ -278,9 +286,9 @@ describe("the user that the app gives", () => {
     const hidden = Object.fromEntries(Object.keys(secrets).map((key) => [key, "[Filtered]"]));
     const clean = {
       note: "card [Filtered]",
-      card: "[Filtered]",
-      link: "https://[Filtered]@h.test/",
-      header: "[Filtered]",
+      order: 4111111111111111,
+      link: "https://ana:[Filtered]@h.test/",
+      header: "Bearer [Filtered]",
       text: "password=[Filtered]",
     };
     const all = { ...secrets, ...texts };
@@ -288,7 +296,7 @@ describe("the user that the app gives", () => {
     expect(await send({ ...all, more: [{ in: all }], data: { mine: all } })).toEqual({
       ...{ id: "1", data: { ...out, more: [{ in: out }], mine: out } },
     });
-    expect(await send({ username: "sk-0123456789abcdef0123", name: "Ana" })).toEqual({
+    expect(await send({ username: "sk-0123456789abcdef0123456789abcdef", name: "Ana" })).toEqual({
       ...{ id: "1", username: "[Filtered]", name: "Ana" },
     });
   });
@@ -302,7 +310,7 @@ describe("the user that the app gives", () => {
       ...{ id: digits, username: digits },
       data: { phone: digits, home: { cellPhone: +digits } },
     });
-    expect((await send({ note: digits }))?.data).toEqual({ note: "[Filtered]" });
+    expect((await send({ note: card }))?.data).toEqual({ note: "[Filtered]" });
     const phones = ["phone", "phoneNumber", "mobile_phone", "homephone", "cell", "tel2", "phones"];
     for (const key of [...phones, "whatsapp", "telefono", "celular", "phone_home", "móvil"])
       expect((await send({ [key]: [`+${digits}`] }))?.data, key).toEqual({ [key]: [`+${digits}`] });
@@ -316,7 +324,6 @@ describe("the user that the app gives", () => {
       json: '{"password":"hunter2","pin":4321}',
       card: `card ${card}`,
       number: card,
-      amount: 4111111111111111,
     };
     const names = ["mobile_login_link", "phone_webhook", "mobile_app_key2", "mobile_devices"];
     for (const name of [...names, "microphone_config", "iphone", "mobile_payment", "phone"]) {

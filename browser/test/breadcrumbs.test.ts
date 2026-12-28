@@ -268,8 +268,8 @@ describe("the URLs of HTTP breadcrumbs (J1)", () => {
     await fetch("https://user:pw@api.example/x?token=SECRET123&page=2#access_token=FRAG");
     client.captureMessage("x");
     const [event] = await sentEvents(client, sent);
-    expect(event.breadcrumbs?.[0]?.data?.url).toBe(
-      "https://api.example/x?token=%5BFiltered%5D&page=2",
+    expect(decodeURI(String(event.breadcrumbs?.[0]?.data?.url))).toBe(
+      "https://api.example/x?token=[Filtered]&page=2",
     );
   });
 });

@@ -3,7 +3,7 @@
 import { compact } from "./client";
 import { BROWSER } from "./runtime";
 import { hideSecrets } from "./secrets";
-import { cutString, errorText, type KeyRule, listOf, sendAll, textOf } from "./serialize";
+import { cutString, errorText, type KeyRule, listOf, textOf } from "./serialize";
 import type { Breadcrumb, ConsoleLevel, Level } from "./types";
 
 const LEVELS: Record<ConsoleLevel, Level> = {
@@ -33,12 +33,11 @@ const FORMAT = /%%|%[sdifjoO]/g;
 
 /** The breadcrumb of one console call. In Node, it runs no code of the app. */
 export function consoleCrumb(method: ConsoleLevel, args: unknown[], rule: KeyRule): Breadcrumb {
-  const guard = !BROWSER && rule !== sendAll;
-  const clean = (text: string) => cutString(!BROWSER && guard ? hideSecrets(text, rule) : text);
+  const clean = (text: string) => cutString(BROWSER ? text : hideSecrets(text, rule));
   const list = args.slice(0, 20);
   const read = (arg: unknown): string => {
     const text =
-      errorText(arg, "auto")?.join(": ") ?? textOf(arg, rule, "auto", guard, MAX_MESSAGE);
+      errorText(arg, "auto")?.join(": ") ?? textOf(arg, rule, "auto", undefined, MAX_MESSAGE);
     // The rules for the values read a text before the cut. Else they miss a secret at the cut.
     return !BROWSER && text.length > MAX_MESSAGE ? clean(text.slice(0, MAX_READ)) : text;
   };
