@@ -4,6 +4,12 @@ All notable changes to `@mothtrap/browser` are in this file. The format is based
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-28
+
+### Changed
+
+- Only the version changes. All the Mothtrap packages for JavaScript have one version.
+
 ## [0.9.0] - 2026-12-26
 
 ### Added

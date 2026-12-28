@@ -4,6 +4,12 @@ All notable changes to `@mothtrap/node` are in this file. The format is based on
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-28
+
+### Fixed
+
+- The secret of a webhook URL of a Microsoft Teams workflow or of Google Chat could go out, for example when JSON text had `\u0026` in place of `&`. In a text, the values of `sig`, `key` and `token` of these URLs are now `[Filtered]` in these forms too.
+
 ## [0.9.0] - 2026-12-26
 
 ### Added

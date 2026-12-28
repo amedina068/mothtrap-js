@@ -4,6 +4,8 @@ All notable changes to `@mothtrap/vite` are in this file. The format is based on
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-28
+
 ### Fixed
 
 - On Windows, the upload of a large map on a slow connection no longer stops after 30 seconds. The plugin did not see the progress of the upload.
