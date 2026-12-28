@@ -145,8 +145,89 @@ describe("scrubAllow", () => {
   });
 });
 
+describe("the secret parameter of a webhook URL", () => {
+  const F = "[Filtered]";
+  const workflow = "a.b.environment.api.powerplatform.com:443/workflows/1/triggers/manual/paths";
+
+  // The cases of tests/fixtures/scrub/filter-cases.json of the server. The results are equal.
+  test.each([
+    [
+      "a Teams workflow",
+      `POST https://${workflow}/invoke?sv=1.0&sig=aB-c_1 (404), stop`,
+      `POST https://${workflow}/invoke?sv=1.0&sig=${F} (404), stop`,
+    ],
+    [
+      "Google Chat",
+      "POST https://chat.googleapis.com/v1/spaces/AAAA/messages?key=K1&token=T-1%3D (404), stop",
+      `POST https://chat.googleapis.com/v1/spaces/AAAA/messages?key=${F}&token=${F} (404), stop`,
+    ],
+    [
+      "in JSON text with \\u0026",
+      `{"url":"https://${workflow}/invoke?sv=1.0\\u0026sig=aB-c_1","n":1}`,
+      `{"url":"https://${workflow}/invoke?sv=1.0\\u0026sig=${F}","n":1}`,
+    ],
+    [
+      "in the query of another URL",
+      "u=https%3A%2F%2Fchat.googleapis.com%2Fv1%3Fkey%3DK1%26token%3DT-1%253D&b=1",
+      `u=https%3A%2F%2Fchat.googleapis.com%2Fv1%3Fkey%3D${F}%26token%3D${F}&b=1`,
+    ],
+  ])("%s", (_, text, expected) => {
+    expect(hideSecrets(text)).toBe(expected);
+    expect(hideSecrets(expected)).toBe(expected);
+  });
+
+  test("the other forms of the unit tests of the server", () => {
+    const path = String.raw`{"u":"https:\/\/chat.googleapis.com\/v1\/spaces\/A\/messages?`;
+    for (const [text, expected] of [
+      [
+        String.raw`${path}key\u003dK1\u0026token\u003dT1\u003d","b":1}`,
+        String.raw`${path}key\u003d${F}\u0026token\u003d${F}","b":1}`,
+      ],
+      [
+        "u=x.logic.azure.us%252Fw%253Fsv%253D1%2526sig%253DaB%25252Bc%2526b%253D1",
+        `u=x.logic.azure.us%252Fw%253Fsv%253D1%2526sig%253D${F}%2526b%253D1`,
+      ],
+      ["https://chat.googleapis.com/v1/spaces/A/messages is down. See https://a.test/?sort=key"],
+    ] as [string, string?][])
+      expect(hideSecrets(text)).toBe(expected ?? text);
+  });
+
+  test("the secret does not go out in any form of the URL", () => {
+    const sig = "AbC-dEf_123ghiJKL456mnoPQR789stuVWX0yzABC";
+    const token = "tOkEnAbCdEf_123-ghiJKL456mnoPQR789stu";
+    const query = "api-version=1&sp=%2Ftriggers%2Fmanual%2Frun&sv=1.0";
+    const chat = "https://chat.googleapis.com/v1/spaces/AAAAbCdEfGh/messages";
+    for (const url of [
+      `https://${workflow}/invoke?${query}&sig=${sig}`,
+      `https://prod-12.westus.logic.azure.com:443/workflows/1/invoke?${query}&sig=${sig}`,
+      `${chat}?key=${sig}&token=${token}%3D`,
+    ])
+      for (const form of [
+        url,
+        url.replaceAll("&", "\\u0026"),
+        url.replaceAll("&", "&amp;"),
+        url.replaceAll("/", "\\/"),
+        encodeURIComponent(url),
+        encodeURIComponent(encodeURIComponent(url)),
+      ])
+        for (const text of [
+          `POST ${form} failed (400), stop`,
+          `{"url":"${form}"}`,
+          `Get "${form}": dial tcp`,
+          `https://proxy.test/?u=${form}`,
+        ]) {
+          const out = hideSecrets(text);
+          expect(out).not.toContain(sig);
+          expect(out).not.toContain(token);
+        }
+  });
+});
+
 test("hideSecrets takes a linear time on a hostile text", () => {
   const samples = [
+    "chat.googleapis.com",
+    ".logic.azure.com?sig=",
+    "chat.googleapis.com&key=%25",
     "eyJ",
     "eyJa.",
     "://a:",

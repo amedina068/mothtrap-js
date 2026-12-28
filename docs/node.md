@@ -60,6 +60,7 @@ CAUTION: After an uncaught exception, the state of the process is not known. Use
 - Card numbers, tokens with a known form, and the user info of a URL become `[Filtered]`. The user info is all the text before the last `@` of `https://user:password@host`. With no `https:`, a host with a domain or a port must follow the `@`, for example in `admin:PASSWORD@proxy:8080`. The text `queue:emails@redis` stays.
 - These rules also apply to a percent-encoded text. If it has a secret, no part of it goes out.
 - The value after a sensitive key becomes `[Filtered]`, for example in `password=x`, `{ password: 'x' }` and JSON.
+- In the webhook URL of a Microsoft Teams workflow or of Google Chat, the values of `sig`, `key` and `token` become `[Filtered]`. This also applies in JSON text with `\u0026`, and in the query of another URL.
 - In `password: x`, the value must have 6 or more characters with a letter and a digit. A token must have 16 or more characters.
 
 In the user, the digits of `id` and `username` are never a card number. This also applies to a field with the name of a phone, for example `phone` or `mobile_number`, if its value has the form of a phone number. The other rules apply to these fields. With `scrub: false`, the SDK still filters the credentials of the user by the name of the field, but the object `data` of the user goes out as it is.

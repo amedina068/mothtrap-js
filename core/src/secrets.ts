@@ -7,6 +7,15 @@ import { defaultRule, type KeyRule, sendAll } from "./serialize";
 const SECRETS =
   /-----BEGIN [A-Z ]*PRIVATE KEY[\s\S]*|(:\\*\/\\*\/)[^\s/:@]*:[^\s/@]+(?=@)|\b[Bb]earer\s+(?=[\w.~+/=|-]*[\d.~+/=|_-])[\w.~+/=|-]{8,}|\b[Bb]asic\s+(?=[\w+/-]*(\d|[+/=]|[a-z][A-Z]))[\w+/-]{8,}=*|\b(((mt|rb)[sp]|[sr]k_(live|test)|whsec|gh[pousr]|github_pat)_|xox[a-z]-|sk-|AIza|eyJ)[\w.+/=-]{16,}|\bA[KS]IA[A-Z0-9]{16}/g;
 
+// The URL of a webhook with its secret in the query, from its host: a workflow of Power Automate,
+// which Microsoft Teams uses, and Google Chat. The server has the same rule.
+const WEBHOOK =
+  /(?:\.logic\.azure\.(?:com|us|cn)|\.api\.(?:(?:gov|high)\.)?powerplatform\.(?:com|microsoft\.us|partner\.microsoftonline\.cn)|\.api\.appsplatform\.us|(?:\b|%(?:25)*2F)chat\.googleapis\.com)\b[^\s"'`<>]*/gi;
+// Its secret parameter. In JSON text, "&" can be \u0026. In the query of another URL, it can be %26
+// or %2526.
+const WEBHOOK_SECRET =
+  /((?:[?&;]|\\u0026|%(?:25)*(?:26|3F))(?:sig|key|token)(?:=|\\u003d|%(?:25)*3D))(?:[\w.~+/=*-]|\\u003d|\\\/|%(?:25)*(?:2B|2D|2E|2F|3D|5F|7E))+/gi;
+
 // A key and its separator: "key": or 'key' => with each count of backslashes, key=, key: and
 // (key)=. A text with two colons, or with two equals signs, has no value.
 const KEYS =
@@ -259,8 +268,11 @@ export function hideSecrets(
   cards = true,
   levels = 3,
 ): string {
+  const known = text
+    .replace(WEBHOOK, (url) => url.replace(WEBHOOK_SECRET, "$1[Filtered]"))
+    .replace(SECRETS, "$1[Filtered]");
   // The next rules need the "//" and the "@" of a URL.
-  let plain = hideFields(text.replace(SECRETS, "$1[Filtered]"), rule);
+  let plain = hideFields(known, rule);
   if (cards) plain = plain.replace(CARDS, hideCard);
   plain = hideUserInfo(plain);
   if (!levels || !plain.includes("%")) return plain;
