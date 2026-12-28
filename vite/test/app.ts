@@ -79,10 +79,12 @@ export async function hold(
   const share = what === "read" ? "None" : "Read";
   const open = `$file = [IO.File]::Open('${file}', 'Open', 'Read', '${share}'); 'open'; Start-Sleep 60`;
   const program = spawn("powershell", ["-NoProfile", "-Command", open]);
+  // A test can free the file two times, and the event comes only one time.
+  const end = once(program, "exit");
   await once(program.stdout, "data");
   return async () => {
     program.kill();
-    await once(program, "exit");
+    await end;
   };
 }
 
