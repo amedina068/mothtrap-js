@@ -4,6 +4,12 @@ All notable changes to `@mothtrap/react` are in this file. The format is based o
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-28
+
+### Changed
+
+- Only the version changes. `@mothtrap/react` depends on `@mothtrap/browser` `0.9.1`.
+
 ## [0.9.0] - 2026-12-26
 
 ### Added
