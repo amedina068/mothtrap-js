@@ -25,7 +25,7 @@ interface Late {
  * Removes the source maps of this build that a plugin wrote to the output folder by itself, for
  * example with a service worker. The other maps stay: the files of `publicDir`, the files from
  * before the build, and the maps that a plugin copied from a package. `left` has the maps that it
- * could not delete, and `others` has the maps that are not of this build.
+ * could not read or delete, and `others` has the maps that are not of this build.
  */
 export function removeMaps(
   folder: string,
@@ -38,7 +38,12 @@ export function removeMaps(
   const clean = (file: string) => {
     if (statSync(file).mtimeMs < since) return;
     if (publicDir && existsSync(join(publicDir, relative(folder, file)))) return;
-    const content = readFileSync(file, "utf8");
+    const content = attempt(() => readFileSync(file, "utf8"));
+    if (content === undefined) {
+      // Another program can use the file, or it can be gone.
+      if (existsSync(file)) left.push(file);
+      return;
+    }
     if (!isSourceMap(file, () => content)) return;
     if (!attempt(() => isOfThisBuild(JSON.parse(content), dirname(file), built))) {
       others.push(file);
