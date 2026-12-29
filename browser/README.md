@@ -36,8 +36,8 @@ CAUTION: Never put the server key (`mts_...`) in the front end. A server key is 
 
 ```html
 <script
-  src="https://unpkg.com/@mothtrap/browser@0.9.1/dist/mothtrap.iife.js"
-  integrity="sha384-Newm8VgY1wf0hQF7fWtM5W7CV1ypsJsx5N0XSA4pO+EJkZC3LQ8Z5aHcKiqzKUOY"
+  src="https://unpkg.com/@mothtrap/browser@0.9.2/dist/mothtrap.iife.js"
+  integrity="sha384-H69Pz32vOatbQ6FW5v0renDz/XPdymjnEtknAZoKV6c5q4VDSh3Wcdplgk6pggvW"
   crossorigin="anonymous"
 ></script>
 <script>
