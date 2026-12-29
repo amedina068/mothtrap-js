@@ -3,6 +3,44 @@
 // @mothtrap/node runs the cases of the server.
 
 export const FILTERED = "[Filtered]";
+export const TRUNCATED = "[Truncated]";
+
+/** The work of the rules for one event. See `withBudget`. */
+let budget = Number.POSITIVE_INFINITY;
+
+/**
+ * Runs the function with a limit of the characters that the rules read, for all its texts together.
+ * After the limit, a text becomes "[Truncated]", because no rule read it. A budget in another one is a
+ * part of it. The function is synchronous, so no other event uses the budget.
+ */
+export function withBudget<T>(characters: number, run: () => T): T {
+  const before = budget;
+  const given = Math.min(before, characters);
+  budget = given;
+  try {
+    return run();
+  } finally {
+    budget = before - (given - budget);
+  }
+}
+
+/** Counts the characters that a rule reads. It returns false when the budget has an end. */
+export function spend(characters: number): boolean {
+  if (budget <= 0) return false;
+  budget -= characters;
+  return true;
+}
+
+export const isSpent = (): boolean => budget <= 0;
+
+/** A rule that fails never costs the event, and its text never goes out. */
+export function safely<T>(run: () => T): T | string {
+  try {
+    return run();
+  } catch {
+    return FILTERED;
+  }
+}
 
 /** A test for one character code. After the end of a text, the code is -1. */
 export type Test = (code: number) => boolean;
@@ -116,11 +154,21 @@ export class Edits {
   }
 }
 
+/** The most levels of a JSON text. A walk over more levels can fill the stack. */
+const MAX_LEVELS = 128;
+
 /** The value of a JSON text, or undefined. JSON has no undefined. */
 export function parse(text: string): unknown {
   try {
-    return JSON.parse(text);
+    const value: unknown = JSON.parse(text);
+    return hasLevels(value, MAX_LEVELS) ? undefined : value;
   } catch {
     return undefined;
   }
 }
+
+// True for a value with more levels than the count.
+const hasLevels = (value: unknown, count: number): boolean =>
+  !!value &&
+  typeof value === "object" &&
+  (!count || Object.values(value).some((item) => hasLevels(item, count - 1)));

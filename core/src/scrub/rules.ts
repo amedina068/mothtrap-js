@@ -1,5 +1,6 @@
 // The PII rules for the values of an event. See work.ts.
 
+import { hasSensitiveWord } from "../words";
 import { cards } from "./cards";
 import { isPlainText } from "./fields";
 import { jsonKeys } from "./json";
@@ -24,7 +25,7 @@ import {
 import { routeParts } from "./route";
 import { isTokenLike, pathStart, privateKeys, values } from "./text";
 import { hideUserInfo } from "./user-info";
-import { FILTERED, parse } from "./work";
+import { FILTERED, isSpent, parse, safely, spend, TRUNCATED } from "./work";
 
 type Fields = Record<string, unknown>;
 
@@ -43,10 +44,18 @@ interface Place {
   ofUser?: boolean;
   /** The text is an id, so its digits are not a card number. */
   isId?: boolean;
+  /** A text with this length is cut. Its last part can have a part of a secret. */
+  cutAt?: number;
 }
+
+/** The characters at the end of a cut text that do not go out. No usual secret is longer. */
+const CUT_END = 512;
 
 /** The parameters that come with the "code" of an OAuth request. */
 const OAUTH = ["grant_type", "redirect_uri", "code_verifier"];
+
+/** The work for the name of a key, as a count of characters. */
+const KEY_COST = 64;
 
 /** A text that no rule changes: a short word with no digit, or a short number. */
 const PLAIN = /^(?:[a-z_]{0,16}|\d{1,12})$/i;
@@ -124,6 +133,19 @@ export class Rules {
   /** The clean form of a text. `parent` is the key that has the text. */
   text(text: string, parent = "", levels = 3): string {
     if (PLAIN.test(text)) return text;
+    if (!spend(text.length)) return TRUNCATED;
+    return this.end(this.clean(text, parent, levels), text);
+  }
+
+  // The text with no end, if the text before the rules is cut. A secret with no end can have no known
+  // form. The other secrets of the text can make it shorter, so its end can be before the next cut.
+  private end(clean: string, from: string): string {
+    return clean !== FILTERED && from.length === this.place.cutAt
+      ? `${clean.slice(0, -CUT_END)}...`
+      : clean;
+  }
+
+  private clean(text: string, parent: string, levels: number): string {
     const isQuery =
       !this.input &&
       text.includes("=") &&
@@ -164,13 +186,17 @@ export class Rules {
     const isOauth = !this.input && OAUTH.some((key) => key in value);
     const hasState = "state" in value;
     const out: Fields = {};
-    for (const [key, item] of Object.entries(value))
-      out[this.newKey(key, value, out)] = (isOauth && isCode(key) ? this.ofInput() : this).entry(
-        key,
-        item,
-        parent,
-        hasState,
-      );
+    for (const [key, item] of Object.entries(value)) {
+      // The rules for one key read its name many times.
+      spend(KEY_COST);
+      if (isSpent()) {
+        if (PLAIN.test(key)) out[key] = TRUNCATED;
+        continue;
+      }
+      const rules = isOauth && isCode(key) ? this.ofInput() : this;
+      const name = safely(() => this.newKey(key, value, out));
+      out[name] = safely(() => rules.entry(key, item, parent, hasState));
+    }
     return out;
   }
 
@@ -262,15 +288,22 @@ export class Rules {
       .split("&")
       .map((pair) => {
         const [key, value] = halves(pair, "=");
-        if (value === undefined || isPlainText(value)) return pair;
-        if (input.isSecretPair(formText(key), value)) return `${key}=${FILTERED}`;
-        const clean = input.text(value);
-        if (clean !== value) return `${key}=${clean}`;
-        // The decoded value can have a token, for example Bearer%20abc.def-123456.
-        const decoded = formText(value);
-        return decoded !== value && input.text(decoded) !== decoded ? `${key}=${FILTERED}` : pair;
+        // The key can also be a secret, for example in ?ghp_x and ?ghp_x=1.
+        const name = input.part(key);
+        if (value === undefined) return name;
+        if (isPlainText(value)) return `${name}=${value}`;
+        if (input.isSecretPair(formText(key), value)) return `${name}=${FILTERED}`;
+        return `${name}=${input.part(value)}`;
       })
       .join("&");
+  }
+
+  // The clean form of a key or of a value of a query. The decoded text can have a token, for example
+  // Bearer%20abc.def-123456.
+  private part(text: string): string {
+    const clean = this.text(text);
+    const decoded = formText(clean);
+    return decoded !== clean && this.text(decoded) !== decoded ? FILTERED : clean;
   }
 
   // Filters a password that has "&" or "#" and then an "@": password=a&b#c@db.test. The pairs start at
@@ -301,19 +334,38 @@ export class Rules {
 
   /**
    * The clean form of a body that is a text. JSON text gets the rules of `deep` and stays a text. A
-   * form (`isForm`) or a text of pairs gets the rules of `query`.
+   * form (`isForm`) or a text of pairs gets the rules of `query`. Another text with a sensitive word can
+   * have its secret in a form that no rule reads, for example CSV. Then no part of it goes out.
    */
   body(body: string, isForm = false): string {
+    if (!spend(body.length)) return TRUNCATED;
+    return this.end(this.with({ cutAt: 0 }).cleanBody(body, isForm), body);
+  }
+
+  private cleanBody(body: string, isForm: boolean): string {
     const input = this.ofInput();
-    if (/^\s*(?:\{|\[(?!Filtered\]))/.test(body)) {
+    if (isJsonBody(body)) {
       const value = parse(body);
-      // A body that is cut, or that is not correct JSON.
-      if (value === undefined) return input.text(jsonKeys(body, "", true, 0, input));
+      if (value === undefined) {
+        // A body that is cut, or that is not correct JSON. Other text can come after the JSON.
+        const clean = input.text(jsonKeys(body, "", true, 0, input));
+        return hasSensitiveWord(clean.replace(CLEAN_PAIR, "")) ? FILTERED : clean;
+      }
       const json = JSON.stringify(this.jsonBody(value));
       // The body can have each line of a private key in its own text.
       return json.includes("PRIVATE KEY") ? privateKeys(json) : json;
     }
-    return isForm || isPairs(body) ? this.query(body) : input.text(body);
+    if (isForm ? body.includes("=") : isFormBody(body)) {
+      const pairs = input.text(this.query(body));
+      // password=a&b= can be a password with "&". In a text that is not a form, no part goes out.
+      return !isForm && CUT_PASSWORD.test(pairs) ? FILTERED : pairs;
+    }
+    const clean = input.text(body);
+    // In XML, the rules read the text of an element, but not its attributes.
+    const rest = /^\s*</.test(body)
+      ? clean.replace(CLEAN_TAG, "") + (body.match(ATTRIBUTES) ?? "")
+      : body;
+    return hasSensitiveWord(rest) ? FILTERED : clean;
   }
 
   /** The clean form of a body that is a value. */
@@ -368,6 +420,29 @@ const formText = (text: string): string =>
 // True when the text is pairs with "&" between them, and each key is a text with no white space.
 const isPairs = (text: string): boolean =>
   text !== "" && text.split("&").every((pair) => /^[^=\s]+=/.test(pair));
+
+/** True for a body that starts as a JSON object or as a JSON array. */
+export const isJsonBody = (body: string): boolean =>
+  /^\s*(?:\{\s*(?:["}]|$)|\[\s*(?:["{[\]\d-]|$))/.test(body);
+
+// True for a text that is a form: each key is a name, and no white space is in the text.
+const isFormBody = (body: string): boolean =>
+  body
+    .trim()
+    .split("&")
+    .every((pair) => /^[\w.$%+~[\]-]+=\S*$/.test(pair));
+
+// A filtered value, and then a pair with no value.
+const CUT_PASSWORD = /=\[Filtered\]&[^&=]*=?(?:&|$)/;
+
+// The attributes of an XML element.
+const ATTRIBUTES = /<[\w:.-]+\s[^<>]*/g;
+
+// An XML element with a value that the rules filtered.
+const CLEAN_TAG = /<[\w:.-]+(?:\s[^<>]*)?>\[Filtered\]<\/[\w:.-]+\s*>/g;
+
+// A key of a JSON text with a value that the rules filtered.
+const CLEAN_PAIR = /"[^"\\]*"\s*:\s*"?\[Filtered\]"?/g;
 
 // True for a value that is never a secret: null, true, false and an empty value.
 const isPlainValue = (value: unknown): boolean =>

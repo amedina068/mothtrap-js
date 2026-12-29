@@ -3,7 +3,7 @@
 import * as fields from "./fields";
 import { Facts, isCode, MAX_PARENT } from "./keys";
 import type { Rules } from "./rules";
-import { Edits, FILTERED, isSpace, isWord, oneOf, parse, Source } from "./work";
+import { Edits, FILTERED, isSpace, isWord, oneOf, parse, Source, spend } from "./work";
 
 /** The JSON strings in JSON strings. Each level can double the backslashes of the levels in it. */
 const MAX_STRING_DEPTH = 4;
@@ -11,6 +11,8 @@ const MAX_STRING_DEPTH = 4;
 const MAX_DEPTH = 512;
 
 const MARKS = /* @__PURE__ */ oneOf('"{}[]');
+/** The work for the name of a key, as a count of characters. */
+const KEY_COST = 4;
 
 /** True for a text that starts as a JSON object, a JSON array or a JSON string. */
 export function isJson(text: string): boolean {
@@ -131,6 +133,7 @@ export function jsonKeys(
       continue;
     }
     const key = keyText(quoted);
+    spend(KEY_COST);
     // "a":="x" is not JSON, and its value is "x".
     const sign = source.at(colon + 1) === "=" ? 1 : 0;
     const start = skipSpace(source, colon + 1 + sign);

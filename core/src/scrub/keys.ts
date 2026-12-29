@@ -320,6 +320,22 @@ function hasMoreWord(key: string): boolean {
  */
 export function ruleOf(key: string, parentName: string, input: boolean): Secret {
   const parent = parentName.length > MAX_PARENT ? "" : parentName;
+  if (key.length > MAX_PARENT) return findRule(key, parent, input);
+  const id = `${input ? 1 : 0}${parent}\n${key}`;
+  let rule = known.get(id);
+  if (!rule) {
+    rule = findRule(key, parent, input);
+    if (known.size >= MAX_KNOWN) known.clear();
+    known.set(id, rule);
+  }
+  return rule;
+}
+
+/** The rules of the last names. The rows of a log or of a table have the same names. */
+const known = /* @__PURE__ */ new Map<string, Secret>();
+const MAX_KNOWN = 1000;
+
+function findRule(key: string, parent: string, input: boolean): Secret {
   const kind = holder(parent);
   if (kind) {
     // auth: {"0": "ana", "1": "hunter2"} is a list in PHP.

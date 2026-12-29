@@ -10,6 +10,7 @@ import {
   cutString,
   hasProxy,
   hideSecrets,
+  isJsonBody,
   isUrl,
   type KeyRule,
   normalize,
@@ -17,11 +18,16 @@ import {
   property,
   type RequestData,
   type Rules,
+  safely,
   sendAll,
   type Trace,
   type User,
+  withBudget,
 } from "@mothtrap/core";
 import type { RequestBodyPolicy } from "./types";
+
+/** The characters of a body that the scrub rules read. */
+const BODY_CHARS = 64 * 1024;
 
 // The headers that the SDK sends by default.
 export const DEFAULT_HEADERS: string[] = [
@@ -115,7 +121,8 @@ export function filterHeaders(
     if (value === undefined) continue;
     const url = URL_HEADERS.test(lower) || isUrl(value);
     const text = url ? bareUrl(value) : value;
-    out[headerCase(lower)] = cutString(rules ? rules.header(lower, text, url) : text, 1024);
+    const clean = rules ? safely(() => rules.header(lower, text, url)) : text;
+    out[headerCase(lower)] = cutString(clean, 1024);
   }
   return out;
 }
@@ -181,8 +188,13 @@ export function bodyData(
     }
   }
   const { rules } = options.rule;
-  // The rules read the text, because a password with "&" is more than one value.
-  if (typeof body === "string" && form) return { body: pairs(rules ? rules.query(body) : body) };
+  if (typeof body === "string" && form) {
+    // The rules read the text, because a password with "&" is more than one value.
+    const text = rules ? safely(() => rules.body(body as string, true)) : body;
+    // The type can be incorrect, for example with JSON in curl -d.
+    if (text.includes("=") && !isJsonBody(body)) return { body: pairs(text) };
+    return { body: cutString(text) };
+  }
   const clean = (rules: Rules, copy: unknown) =>
     typeof copy === "string" ? rules.body(copy) : rules.bodyValue(copy);
   return { body: normalize(body, options.rule, false, undefined, undefined, clean) };
@@ -265,7 +277,7 @@ export function collectRequest(
   const scheme = req.protocol ?? (req.socket?.encrypted ? "https" : "http");
   const full = `${scheme}://${host}${/^[?#]|^$/.test(raw) ? "/" : ""}${raw}`;
   const { rules } = options.rule;
-  const [clean = ""] = (rules ? rules.url(full, transaction) : full).split("#");
+  const [clean = ""] = (rules ? safely(() => rules.url(full, transaction)) : full).split("#");
   const mark = clean.indexOf("?");
   const request: RequestData = {
     method: (req.method ?? "GET").toUpperCase(),
@@ -276,7 +288,11 @@ export function collectRequest(
   if (Object.keys(query).length > 0) request.query = query;
   const headers = filterHeaders(req.headers, options);
   if (Object.keys(headers).length > 0) request.headers = headers;
-  Object.assign(request, bodyData(req, options));
+  // A client of the app writes the body, so it can use only a part of the budget of the event.
+  Object.assign(
+    request,
+    withBudget(BODY_CHARS, () => bodyData(req, options)),
+  );
   const out: CollectedRequest = { request };
   const ip = clientIp(req);
   if (ip) out.ip = ip;

@@ -5,7 +5,8 @@ export { consoleCrumb, consoleMethods, httpCrumb } from "./crumbs";
 export { hideKey, keyProblem } from "./key";
 export { runtime } from "./runtime";
 export { forkScope, newScope, type Scope } from "./scope";
-export type { Rules } from "./scrub/rules";
+export { isJsonBody, type Rules } from "./scrub/rules";
+export { safely, withBudget } from "./scrub/work";
 export { hideSecrets, hideUserInfo } from "./secrets";
 export {
   bareUrl,

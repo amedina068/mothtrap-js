@@ -1,4 +1,7 @@
-import { FILTERED } from "./work";
+import { FILTERED, spend } from "./work";
+
+/** The work for one "@", as a count of characters. */
+const AT_COST = 8;
 
 const matchAt = (pattern: RegExp, text: string, at: number): string => {
   pattern.lastIndex = at;
@@ -61,6 +64,7 @@ function hideUsers(word: string): string {
   let end = 0;
   for (let at = word.indexOf("@"); at >= 0; at = word.indexOf("@", done)) {
     const before = word.slice(done, at);
+    spend(AT_COST);
     if (end <= at) {
       end = at + 1;
       for (let rest = "@"; rest; end += rest.length) rest = matchAt(REST, word, end);

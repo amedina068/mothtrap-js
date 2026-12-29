@@ -14,12 +14,17 @@ const USER_INFO = /(:\\*\/\\*\/[^\s/:@]*):[^\s/@]+@/g;
 // The tokens with a known start.
 const TOKENS =
   /\b(?:(?:mt|rb)[sp]_[\da-f]{32}\b|(?:AKIA|ASIA)[A-Z\d]{16}\b|(?:sk|rk)_(?:live|test)_[A-Za-z\d]{10,}|whsec_[A-Za-z\d+/=]{16,}|gh[pousr]_[A-Za-z\d]{36,}|github_pat_\w{22,}|glpat-[\w-]{20,}|xox[abeoprs]-[A-Za-z\d-]{10,}|xapp-\d-[A-Za-z\d-]{10,}|sk-(?:(?:proj|ant|svcacct|admin)-[\w-]{20,}|[A-Za-z\d]{32,})|AIza[\w-]{35}|base64:(?:[A-Za-z\d+/]{43}=|[A-Za-z\d+/]{22}==)|\d{8,12}:AA[\w-]{33})/g;
+// The forms of 0.9.1. They find a token that is cut, and a token with an unknown second part, for example
+// sk-or-v1- and a web token with an encrypted payload.
+const MORE_TOKENS =
+  /\b(?:(?:(?:mt|rb)[sp]|[sr]k_(?:live|test)|whsec|gh[pousr]|github_pat)_|xox[a-z]-|sk-|AIza|eyJ)[\w.+/=-]{16,}|\bA[KS]IA[A-Z\d]{16}/g;
 const TOKEN_HINT =
-  /[sp]_|A[KS]IA|k_live_|k_test_|whsec_|gh[our]_|github_pat_|glpat-|xox|xapp-|sk-|AIza|base64:|:AA/;
+  /eyJ|[sp]_|A[KS]IA|k_live_|k_test_|whsec_|gh[our]_|github_pat_|glpat-|xox|xapp-|sk-|AIza|base64:|:AA/;
 // A JSON Web Token is two base64url parts that start with "eyJ", and a signature.
 const JWT_RUN = /[\w.-]{8,}/g;
 const BEARER = /\b(bearer)\s+([\w.~+/=|-]{8,})/gi;
 const BASIC = /\b(basic\s+)([a-z\d+/]{2,}={0,2})/gi;
+const MORE_BASIC = /\b([Bb]asic\s+)(?=[\w+/-]*(?:\d|[+/=]|[a-z][A-Z]))[\w+/-]{8,}=*/g;
 // The hash of a password: bcrypt and Argon2.
 const HASH = /\$2[abxy]?\$\d{2}\$[./A-Za-z\d]{22,}|\$argon2(?:id|i|d)\$[A-Za-z\d=,$./+]+/g;
 const PEM_BEGIN = /-----BEGIN [A-Z\d ]{0,40}PRIVATE KEY(?: BLOCK)?-----/g;
@@ -36,7 +41,7 @@ export function values(text: string, parent: string, rules: Rules): string {
   if (hasEncoded) out = encodedUrlLogins(out);
   if (hasAddress) out = out.replace(USER_INFO, `$1:${FILTERED}@`);
   if (out.includes("eyJ")) out = out.replace(JWT_RUN, webTokens);
-  if (TOKEN_HINT.test(out)) out = out.replace(TOKENS, FILTERED);
+  if (TOKEN_HINT.test(out)) out = out.replace(TOKENS, FILTERED).replace(MORE_TOKENS, FILTERED);
   out = out.replace(BEARER, (whole, word: string, token: string) =>
     /[\d._~+/=|-]/.test(token) ? `${word} ${FILTERED}` : whole,
   );
@@ -47,6 +52,7 @@ export function values(text: string, parent: string, rules: Rules): string {
   out = out.replace(BASIC, (whole, word: string, code: string) =>
     isLogin(code) ? word + FILTERED : whole,
   );
+  out = out.replace(MORE_BASIC, `$1${FILTERED}`);
   if (out.includes("--")) out = options(out, rules);
   if (hasAddress) out = hostLogins(out, false);
   if (hasEncoded) out = hostLogins(out, true);

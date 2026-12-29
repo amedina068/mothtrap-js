@@ -5,6 +5,10 @@
 import { BROWSER, runtime } from "./runtime";
 import { exactKey } from "./scrub/keys";
 import { Rules } from "./scrub/rules";
+import { FILTERED, safely } from "./scrub/work";
+import { isSensitive, words } from "./words";
+
+export { words } from "./words";
 
 const MAX_DEPTH = 5;
 const MAX_STRING = 1024;
@@ -14,37 +18,13 @@ const MAX_NODES = 5000;
 const MAX_CHARS = 256 * 1024;
 // The characters of one breadcrumb. It runs on the path of the app, for each console call.
 const MAX_QUIET_CHARS = 16 * 1024;
-// The characters of one text that the rules of the Node build read.
-const MAX_READ = 8 * MAX_STRING;
-
-const FILTERED = "[Filtered]";
-// The rule of the browser build for the keys. The Node build has all the rules of the server, in the
-// folder scrub. This rule must be small.
-//
-// The words of the server PII rule 3, and more. A key that contains one is
-// sensitive. A short word is also in normal words, for example "compass", so the
-// key must end with it. "ssn" and "dsn" are in "classname" and "kidsname". There a
-// vowel follows, so they are sensitive at the start of a part, or with no vowel.
-const SENSITIVE =
-  /pass_?(w(or)?d|phrase|code)|pwd|secret|token|(api|access|private|encryption|license)_?key|auth|bearer|jwt|contrase|credential|cookie|sess(ion|id)|[cx]srf|credit_?card|c(ard|c)_?number|cv[cv]|[ds]sn(url|enc|id|[^aeiou]|$)|signature|(access|otp|security|verification|recovery)_?code|(^|[^a-z])([ds]sn|(o_?tp|p_?in|s_?id|sig)([^a-z]|$)|(db)?pass$)|^clave$/m;
-
-// Usual words that contain a sensitive word. The other part of the key can still
-// be sensitive, for example in authorsecret. A short secret word is sensitive only
-// at a gap, so author with one after it is not a usual word, for example authorspin.
-const USUAL =
-  /author(?!i[sz]|.{0,6}(otp|pin|sid|sig|pass|clave))|(token|session)s?_?(count|limit|lifetime|minutes|seconds)(?=]|$)|boarding_pass$/gm;
+// The characters of one text that the rules of the Node build read. The last 512 do not go out. See Rules.
+const MAX_READ = 1.5 * MAX_STRING;
+// The same for one value of a message, which has 8,192 characters.
+const MAX_VALUE = 16 * MAX_STRING;
 
 // The last part of a parameter of a URL, for example "code" of "coupon[code]".
 const COMMON = /^(code|key)$/m;
-
-// The words of a key, in two lines. The two lines have userPin and user-pin as
-// user_pin. Only the first line splits an acronym from the next word, so DBPass
-// is db_pass there. The second line keeps the plural of an acronym, for example
-// SSNs. A key is sensitive when one of its lines is sensitive.
-export const words = (key: string): string =>
-  [/[a-z\d](?=[A-Z])|[A-Z](?=[A-Z][a-z])/g, /[a-z](?=[A-Z])/g]
-    .map((end) => key.replace(end, "$&_").replace(/[- ]/g, "_").toLowerCase())
-    .join("\n");
 
 /**
  * True when the value of a key must not go out. In a parameter of a URL, "code" is a login code and
@@ -72,7 +52,7 @@ export function browserRule(allow?: string[]): KeyRule {
   return (key, param) => {
     const name = words(key);
     if (allowed.includes(squash(key))) return false;
-    return (param && COMMON.test(name)) || SENSITIVE.test(name.replace(USUAL, "*"));
+    return (param && COMMON.test(name)) || isSensitive(name);
   };
 }
 
@@ -284,7 +264,7 @@ function read(value: unknown, depth: number, state: State): unknown {
       if (tag === "Headers" && isUrl(item)) item = bareUrl(item);
       // In a query, "code" is a login code.
       if (!BROWSER && tag === "URLSearchParams")
-        item = state.rule.rules?.ofInput().entry(key, String(item).slice(0, MAX_READ)) ?? item;
+        item = scrubbed(state.rule, key, String(item), true, MAX_READ);
       if (entries.push([key, item]) >= MAX_KEYS) break;
     }
     source = tag === "Set" ? entries.map(([item]) => item) : Object.fromEntries(entries);
@@ -357,7 +337,8 @@ export function normalize(
   const copy = walk(value, 0, state);
   const { rules } = rule;
   if (BROWSER || !rules) return copy;
-  const safe = clean ? clean(rules, copy) : rules.deep(copy);
+  const place = rules.with({ cutAt: MAX_READ });
+  const safe = safely(() => (clean ? clean(place, copy) : place.deep(copy)));
   return state.long ? cutAll(safe) : safe;
 }
 
@@ -372,13 +353,19 @@ export function textOf(value: unknown, rule?: KeyRule, ...limits: Limits): strin
 }
 
 // The value of one key, for example of a parameter of a URL, after the rule for its key.
-export function scrubbed<T>(rule: KeyRule, key: string, value: T, param?: boolean): T | string {
+export function scrubbed<T>(
+  rule: KeyRule,
+  key: string,
+  value: T,
+  param?: boolean,
+  max: number = MAX_VALUE,
+): T | string {
   if (BROWSER || !rule.rules) return rule(key, param) ? FILTERED : value;
   const clean = (rules: Rules, copy: unknown) =>
     (param ? rules.ofInput() : rules).entry(key, copy) as T;
   // The caller cuts a text.
   return typeof value === "string"
-    ? clean(rule.rules, value.slice(0, MAX_READ))
+    ? safely(() => clean(rule.rules!.with({ cutAt: max }), value.slice(0, max)))
     : (normalize(value, rule, false, undefined, undefined, clean) as T);
 }
 

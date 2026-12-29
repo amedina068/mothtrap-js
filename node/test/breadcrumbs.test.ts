@@ -517,7 +517,8 @@ describe("the automatic data never costs the data of the app", () => {
   test("an event of more than 1 MiB first loses the automatic data", async () => {
     const wide = (count: number) =>
       Object.fromEntries(Array.from({ length: count }, (_, i) => [`k${i}`, "\u4e16".repeat(1000)]));
-    const sent = start({ sendErrorProperties: true });
+    // The rules have a limit for one event, and it is smaller than 1 MiB.
+    const sent = start({ sendErrorProperties: true, scrub: false });
     const mine = wide(80);
     Mothtrap.addBreadcrumb({ message: "mine" });
     Mothtrap.setExtra("mine", mine);

@@ -49,6 +49,10 @@ const DIFFERENT: Record<string, { reason: string; result: (expected: any) => unk
         ]),
       ),
   },
+  "request.data: a text that is not JSON and not a form stays": {
+    reason: "The text has a sensitive word, and no rule knows its form. See Rules.body.",
+    result: () => "[Filtered]",
+  },
 };
 
 // The SDK sends the query as an object, with the decoded values.

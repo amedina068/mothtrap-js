@@ -2,7 +2,7 @@ import { hideKey } from "./key";
 import { BROWSER } from "./runtime";
 import { newScope, type Scope } from "./scope";
 import type { Rules } from "./scrub/rules";
-import { cleanText, hideSecrets, MAX_CLEAN } from "./secrets";
+import { cleanText, MAX_CLEAN } from "./secrets";
 import {
   byteLength,
   cutString,
@@ -620,9 +620,7 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
       if (value || value === 0) {
         const text = safeText(value);
         out[key] = cutString(
-          BROWSER
-            ? text
-            : hideSecrets(text.slice(0, MAX_CLEAN), this.rule, key === "id" || key === "username"),
+          BROWSER ? text : cleanText(text, this.rule, key === "id" || key === "username"),
           max,
         );
       }
@@ -664,18 +662,9 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
         tags[key] = cutString(BROWSER ? text : scrubbed(this.rule, key, text), 200);
       }
     }
-    const contexts = this.contexts();
     const moved: string[] = [];
-    const own = { ...scope.contexts, ...context.contexts };
-    const fields = errorFields(original, options.sendErrorProperties, this.rule);
-    if (fields) contexts.exception = fields;
-    for (const [name, value] of Object.entries(own)) {
-      const clean = BROWSER ? undefined : contextOf(name);
-      const normal = this.map(value, clean);
-      if (normal) contexts[name] = normal;
-    }
-    const fingerprint = context.fingerprint ?? scope.fingerprint;
-    let event: MothtrapEvent | null | undefined = compact({
+    // In Node, the rules have a budget for one event. So the largest data comes last.
+    const base = {
       timestamp: iso(),
       platform: this.platform,
       ...partial,
@@ -686,6 +675,20 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
       user: this.user(scope, moved),
       request: this.request(scope),
       breadcrumbs: scope.breadcrumbs.slice(),
+    } as MothtrapEvent;
+    if (!BROWSER) this.extend?.(base, scope);
+    const contexts = this.contexts();
+    const own = { ...scope.contexts, ...context.contexts };
+    const fields = errorFields(original, options.sendErrorProperties, this.rule);
+    if (fields) contexts.exception = fields;
+    for (const [name, value] of Object.entries(own)) {
+      const clean = BROWSER ? undefined : contextOf(name);
+      const normal = this.map(value, clean);
+      if (normal) contexts[name] = normal;
+    }
+    const fingerprint = context.fingerprint ?? scope.fingerprint;
+    let event: MothtrapEvent | null | undefined = compact({
+      ...base,
       contexts,
       tags,
       extra: normalizeMap({ ...scope.extra, ...context.extra }, this.rule),
@@ -693,7 +696,6 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
         ? fingerprint.map((part) => cutString(safeText(part), 200))
         : undefined,
     } as MothtrapEvent);
-    if (!BROWSER) this.extend?.(event, scope);
     const { beforeSend } = options;
     if (beforeSend) {
       const built = event;

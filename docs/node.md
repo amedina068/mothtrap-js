@@ -68,6 +68,12 @@ CAUTION: After an uncaught exception, the state of the process is not known. Use
 
 **The URL of a request.** A part of the path with 32 or more characters and a digit becomes `[Filtered]`, but a UUID stays. The route also tells which part is a secret, for example in `/reset/:token`.
 
+**A body that is a text.** In JSON, a form and XML, only the secret becomes `[Filtered]`. If another text has a word such as `password`, for example in CSV, the full body becomes `[Filtered]`.
+
+**An object with a sensitive name.** The full object becomes `[Filtered]`, for example `credentials`. An object with the name `auth`, `session` or `session_store` keeps its structure, and only its secret fields become `[Filtered]`.
+
+**The limit.** The rules read about 200,000 characters of one event, for all its texts together. So a large event does not stop your app. After the limit, a value becomes `[Truncated]`. The SDK reads `extra` last.
+
 In the user, the digits of `id` and `username` are never a card number. A phone number also stays. With `scrub: false`, the SDK still filters the credentials of the user, but the object `data` of the user goes out as it is.
 
 Two places have other rules:
