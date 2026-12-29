@@ -4,6 +4,8 @@ All notable changes to `@mothtrap/node` are in this file. The format is based on
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-28
+
 ### Changed
 
 - `scrub` now has the default rules of the Mothtrap server. Before, some secrets left the app, and only the server filtered them.

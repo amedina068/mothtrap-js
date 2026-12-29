@@ -1,6 +1,6 @@
 {
   "name": "@mothtrap/vite",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "The Mothtrap plugin for Vite: it uploads the source maps of your build, with no release and no second command.",
   "keywords": [
     "mothtrap",

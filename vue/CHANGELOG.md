@@ -4,6 +4,12 @@ All notable changes to `@mothtrap/vue` are in this file. The format is based on 
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-28
+
+### Changed
+
+- Only the version changes. `@mothtrap/vue` depends on `@mothtrap/browser` `0.9.2`.
+
 ## [0.9.1] - 2026-12-28
 
 ### Changed
