@@ -4,6 +4,8 @@ All notable changes to `@mothtrap/vite` are in this file. The format is based on
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-28
+
 ### Security
 
 - With this plugin, `vite-plugin-pwa` wrote source maps for the service worker. If its `outDir` was not in the `outDir` of Vite, the maps stayed there, and the build did not tell it. This occurs in a Laravel app with `outDir: "public"`, and then each visitor can read the maps. Now `vite-plugin-pwa` writes no map.
