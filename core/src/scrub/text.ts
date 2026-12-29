@@ -7,7 +7,7 @@ import { isPhoneId } from "./keys";
 import { encodedUrlLogins, hostLogins, urlLogins } from "./logins";
 import type { Rules } from "./rules";
 import { webhooks } from "./webhooks";
-import { Edits, FILTERED, Source } from "./work";
+import { Edits, FILTERED, oneOf, Source } from "./work";
 
 // The password in the user info of a URL. In JSON text, each "/" can have backslashes before it.
 const USER_INFO = /(:\\*\/\\*\/[^\s/:@]*):[^\s/@]+@/g;
@@ -29,8 +29,14 @@ const MORE_BASIC = /\b([Bb]asic\s+)(?=[\w+/-]*(?:\d|[+/=]|[a-z][A-Z]))[\w+/-]{8,
 const HASH = /\$2[abxy]?\$\d{2}\$[./A-Za-z\d]{22,}|\$argon2(?:id|i|d)\$[A-Za-z\d=,$./+]+/g;
 const PEM_BEGIN = /-----BEGIN [A-Z\d ]{0,80}PRIVATE KEY(?: BLOCK)?-----/g;
 const PEM_LINE = /-----(?:END [A-Z\d ]{0,80}PRIVATE KEY(?: BLOCK)?-----|BEGIN )/g;
-// An encrypted key and a PGP key have lines such as "DEK-Info: AES-256-CBC,0A1B" before the body.
-const PEM_BODY = /^(?:[\s:]|\\+[nr])*(?:[A-Z][A-Za-z-]{2,20}:[\s\S]*?)?[A-Za-z\d+/=]{16}/;
+// The text between the first line of a key and its body, for example in util.inspect or in a log.
+const PEM_GAP = /^(?:[\s:;,"'`+>|*#]|\\+[nr])*/;
+// The lines of an encrypted key and of a PGP key, for example "DEK-Info: AES-256-CBC,0A1B".
+const PEM_HEADER = /^(?:proc-type|dek-info|version|comment|hash|charset|messageid):/i;
+const PEM_ROW = /[A-Za-z\d+/=]{16,}/g;
+const isBase64 = /* @__PURE__ */ oneOf(
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=",
+);
 const ENCODED_AT = /%(?:25)?40/;
 
 /** Applies the rules to free text. `parent` is the key that has the text. */
@@ -119,7 +125,7 @@ export function privateKeys(text: string): string {
     let end = after;
     if (!line?.[0].startsWith("-----END")) {
       end = line ? line.index : text.length;
-      if (!PEM_BODY.test(text.slice(from, end))) {
+      if (!isKeyBody(text.slice(from, end))) {
         start = from;
         continue;
       }
@@ -128,6 +134,26 @@ export function privateKeys(text: string): string {
     start = end;
   }
   return edits.finish();
+}
+
+// True for the text after the first line of a key that has no last line. Each row can have other text
+// before it, for example the time of a log. A sentence about the first line can have a long path or the
+// name of an error, so only a row with a capital, a small letter and a digit is always a part of a key.
+function isKeyBody(text: string): boolean {
+  const body = text.slice(PEM_GAP.exec(text)![0].length);
+  const hasHeader = PEM_HEADER.test(body);
+  for (const { 0: row, index } of body.matchAll(PEM_ROW)) {
+    if (!row.startsWith("/") && /\d/.test(row) && /[a-z]/.test(row) && /[A-Z]/.test(row))
+      return true;
+    // "InvalidKeyException:" is the start of a message.
+    if ((!index || hasHeader) && body.charAt(row.length + index) !== ":") return true;
+  }
+  // A limit can cut the body after some characters.
+  const end = body.length - (body.endsWith("...") ? 3 : body.endsWith("…") ? 1 : body.length);
+  let start = end;
+  while (start > 0 && isBase64(body.charCodeAt(start - 1))) start--;
+  if (start === end) return false;
+  return !start || (hasHeader && /^(?:[\n\r]|\\[nr])/.test(body.slice(start - 1, start + 1)));
 }
 
 /** The text up to the first private key with no end. It is for a text that is cut. */

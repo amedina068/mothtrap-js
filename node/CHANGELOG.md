@@ -21,7 +21,7 @@ All notable changes to `@mothtrap/node` are in this file. The format is based on
 - A token that is the name of a parameter, for example in `/p?ghp_...`, is now `[Filtered]`.
 - These secrets no longer go out: the webhook URLs of Slack, Discord, Telegram, Zapier, Make and the old Teams connector, the values of command options such as `--api-key x`, the hashes of passwords, and the text of an XML element such as `<password>x</password>`.
 - If the route of Express tells that a part of the path is a secret, for example `/reset/:token`, this part of the URL becomes `[Filtered]`. A long token in the path also becomes `[Filtered]`.
-- An encrypted or PGP private key with no end line, for example in a text that is cut, is now `[Filtered]` in `extra`, contexts, tags and breadcrumbs too.
+- A private key with no end line, for example in a text that is cut or in a log with other text before each line, is now `[Filtered]` in `extra`, contexts, tags and breadcrumbs too.
 - The message of a breadcrumb that you add has the same rules as the message of an error.
 
 ## [0.9.1] - 2026-12-28

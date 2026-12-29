@@ -350,6 +350,9 @@ export class Rules {
 
   private cleanBody(body: string, isForm: boolean, whole: string): string {
     const input = this.ofInput();
+    // The cut can be in the word, so the rest starts some characters before it.
+    const rest = whole.length > body.length ? whole.slice(Math.max(body.length - 32, 0)) : "";
+    if (rest && !isFormBody(body) && hasSensitiveWord(rest)) return FILTERED;
     if (isJsonBody(body)) {
       const value = parse(body);
       if (value === undefined) {
@@ -368,10 +371,10 @@ export class Rules {
     }
     const clean = input.text(body);
     // In XML, the rules read the text of an element, but not its attributes.
-    const rest = /^\s*</.test(body)
+    const read = /^\s*</.test(body)
       ? clean.replace(CLEAN_TAG, "") + (body.match(ATTRIBUTES) ?? "")
-      : whole;
-    return hasSensitiveWord(rest) ? FILTERED : clean;
+      : body;
+    return hasSensitiveWord(read) ? FILTERED : clean;
   }
 
   /** The clean form of a body that is a value. */
