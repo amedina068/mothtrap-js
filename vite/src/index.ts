@@ -4,7 +4,7 @@
 import { dirname, relative, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Plugin, ResolvedConfig, Rollup, UserConfig } from "vite";
-import { foldersNear, isSourceMap, mapsIn, removeMaps } from "./clean";
+import { foldersNear, isSourceMap, newMaps, removeMaps } from "./clean";
 import { readDebugId, STATEMENT, withDebugId } from "./debug-id";
 import { hideFromServiceWorker } from "./service-worker";
 import { findSettings, type MothtrapOptions, Problem, type Settings } from "./settings";
@@ -30,8 +30,6 @@ export default function mothtrap(options: MothtrapOptions = {}): Plugin[] {
   let written: Map<string, MapFile> | undefined;
   /** The output folders, and if the maps in them are ours. */
   const folders = new Map<string, boolean>();
-  /** The folders near them, with the maps from before the build. */
-  const near = new Map<string, Map<string, number>>();
   let showAgain = () => {};
   /** The paths of the files that Vite wrote. */
   const built = new Set<string>();
@@ -92,7 +90,6 @@ export default function mothtrap(options: MothtrapOptions = {}): Plugin[] {
           settings = problem = undefined;
           showAgain();
           folders.clear();
-          near.clear();
           built.clear();
           start = Date.now();
           try {
@@ -116,11 +113,8 @@ export default function mothtrap(options: MothtrapOptions = {}): Plugin[] {
       configResolved(resolved) {
         config = resolved;
         showAgain();
-        look(resolved.build.outDir);
-        for (const { build } of Object.values(resolved.environments ?? {})) look(build.outDir);
         if (resolved.build.sourcemap !== (settings ? "hidden" : false)) ours = false;
       },
-      renderStart: (output) => look(output.dir),
       // After Vite wrote the final map of each file and the files of the workers.
       generateBundle: {
         order: "post",
@@ -161,21 +155,12 @@ export default function mothtrap(options: MothtrapOptions = {}): Plugin[] {
           // One output folder can be in another one.
           const left = new Set<string>();
           const others = new Set<string>();
-          const old = new Set<string>();
-          const places = [...folders].filter(([, remove]) => remove).map(([path]) => path);
-          const outside = places.length
-            ? [...near.keys()].filter((path) => !folders.has(path))
-            : [];
-          for (const folder of [...places, ...outside]) {
-            const before = folders.has(folder) ? undefined : near.get(folder);
+          const near = new Set<string>();
+          for (const [folder, remove] of folders) {
+            if (!remove) continue;
+            for (const path of foldersNear(folder, root, publicDir)) near.add(path);
             const remaining = () => {
-              const result = removeMaps(folder, {
-                since: start,
-                publicDir: before ? "" : publicDir,
-                skip,
-                built,
-                before,
-              });
+              const result = removeMaps(folder, { since: start, publicDir, skip, built });
               removed += result.removed;
               return result;
             };
@@ -187,7 +172,6 @@ export default function mothtrap(options: MothtrapOptions = {}): Plugin[] {
             }
             for (const file of result.left) left.add(relative(root, file));
             for (const file of result.others) others.add(relative(root, file));
-            for (const file of result.old) old.add(relative(root, file));
           }
           if (removed)
             config?.logger.info(
@@ -203,22 +187,22 @@ export default function mothtrap(options: MothtrapOptions = {}): Plugin[] {
             warn(
               `These source maps are still in the output (${left.size}): ${firstOf(left)}. Delete them before you deploy, because they show your source.`,
             );
-          if (old.size)
-            warn(
-              `These source maps were there before the build (${old.size}): ${firstOf(old)}. If they show your source, delete them before you deploy.`,
-            );
+          showOutside([...near].filter((folder) => !folders.has(folder)));
           await send([...files]);
         },
       },
     },
   ];
 
-  /** Remembers the maps near an output folder, so the plugin never deletes one of them. */
-  function look(output: string | undefined): void {
-    if (!output || !config) return;
-    const { root, publicDir } = config;
-    for (const folder of foldersNear(resolve(root, output), root, publicDir))
-      if (!near.has(folder)) near.set(folder, mapsIn(folder));
+  /** Shows the maps outside the output. Another tool can write them, so the plugin deletes none. */
+  function showOutside(places: string[]): void {
+    const found = places.flatMap((folder) => newMaps(folder, start));
+    if (!found.length) return;
+    const names = found.map(({ file }) => relative(config?.root ?? "", file)).join(", ");
+    const text = `Source maps outside the output (${found.length}): ${names}. If one shows source that must be private, delete it before you deploy.`;
+    if (found.some(({ isOld }) => isOld))
+      warn(`${text} Maps of an earlier build can stay there. Look also for workbox-*.js.map.`);
+    else config?.logger.info(`[mothtrap] ${text}`);
   }
 
   async function readSettings(user: UserConfig, mode: string): Promise<Settings> {

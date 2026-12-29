@@ -63,7 +63,8 @@ A URL in `.mothtrap.json` gets your token only if it is also the URL of your log
 
 - Each JavaScript file gets a debug id. The SDK sends the ids of the files in the stack, and the server finds the maps with them. A release is not necessary.
 - The plugin uploads only the maps that the server does not have.
-- No map stays in your output, so your source is not public. The plugin also removes the maps of this build that another plugin writes there, or in a folder near it, for example `public` for `public/build`. It never deletes a map from before the build. If a map stays, the build shows its name. If you set `build.sourcemap`, your maps stay.
+- No map stays in your output, so your source is not public. The plugin also removes the maps of this build that another plugin writes there. If a map of another tool stays, the build shows its name. If you set `build.sourcemap`, your maps stay.
+- The plugin deletes nothing outside your output. If a new map is in `publicDir` or in a folder between the app and the output, for example `public` for `public/build`, the build shows its path. The plugin does not look in the other folders in them.
 - `vite-plugin-pwa` writes no map for the service worker, also when its `outDir` is `public` in a Laravel app. You do not set an option for this.
 - The same source gives the same files, with a login and with no login.
 - Your token goes only to your server. The token of your login goes only to the server of that login.
@@ -71,6 +72,8 @@ A URL in `.mothtrap.json` gets your token only if it is also the URL of your log
 - `vite dev`, `vite build --watch` and the library mode do not change.
 
 Two builds can have the same code and different lines in the source, for example after a change in a comment. Then the newest map is in use for both.
+
+`vite-plugin-pwa` with the option `closeBundleOrder: "post"` writes its files after this plugin. If you also set `sourcemap: true` in `workbox` or `injectManifest`, its maps stay, and the build does not show them.
 
 ## If the maps are not on Mothtrap
 
