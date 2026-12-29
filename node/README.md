@@ -347,7 +347,7 @@ process.on("SIGTERM", async () => {
 | `sendErrorProperties` | `false` | Sends all the own fields of an error, but no request, answer, header, body or config. |
 | `requestBody` | `never` | `never`, `small` (10 KiB or less) or `always` (64 KiB or less). The SDK reads `req.body`, and never sends a file. |
 | `requestHeaders` | `[]` | More request headers to send. |
-| `scrub` | `true` | Replaces the values of sensitive keys, and known secrets in error texts, with `[Filtered]`. See [Privacy](#privacy). |
+| `scrub` | `true` | Replaces credentials with `[Filtered]`. See [Privacy](#privacy). |
 | `scrubAllow` | `[]` | Exact key names that `scrub` keeps, for example `max_tokens`. |
 | `globalHandlers` | `true` | Sends uncaught exceptions and unhandled rejections. |
 | `exitMode` | `node` | `node` ends the process as Node does. `always` always ends it. `never` never ends it. See [Uncaught errors](https://github.com/amedina068/mothtrap-js/blob/main/docs/node.md#uncaught-errors). |
@@ -398,15 +398,13 @@ The events of a request have the IP address of the client. To turn it off, set `
 By default, the SDK does not send:
 
 - The email and the names of the user that it finds. The user of `setUser` goes out as you give it, with no credentials.
-- The query string, the cookies and the body of a request.
+- The cookies and the body of a request. The query goes out with no credentials.
 - The environment variables, the local variables and the arguments of the calls.
 - Request headers that are not in this list: `Accept`, `Accept-Language`, `Content-Type`, `Content-Length`, `Host`, `Origin`, `Referer`, `User-Agent` and `X-Request-Id`. `X-Forwarded-For` goes out only if you add it to `requestHeaders`.
 
-`scrub` replaces the values of sensitive keys, such as `password` and `token`, with `[Filtered]`. It also replaces card numbers, known tokens and passwords in URLs, in the text of an error, a message or a console breadcrumb.
+`scrub` replaces credentials with `[Filtered]` in the full event. It finds the values of sensitive keys, such as `password` and `token`, also in a text or in JSON. It also finds card numbers, known tokens, webhook URLs and the passwords of URLs.
 
-- In your tags, `extra`, contexts and breadcrumbs, `scrub` reads only the names of the keys. A secret in the text of a value goes out. Remove it in `beforeSend`.
-- `scrub` cannot find each secret in a text, for example `the password is x`.
-- In the user, `scrub` also reads the values. A card number, a known token or the password of a URL becomes `[Filtered]`.
+- `scrub` cannot find each secret in a text, for example `the password is x`. Remove it in `beforeSend`.
 - `scrubAllow` applies everywhere. Never give it the name of a credential.
 
 [Node details](https://github.com/amedina068/mothtrap-js/blob/main/docs/node.md#scrub-rules) has all the rules.

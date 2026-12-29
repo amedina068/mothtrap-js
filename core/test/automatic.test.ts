@@ -113,7 +113,7 @@ describe("the rules for the values come before the cut", () => {
     }
   });
   test("a secret in two values of the call", () => {
-    expect(line("Bearer", "abc123def456")).toBe("[Filtered]");
+    expect(line("Bearer", "abc123def456")).toBe("Bearer [Filtered]");
   });
   test("scrub: false keeps the text", () => {
     const text = "Basic YWRtaW46aHVudGVyMg==";
@@ -124,14 +124,14 @@ describe("the rules for the values come before the cut", () => {
 });
 
 test.each([
-  ["Basic YWRtaW46aHVudGVyMg==", "[Filtered]"],
-  ["header Basic dXNlcjpwYXNz end", "header [Filtered] end"],
+  ["Basic YWRtaW46aHVudGVyMg==", "Basic [Filtered]"],
+  ["header Basic dXNlcjpwYXNz end", "header Basic [Filtered] end"],
   ["Basic authentication failed", "Basic authentication failed"],
   [
     "see https://a.test/cb?access_token=opaque_1&page=2",
     "see https://a.test/cb?access_token=[Filtered]&page=2",
   ],
-  ["/cb?page=2&code=abc#x", "/cb?page=2&code=[Filtered]#x"],
+  ["/cb?page=2&code=abc#x", "/cb?page=2&code=[Filtered]"],
   ["/s;jsessionid=1A53/x", "/s;jsessionid=[Filtered]"],
   ["/list?sort=name&author=Ana&country[code]=mx", "/list?sort=name&author=Ana&country[code]=mx"],
   ["code=5 and token=none", "code=5 and token=none"],

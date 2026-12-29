@@ -4,6 +4,10 @@ All notable changes to `@mothtrap/browser` are in this file. The format is based
 
 ## [Unreleased]
 
+### Fixed
+
+- `captureMessage()` with a very large template could stop the page for many seconds. It now reads the first 16,000 characters and fills the first 100 places. The other places stay, for example `{name}`.
+
 ## [0.9.1] - 2026-12-28
 
 ### Changed

@@ -3,6 +3,7 @@ import { once } from "node:events";
 import {
   chmodSync,
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -58,18 +59,32 @@ export function change(root: string, name: string, edit: (code: string) => strin
   writeFileSync(path, edit(readFileSync(path, "utf8")));
 }
 
-/** Makes a file impossible to delete, as a program that uses it does on Windows. */
-export async function hold(file: string): Promise<() => Promise<void>> {
+/**
+ * Makes a file impossible to delete, or also to read, as a program that uses it does on Windows.
+ */
+export async function hold(
+  file: string,
+  what: "delete" | "read" = "delete",
+): Promise<() => Promise<void>> {
   if (process.platform !== "win32") {
+    if (what === "read") {
+      chmodSync(file, 0);
+      return async () => {
+        if (existsSync(file)) chmodSync(file, 0o600);
+      };
+    }
     chmodSync(dirname(file), 0o500);
     return async () => chmodSync(dirname(file), 0o700);
   }
-  const open = `$file = [IO.File]::Open('${file}', 'Open', 'Read', 'Read'); 'open'; Start-Sleep 60`;
+  const share = what === "read" ? "None" : "Read";
+  const open = `$file = [IO.File]::Open('${file}', 'Open', 'Read', '${share}'); 'open'; Start-Sleep 60`;
   const program = spawn("powershell", ["-NoProfile", "-Command", open]);
+  // A test can free the file two times, and the event comes only one time.
+  const end = once(program, "exit");
   await once(program.stdout, "data");
   return async () => {
     program.kill();
-    await once(program, "exit");
+    await end;
   };
 }
 
@@ -121,7 +136,7 @@ export async function build(
     options?: MothtrapOptions;
     plugins?: vite8.PluginOption[] | boolean;
     /** Runs before the helper reads the output. */
-    after?: () => void;
+    after?: () => unknown;
   } = {},
 ): Promise<Build> {
   const all: string[] = [];
@@ -144,7 +159,7 @@ export async function build(
     ...config,
     plugins: Array.isArray(plugins) ? [...own, ...plugins] : own,
   });
-  after?.();
+  await after?.();
   const files = filesOf(join(root, config.build?.outDir ?? "dist"));
   // Without build.sourcemap, no source of the app goes to the output.
   if (own.length && config.build?.sourcemap === undefined) {

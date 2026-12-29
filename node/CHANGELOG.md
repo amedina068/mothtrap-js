@@ -4,6 +4,26 @@ All notable changes to `@mothtrap/node` are in this file. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- `scrub` now has the default rules of the Mothtrap server. Before, some secrets left the app, and only the server filtered them.
+- The SDK now filters less text that is not a secret. For example, `password_policy`, `token_type` and the user name of a URL stay. If a body is JSON, a form or XML in a text, only the secret becomes `[Filtered]`, and not the full body.
+- If another text body has a word such as `password`, the full body is `[Filtered]`, as before.
+- An object with the name `auth`, `session` or `session_store` keeps its structure, as on the server. Before, the full object was `[Filtered]`. Its secret fields, for example `token` and the `id` of a session, are still `[Filtered]`.
+- In your tags, `extra`, contexts and breadcrumbs, `scrub` now also reads the texts. Before, it read only the names of the keys.
+- In `extra` and in contexts, a card number that is a number stays, because an id or a time can have the same form. In a body, it becomes `[Filtered]`.
+- The rules of `scrub` have a limit for each event: about 200,000 characters, for all its texts together. After the limit, a value becomes `[Truncated]`, and `extra` comes last. The capture of 100 log texts in `extra` stays below the limit. The request has a limit of its own, so it cannot remove your `extra`.
+- If a rule of `scrub` fails, the event still goes out, with `[Filtered]` in place of the value.
+- `captureMessage()` fills the first 100 places of a template. The other places stay, for example `{name}`.
+
+### Security
+
+- A token that is the name of a parameter, for example in `/p?ghp_...`, is now `[Filtered]`.
+- These secrets no longer go out: the webhook URLs of Slack, Discord, Telegram, Zapier, Make and the old Teams connector, the values of command options such as `--api-key x`, the hashes of passwords, and the text of an XML element such as `<password>x</password>`.
+- If the route of Express tells that a part of the path is a secret, for example `/reset/:token`, this part of the URL becomes `[Filtered]`. A long token in the path also becomes `[Filtered]`.
+- An encrypted or PGP private key with no end line, for example in a text that is cut, is now `[Filtered]` in `extra`, contexts, tags and breadcrumbs too.
+- The message of a breadcrumb that you add has the same rules as the message of an error.
+
 ## [0.9.1] - 2026-12-28
 
 ### Fixed

@@ -504,7 +504,10 @@ describe("the user that the app gives", () => {
     expect((await user({ id: 1, more: field }))?.data).toEqual({ more: field });
     expect((await user({ id: 1, data: field }))?.data).toEqual(field);
   });
-  test.each(table.filtered)("%s is a credential, so it is filtered at each depth", async (key) => {
+  // These tests run the rules of the Node build. The server and Node send this name, and the browser
+  // build filters it. See core/test/keys.test.ts.
+  const credentials = table.filtered.filter((key) => key !== "authenticator");
+  test.each(credentials)("%s is a credential, so it is filtered at each depth", async (key) => {
     const hidden = { [key]: "[Filtered]" };
     const secret = { [key]: "v" };
     const sent = await user({ id: 1, ...secret, more: { list: [secret] }, data: { in: secret } });

@@ -14,17 +14,75 @@ describe("a body that is a text", () => {
   const body = (type: string, value: unknown, options = {}) =>
     collect({ headers: { "content-type": type }, body: value }, options).body;
 
-  test("a sensitive word hides the whole text", () => {
+  test("in JSON, a form and XML, only the secret goes away", () => {
+    const F = "[Filtered]";
+    for (const [type, value, expected] of [
+      // The body is cut.
+      [
+        "application/json",
+        '{"email":"a@example.com","password":"hunter2"',
+        `{"email":"a@example.com","password":"${F}"`,
+      ],
+      ["application/json", '"password=hunter2"', `password=${F}`],
+      ["text/plain", "user=a&access_token=hunter2", `user=a&access_token=${F}`],
+      ["text/xml", "<Password>hunter2</Password>", `<Password>${F}</Password>`],
+    ] as const) {
+      expect(body(type, value), String(value)).toBe(expected);
+    }
+    for (let before = 1000; before < 1030; before++)
+      expect(body("text/plain", `${"x".repeat(before)} secret=hunter2`)).not.toContain("hun");
+  });
+
+  test("another text with a sensitive word does not go out", () => {
     for (const [type, value] of [
-      ["application/json", '{"email":"a@example.com","password":"hunter2"'],
-      ["application/json", Buffer.from("{'Api-Key': 'hunter2'}")],
-      ["application/json", '"password=hunter2"'],
+      ["text/plain", "user,password\nbob,hunter2"],
+      ["text/plain", "password=hun&ter2=&x=1"],
       ["text/plain", "user=a&access token=hunter2"],
-      ["text/plain", `${"x".repeat(5000)} secret=hunter2`],
-      ["text/xml", "<Password>hunter2</Password>"],
+      ["text/xml", '<input name="password" value="hunter2">'],
+      ["application/json", Buffer.from("{'Api-Key': 'hunter2'}")],
+      ["application/json", '{"id":1}\npassword hunter2'],
     ] as const) {
       expect(body(type, value), String(value)).toBe("[Filtered]");
     }
+  });
+
+  test("a form that is not a form", () => {
+    const token = `ghp_${"a1B2".repeat(9)}`;
+    for (const [value, expected] of [
+      // curl -d has the type of a form for each body.
+      ['{"password":"hunter2","id":1}', '{"password":"[Filtered]","id":1}'],
+      ['{"a":"b=c","password":"hunter2"', '{"a":"b=c","password":"[Filtered]"'],
+      [token, "[Filtered]"],
+      [`${token}&x=1`, { "[Filtered]": "", x: "1" }],
+      [`${token}=1`, { "[Filtered]": "1" }],
+      ["a note", "a note"],
+    ] as const) {
+      expect(body("application/x-www-form-urlencoded", value), value).toEqual(expected);
+    }
+  });
+
+  test("a token as the name of a parameter of the URL", () => {
+    const token = `ghp_${"a1B2".repeat(9)}`;
+    const request = collect({ url: `/p?${token}&${token}=1&x=1`, headers: {} });
+    expect(JSON.stringify(request)).not.toContain("a1B2");
+    expect(request.query).toMatchObject({ x: "1" });
+  });
+
+  test("a text that starts as a URL is not a form", () => {
+    for (const url of [
+      "postgres://admin:hunter2@db.internal/app?sslmode=require",
+      "redis://:hunter2@cache:6379/0?timeout=5",
+    ])
+      expect(JSON.stringify(body("text/plain", url))).not.toContain("hunter2");
+  });
+
+  test("a private key in many texts hides the body", () => {
+    const lines = [
+      "-----BEGIN PRIVATE KEY-----",
+      "MIIEowIBAAKCAQEA1234",
+      "-----END PRIVATE KEY-----",
+    ];
+    expect(body("application/json", { lines })).toBe("[Filtered]");
   });
 
   test("another text goes out, cut to 1,024 characters", () => {

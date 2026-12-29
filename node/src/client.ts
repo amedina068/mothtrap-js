@@ -21,6 +21,8 @@ import {
   type Send,
   safeText,
   type User,
+  withBudget,
+  withOwnBudget,
 } from "@mothtrap/core";
 import { watchConsole, watchHttp } from "./breadcrumbs";
 import { NO_SCOPE } from "./fault";
@@ -63,6 +65,11 @@ const GZIP_OVER_BYTES = 1024;
 const BATCH_ITEMS = 50;
 const BATCH_BYTES = 1024 * 1024;
 const QUEUE_BYTES = 10 * 1024 * 1024;
+// The characters that the scrub rules read for the data of the app in one event, for its request and
+// for one breadcrumb. The capture is synchronous, so they limit its time.
+const EVENT_CHARS = 200 * 1024;
+const REQUEST_CHARS = 80 * 1024;
+const CRUMB_CHARS = 24 * 1024;
 const compress = promisify(gzip);
 const START_TIME = new Date(Date.now() - process.uptime() * 1000).toISOString();
 
@@ -269,7 +276,10 @@ export class NodeClient extends BaseClient<NodeOptions> {
       watchConsole(
         consoleMethods(methods),
         () => this.crumbScope(),
-        (method, args, scope) => this.record(consoleCrumb(method, args, this.rule), scope, true),
+        (method, args, scope) =>
+          withBudget(CRUMB_CHARS, () =>
+            this.record(consoleCrumb(method, args, this.rule), scope, true),
+          ),
       ),
     );
     if (http !== false) {
@@ -390,7 +400,7 @@ export class NodeClient extends BaseClient<NodeOptions> {
   }
 
   override captureException(error: unknown, context?: CaptureContext): string | undefined {
-    return this.tellId(super.captureException(error, context));
+    return this.tellId(withBudget(EVENT_CHARS, () => super.captureException(error, context)));
   }
 
   override captureMessage(
@@ -398,7 +408,13 @@ export class NodeClient extends BaseClient<NodeOptions> {
     level?: Level,
     context?: CaptureContext,
   ): string | undefined {
-    return this.tellId(super.captureMessage(message, level, context));
+    return this.tellId(
+      withBudget(EVENT_CHARS, () => super.captureMessage(message, level, context)),
+    );
+  }
+
+  protected override record(crumb: Breadcrumb, scope: Scope, automatic?: boolean): void {
+    withBudget(CRUMB_CHARS, () => super.record(crumb, scope, automatic));
   }
 
   override setUser(user: User | null): void {
@@ -523,9 +539,12 @@ export class NodeClient extends BaseClient<NodeOptions> {
       if (NO_SCOPE && this.connected && !this.storage) this.tell();
       return;
     }
-    const collected = collectRequest(req, this.requestOptions());
-    event.request = collected.request;
     const transaction = routeName(req);
+    // A client of the app writes the request, so it never uses the budget of the data of the app.
+    const collected = withOwnBudget(REQUEST_CHARS, () =>
+      collectRequest(req, this.requestOptions(), transaction ?? event.transaction),
+    );
+    event.request = collected.request;
     if (transaction) event.transaction ??= cutString(transaction, 200);
     if (options.sendUserIp !== false && collected.ip && !event.user?.ip_address) {
       event.user = { ...event.user, ip_address: collected.ip };

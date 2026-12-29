@@ -4,6 +4,10 @@ All notable changes to `@mothtrap/vite` are in this file. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- If another program locks a source map, the plugin cannot read the map. Before, the map stayed in the output and the build did not tell it. The plugin now tries again after a short time. If it still cannot read the map, the build shows its name.
+
 ## [0.9.1] - 2026-12-28
 
 ### Fixed

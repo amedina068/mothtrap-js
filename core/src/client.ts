@@ -1,7 +1,8 @@
 import { hideKey } from "./key";
 import { BROWSER } from "./runtime";
 import { newScope, type Scope } from "./scope";
-import { cleanText, hideSecrets, MAX_CLEAN } from "./secrets";
+import type { Rules } from "./scrub/rules";
+import { cleanText, MAX_CLEAN } from "./secrets";
 import {
   byteLength,
   cutString,
@@ -15,7 +16,6 @@ import {
   sendAll,
   tagOf,
   textOf,
-  words,
 } from "./serialize";
 import { attempt, debugMeta, errorFields, titleOf, toExceptions } from "./stack";
 import { atLeast, type Transport } from "./transport";
@@ -67,9 +67,22 @@ const USER_FIELDS = Object.entries({
   ip_address: 45,
 });
 
-/** The names of a phone number, but not mobile_app or microphone. Its digits can pass the check of a card number. */
-const PHONE =
-  /(^|_|tele|cell|home|work|user)(phone|mobile|whatsapp|tel[eé]fono|celular|cell|tel|m[oó]vil)(e?s)?(_?(numbers?|no|num|numero|home|work|mobile|cell|fijo|raw|primary|secondary)){0,2}_?\d*$/m;
+/** Applies the rules of one place of the event. Only for Node. */
+type Clean = (rules: Rules, copy: any) => unknown;
+const CRUMB: Clean | undefined = BROWSER ? undefined : (rules, data) => rules.crumb(data);
+// In a phone number of the user, the digits are not a card number.
+const USER: Clean | undefined = BROWSER
+  ? undefined
+  : (rules, data) => rules.with({ ofUser: true }).deep(data);
+const contextOf =
+  (name: string): Clean =>
+  (rules, context) =>
+    rules.under(name).deep(context, name);
+
+// The characters of a template and the count of its {places} that the SDK reads. A message has 8,192
+// characters. In Node, the rules read more, so they need to see that the text is longer.
+const MAX_TEMPLATE = 16_385;
+const MAX_PLACES = 100;
 
 /** Replaces the secrets in the texts of a message, and in its values. */
 function cleanMessage(
@@ -89,7 +102,7 @@ function cleanMessage(
     const part = textOf(value, rule);
     return before.includes(part) && !clean.includes(part) ? "[Filtered]" : value;
   });
-  body.params = normalize(safe, rule, false, true) as unknown[];
+  body.params = normalize(safe, rule) as unknown[];
 }
 
 /** Removes the fields that are undefined or an empty object. */
@@ -452,11 +465,11 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
   }
 
   private message(message: string, params?: Record<string, unknown>) {
-    const text = safeText(message);
+    const text = safeText(message).slice(0, MAX_TEMPLATE);
     const values: unknown[] = [];
     const formatted = params
       ? text.replace(/\{([\w.]+)\}/g, (whole, name: string) => {
-          if (!(name in params)) return whole;
+          if (!(name in params) || values.length >= MAX_PLACES) return whole;
           const value = scrubbed(this.rule, name, params[name]);
           values.push(value);
           return textOf(value, this.rule);
@@ -465,7 +478,7 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
     const body: NonNullable<MothtrapEvent["message"]> = { formatted: cutString(formatted, 8192) };
     if (formatted !== text) {
       body.template = cutString(text, 8192);
-      body.params = normalize(values) as unknown[];
+      body.params = normalize(values, this.rule) as unknown[];
     }
     if (!BROWSER && this.rule !== sendAll) cleanMessage(body, formatted, text, values, this.rule);
     return body;
@@ -487,9 +500,13 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
         crumb = this.hook("beforeBreadcrumb", "breadcrumb", () => beforeBreadcrumb(built));
       }
       if (!crumb) return;
-      if (crumb.message !== undefined) crumb.message = cutString(String(crumb.message), 8192);
+      if (crumb.message !== undefined) {
+        const text = String(crumb.message);
+        // The automatic ones have a clean message.
+        crumb.message = cutString(BROWSER || automatic ? text : cleanText(text, this.rule), 8192);
+      }
       if (crumb.category !== undefined) crumb.category = cutString(String(crumb.category), 64);
-      if (crumb.data) crumb.data = normalizeMap(crumb.data, this.rule, true) ?? {};
+      if (crumb.data) crumb.data = this.map(crumb.data, CRUMB, true) ?? {};
       const max = Math.min(atLeast(this.options.maxBreadcrumbs, 50), 100);
       const crumbs = scope.breadcrumbs;
       crumbs.push(compact(crumb));
@@ -607,11 +624,8 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
       delete others[key];
       if (value || value === 0) {
         const text = safeText(value);
-        const send = BROWSER || this.rule === sendAll;
         out[key] = cutString(
-          send
-            ? text
-            : hideSecrets(text.slice(0, MAX_CLEAN), this.rule, key !== "id" && key !== "username"),
+          BROWSER ? text : cleanText(text, this.rule, key === "id" || key === "username"),
           max,
         );
       }
@@ -624,11 +638,18 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
     return compact(out);
   }
 
-  // In Node, the texts also lose their secrets. The browser build has no such rules.
   private userData(data: object | undefined, rule: KeyRule) {
-    if (BROWSER || this.rule === sendAll) return normalizeMap(data, rule);
-    const guard: KeyRule = (key, param) => rule(key, param) || (PHONE.test(words(key)) ? 4 : 2);
-    return normalizeMap(data, guard, false, true);
+    return this.map(data, USER, false, rule);
+  }
+
+  // Normalizes a map. In Node, `clean` applies the rules of its place in the event.
+  private map(
+    value: object | undefined,
+    clean?: Clean,
+    quiet?: boolean,
+    rule: KeyRule = this.rule,
+  ) {
+    return normalizeMap(value, rule, quiet, undefined, undefined, clean);
   }
 
   private send(
@@ -641,19 +662,14 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
     const tags: Record<string, string> = {};
     const all = { ...compact({ ...options.tags }), ...scope.tags, ...context.tags };
     for (const [key, value] of Object.entries(all)) {
-      if (key.length <= 64) tags[key] = cutString(safeText(value), 200);
+      if (key.length <= 64) {
+        const text = safeText(value);
+        tags[key] = cutString(BROWSER ? text : scrubbed(this.rule, key, text), 200);
+      }
     }
-    const contexts = this.contexts();
     const moved: string[] = [];
-    const own = { ...scope.contexts, ...context.contexts };
-    const fields = errorFields(original, options.sendErrorProperties, this.rule);
-    if (fields) contexts.exception = fields;
-    for (const [name, value] of Object.entries(own)) {
-      const normal = normalizeMap(value, this.rule);
-      if (normal) contexts[name] = normal;
-    }
-    const fingerprint = context.fingerprint ?? scope.fingerprint;
-    let event: MothtrapEvent | null | undefined = compact({
+    // In Node, the rules have a budget for one event. So the largest data comes last.
+    const base = {
       timestamp: iso(),
       platform: this.platform,
       ...partial,
@@ -664,6 +680,19 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
       user: this.user(scope, moved),
       request: this.request(scope),
       breadcrumbs: scope.breadcrumbs.slice(),
+    } as MothtrapEvent;
+    const contexts = this.contexts();
+    const own = { ...scope.contexts, ...context.contexts };
+    const fields = errorFields(original, options.sendErrorProperties, this.rule);
+    if (fields) contexts.exception = fields;
+    for (const [name, value] of Object.entries(own)) {
+      const clean = BROWSER ? undefined : contextOf(name);
+      const normal = this.map(value, clean);
+      if (normal) contexts[name] = normal;
+    }
+    const fingerprint = context.fingerprint ?? scope.fingerprint;
+    let event: MothtrapEvent | null | undefined = compact({
+      ...base,
       contexts,
       tags,
       extra: normalizeMap({ ...scope.extra, ...context.extra }, this.rule),

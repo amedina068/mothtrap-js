@@ -37,8 +37,9 @@ const budgets = [
     optional: true,
   },
   // A server package is not minified, so its stack traces stay readable. It
-  // has a looser budget than the browser packages.
-  { file: "node/dist/index.js", limit: 36 * KIB, label: "@mothtrap/node (ESM, not minified)" },
+  // has a looser budget than the browser packages. About 26 KiB are the PII rules of
+  // the Mothtrap server (core/src/scrub), so that no credential leaves the app.
+  { file: "node/dist/index.js", limit: 63 * KIB, label: "@mothtrap/node (ESM, not minified)" },
 ];
 
 let failed = false;

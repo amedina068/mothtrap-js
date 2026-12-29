@@ -226,6 +226,32 @@ export const openCart = () => [new Worker(), new Shared()];
     ]);
   });
 
+  test.skipIf(process.getuid?.() === 0)("tells about a map that it cannot read", async () => {
+    const root = makeApp({ "dist/locked/a.js": "" });
+    const free: (() => Promise<void>)[] = [];
+    const other: Plugin = {
+      name: "service-worker",
+      async closeBundle() {
+        for (const name of ["locked/open.js.map", "late.js.map"]) {
+          const file = join(root, "dist", name);
+          writeFileSync(file, '{"version":3,"sources":["src/label.js"],"mappings":""}');
+          free.push(await hold(file, "read"));
+        }
+        setTimeout(() => free.pop()!(), 100);
+      },
+    };
+    const { lines } = await build(vite, root, {
+      plugins: [other],
+      build: { emptyOutDir: false },
+      after: () => Promise.all(free.map((run) => run())),
+    }).finally(() => Promise.all(free.map((run) => run())));
+    expect(lines).toEqual([
+      "info: [mothtrap] Removed 1 source map that another plugin put in the output.",
+      `warn: [mothtrap] These source maps are still in the output (1): ${shown("dist/locked/open.js.map")}. Delete them before you deploy, because they show your source.`,
+      `info: [mothtrap] The source maps are on ${server.url} (3 new, 0 unchanged).`,
+    ]);
+  });
+
   // Windows has no such permissions, and an administrator can read and delete all the files.
   test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     "a folder that the build cannot read or change does not stop the build",
