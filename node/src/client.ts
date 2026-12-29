@@ -65,10 +65,10 @@ const GZIP_OVER_BYTES = 1024;
 const BATCH_ITEMS = 50;
 const BATCH_BYTES = 1024 * 1024;
 const QUEUE_BYTES = 10 * 1024 * 1024;
-// The characters that the scrub rules read for the data of the app in one event, for its request and
-// for one breadcrumb. The capture is synchronous, so they limit its time.
+// The characters that the scrub rules read for the data of the app in one event, for the URL and the
+// headers of its request and for one breadcrumb. The capture is synchronous, so they limit its time.
 const EVENT_CHARS = 200 * 1024;
-const REQUEST_CHARS = 80 * 1024;
+const REQUEST_CHARS = 40 * 1024;
 const CRUMB_CHARS = 24 * 1024;
 const compress = promisify(gzip);
 const START_TIME = new Date(Date.now() - process.uptime() * 1000).toISOString();

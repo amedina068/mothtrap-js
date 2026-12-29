@@ -22,8 +22,12 @@ import {
   sendAll,
   type Trace,
   type User,
+  withOwnBudget,
 } from "@mothtrap/core";
 import type { RequestBodyPolicy } from "./types";
+
+/** The characters of a body that the scrub rules read. The URL and the headers cannot use them. */
+const BODY_CHARS = 64 * 1024;
 
 // The headers that the SDK sends by default.
 export const DEFAULT_HEADERS: string[] = [
@@ -286,7 +290,10 @@ export function collectRequest(
   if (Object.keys(query).length > 0) request.query = query;
   const headers = filterHeaders(req.headers, options);
   if (Object.keys(headers).length > 0) request.headers = headers;
-  Object.assign(request, bodyData(req, options));
+  Object.assign(
+    request,
+    withOwnBudget(BODY_CHARS, () => bodyData(req, options)),
+  );
   const out: CollectedRequest = { request };
   const ip = clientIp(req);
   if (ip) out.ip = ip;

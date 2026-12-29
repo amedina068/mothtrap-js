@@ -477,8 +477,10 @@ class Scan {
     }
     const header = this.header(key.name, at);
     if (header) return this.filter(header[0], this.cutEnd(key, header[1]) ?? header[1]);
-    // The port of a host: http://my-secret:8200/v1.
-    if (isIn(key.before, "/@") || at < this.clear) return undefined;
+    // The port of a host has no space before it: http://my-secret:8200/v1. With a space, the path is the
+    // name of a setting: /prod/db/password: x.
+    const isPlace = isIn(key.before, "/@") && !isBlank(source.code(at - 1));
+    if (isPlace || at < this.clear) return undefined;
     const strong = this.rules.isStrong(key.name);
     if (!strong && !(isPassword(key.name) && this.lastAt(at) >= 0)) return undefined;
     const end = this.bareEnd(at, false);

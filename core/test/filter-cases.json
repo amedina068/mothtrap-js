@@ -6195,5 +6195,181 @@
       "e": "https://wa.me/+4915123456787",
       "f": "+43 1664 1234 568"
     }
+  },
+  {
+    "name": "an encrypted private key is filtered",
+    "place": "message",
+    "input": "bad key -----BEGIN RSA PRIVATE\u0020KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-256-CBC,00112233445566778899AABBCCDDEEFF\n\nNotARealKeyNotARealKeyNotARealKey01\nNotARealKeyNotARealKeyNotARealKey02\n-----END RSA PRIVATE\u0020KEY----- here",
+    "expected": "bad key [Filtered] here"
+  },
+  {
+    "name": "a PGP private key is filtered",
+    "place": "message",
+    "input": "bad key -----BEGIN PGP PRIVATE\u0020KEY BLOCK-----\nVersion: GnuPG v2\nComment: not a real key\n\nNotARealKeyNotARealKeyNotARealKey01\nNotARealKeyNotARealKeyNotARealKey02\n-----END PGP PRIVATE\u0020KEY BLOCK----- here",
+    "expected": "bad key [Filtered] here"
+  },
+  {
+    "name": "a private key with no END line is filtered to the end",
+    "place": "message",
+    "input": "bad key -----BEGIN RSA PRIVATE\u0020KEY-----\nNotARealKeyNotARealKeyNotARealKey01\nNotARealKeyNotARealKeyNotARealKey02\n",
+    "expected": "bad key [Filtered]"
+  },
+  {
+    "name": "an encrypted private key with no END line is filtered to the end",
+    "place": "message",
+    "input": "bad key -----BEGIN RSA PRIVATE\u0020KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-256-CBC,00112233445566778899AABBCCDDEEFF\n\nNotARealKeyNotARealKeyNotARealKey01\nNotARealKeyNotARealKeyNotARealKey02\n",
+    "expected": "bad key [Filtered]"
+  },
+  {
+    "name": "a PGP private key with no END line is filtered to the end",
+    "place": "message",
+    "input": "bad key -----BEGIN PGP PRIVATE\u0020KEY BLOCK-----\nVersion: GnuPG v2\n\nNotARealKeyNotARealKeyNotARealKey01\nNotARealKeyNotARealKeyNotARealKey02\n",
+    "expected": "bad key [Filtered]"
+  },
+  {
+    "name": "a PGP private key with a comment and no END line is filtered to the end",
+    "place": "message",
+    "input": "bad key -----BEGIN PGP PRIVATE\u0020KEY BLOCK-----\nVersion: GnuPG v2\nComment: not a real key\n\nNotARealKeyNotARealKeyNotARealKey01\nNotARealKeyNotARealKeyNotARealKey02\n",
+    "expected": "bad key [Filtered]"
+  },
+  {
+    "name": "an encrypted private key with \\n and no END line is filtered to the end",
+    "place": "message",
+    "input": "bad key -----BEGIN RSA PRIVATE\u0020KEY-----\\nProc-Type: 4,ENCRYPTED\\nDEK-Info: AES-256-CBC,00112233445566778899AABBCCDDEEFF\\n\\nNotARealKeyNotARealKeyNotARealKey01\\nNotARealKeyNotARealKeyNotARealKey02\\n",
+    "expected": "bad key [Filtered]"
+  },
+  {
+    "name": "an encrypted private key with CRLF and no END line is filtered to the end",
+    "place": "message",
+    "input": "bad key -----BEGIN RSA PRIVATE\u0020KEY-----\r\nProc-Type: 4,ENCRYPTED\r\nDEK-Info: AES-256-CBC,00112233445566778899AABBCCDDEEFF\r\n\r\nNotARealKeyNotARealKeyNotARealKey01\r\nNotARealKeyNotARealKeyNotARealKey02\r\n",
+    "expected": "bad key [Filtered]"
+  },
+  {
+    "name": "an encrypted private key on one line with no END line is filtered to the end",
+    "place": "message",
+    "input": "bad key -----BEGIN RSA PRIVATE\u0020KEY----- Proc-Type: 4,ENCRYPTED DEK-Info: AES-256-CBC,00112233445566778899AABBCCDDEEFF  NotARealKeyNotARealKeyNotARealKey01 NotARealKeyNotARealKeyNotARealKey02 ",
+    "expected": "bad key [Filtered]"
+  },
+  {
+    "name": "an encrypted private key that a limit cuts in the body is filtered to the end",
+    "place": "message",
+    "input": "bad key -----BEGIN RSA PRIVATE\u0020KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-256-CBC,00112233445566778899AABBCCDDEEFF\n\nNotARealKeyNotARealKeyNotARealKey01\nNotARealKeyNotARealKeyNotARealKey02\nNotAReal...",
+    "expected": "bad key [Filtered]"
+  },
+  {
+    "name": "a private key that a limit cuts in the END line is filtered to the end",
+    "place": "message",
+    "input": "bad key -----BEGIN RSA PRIVATE\u0020KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-256-CBC,00112233445566778899AABBCCDDEEFF\n\nNotARealKeyNotARealKeyNotARealKey01\nNotARealKeyNotARealKeyNotARealKey02\n-----END RSA PRIV...",
+    "expected": "bad key [Filtered]"
+  },
+  {
+    "name": "a private key that a limit cuts after some characters is filtered to the end",
+    "place": "message",
+    "input": "bad key -----BEGIN RSA PRIVATE\u0020KEY-----\nNotAReal...",
+    "expected": "bad key [Filtered]"
+  },
+  {
+    "name": "an encrypted private key that a limit cuts after some characters is filtered to the end",
+    "place": "message",
+    "input": "bad key -----BEGIN RSA PRIVATE\u0020KEY-----\nProc-Type: 4,ENCRYPTED\nNotAReal...",
+    "expected": "bad key [Filtered]"
+  },
+  {
+    "name": "two private keys with no END line are filtered",
+    "place": "message",
+    "input": "-----BEGIN RSA PRIVATE\u0020KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-256-CBC,00112233445566778899AABBCCDDEEFF\n\nNotARealKeyNotARealKeyNotARealKey01\nNotARealKeyNotARealKeyNotARealKey02\n-----BEGIN PGP PRIVATE\u0020KEY BLOCK-----\nVersion: GnuPG v2\n\nNotARealKeyNotARealKeyNotARealKey01\nNotARealKeyNotARealKeyNotARealKey02\n",
+    "expected": "[Filtered][Filtered]"
+  },
+  {
+    "name": "JSON text: a private key with a string for each line and no END line is filtered to the end",
+    "place": "message",
+    "input": "{\"lines\":[\"-----BEGIN RSA PRIVATE\u0020KEY-----\",\"NotARealKeyNotARealKeyNotARealKey01\",\"NotARealKeyNotARealKeyNotARealKey02\"",
+    "expected": "{\"lines\":[\"[Filtered]"
+  },
+  {
+    "name": "an encrypted private key with no END line is filtered to the end",
+    "place": "extra",
+    "input": {
+      "note": "-----BEGIN RSA PRIVATE\u0020KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-256-CBC,00112233445566778899AABBCCDDEEFF\n\nNotARealKeyNotARealKeyNotARealKey01\nNotARealKeyNotARealKeyNotARealKey02\n"
+    },
+    "expected": { "note": "[Filtered]" }
+  },
+  {
+    "name": "a text about the start line of a private key stays",
+    "place": "message",
+    "input": "The first line must be -----BEGIN RSA PRIVATE\u0020KEY----- in server.pem",
+    "expected": "The first line must be -----BEGIN RSA PRIVATE\u0020KEY----- in server.pem"
+  },
+  {
+    "name": "a text about the start line of a private key stays",
+    "place": "message",
+    "input": "No -----BEGIN PRIVATE\u0020KEY----- line: the file is empty",
+    "expected": "No -----BEGIN PRIVATE\u0020KEY----- line: the file is empty"
+  },
+  {
+    "name": "a text about the start line of a private key stays",
+    "place": "message",
+    "input": "Expected -----BEGIN PRIVATE\u0020KEY-----\nError: no start line in the file...",
+    "expected": "Expected -----BEGIN PRIVATE\u0020KEY-----\nError: no start line in the file..."
+  },
+  {
+    "name": "a private key that util.inspect shows with no END line is filtered to the end",
+    "place": "message",
+    "input": "{\n  pem: '-----BEGIN RSA PRIVATE\u0020KEY-----\\n' +\n    'NotARealKeyNotARealKeyNotARealKey01\\n' +\n    'NotARealKeyNotARealKeyNotARealKey02",
+    "expected": "{\n  pem: '[Filtered]"
+  },
+  {
+    "name": "an encrypted private key that util.inspect shows with no END line is filtered to the end",
+    "place": "message",
+    "input": "{\n  pem: '-----BEGIN RSA PRIVATE\u0020KEY-----\\n' +\n    'Proc-Type: 4,ENCRYPTED\\n' +\n    'DEK-Info: AES-256-CBC,00112233445566778899AABBCCDDEEFF\\n' +\n    '\\n' +\n    'NotARealKeyNotARealKeyNotARealKey01\\n' +\n    'NotARealKeyNotARealKeyNotARealKey02",
+    "expected": "{\n  pem: '[Filtered]"
+  },
+  {
+    "name": "a private key with a log prefix with no END line is filtered to the end",
+    "place": "message",
+    "input": "2026-12-28 10:00:00 app | -----BEGIN RSA PRIVATE\u0020KEY-----\n2026-12-28 10:00:00 app | NotARealKeyNotARealKeyNotARealKey01\n2026-12-28 10:00:00 app | NotARealKeyNotARealKeyNotARealKey02",
+    "expected": "2026-12-28 10:00:00 app | [Filtered]"
+  },
+  {
+    "name": "an encrypted private key with a log prefix with no END line is filtered to the end",
+    "place": "message",
+    "input": "2026-12-28 10:00:00 app | -----BEGIN RSA PRIVATE\u0020KEY-----\n2026-12-28 10:00:00 app | Proc-Type: 4,ENCRYPTED\n2026-12-28 10:00:00 app | DEK-Info: AES-256-CBC,00112233445566778899AABBCCDDEEFF\n2026-12-28 10:00:00 app | \n2026-12-28 10:00:00 app | NotARealKeyNotARealKeyNotARealKey01\n2026-12-28 10:00:00 app | NotARealKeyNotARealKeyNotARealKey02",
+    "expected": "2026-12-28 10:00:00 app | [Filtered]"
+  },
+  {
+    "name": "a private key with > before each line with no END line is filtered to the end",
+    "place": "message",
+    "input": "> -----BEGIN RSA PRIVATE\u0020KEY-----\n> NotARealKeyNotARealKeyNotARealKey01\n> NotARealKeyNotARealKeyNotARealKey02",
+    "expected": "> [Filtered]"
+  },
+  {
+    "name": "an encrypted private key with > before each line with no END line is filtered to the end",
+    "place": "message",
+    "input": "> -----BEGIN RSA PRIVATE\u0020KEY-----\n> Proc-Type: 4,ENCRYPTED\n> DEK-Info: AES-256-CBC,00112233445566778899AABBCCDDEEFF\n> \n> NotARealKeyNotARealKeyNotARealKey01\n> NotARealKeyNotARealKeyNotARealKey02",
+    "expected": "> [Filtered]"
+  },
+  {
+    "name": "an encrypted private key with lower case headers with no END line is filtered to the end",
+    "place": "message",
+    "input": "bad key -----BEGIN RSA PRIVATE\u0020KEY-----\nproc-type: 4,ENCRYPTED\ndek-info: AES-256-CBC,00112233445566778899AABBCCDDEEFF\n\nNotARealKeyNotARealKeyNotARealKey01\nNotARealKeyNotARealKeyNotARealKey02",
+    "expected": "bad key [Filtered]"
+  },
+  {
+    "name": "a text about the start line of a private key stays",
+    "place": "message",
+    "input": "No -----BEGIN PRIVATE\u0020KEY----- line. Error: cannot read /etc/ssl/private/server",
+    "expected": "No -----BEGIN PRIVATE\u0020KEY----- line. Error: cannot read /etc/ssl/private/server"
+  },
+  {
+    "name": "a text about the start line of a private key stays",
+    "place": "message",
+    "input": "Expected -----BEGIN PRIVATE\u0020KEY-----\nInvalidKeyException: no start line\n> read /etc/ssl/private/server",
+    "expected": "Expected -----BEGIN PRIVATE\u0020KEY-----\nInvalidKeyException: no start line\n> read /etc/ssl/private/server"
+  },
+  {
+    "name": "a text about the start line of a private key stays",
+    "place": "message",
+    "input": "2026-12-28 10:00:00 app | no '-----BEGIN PRIVATE\u0020KEY-----' in the setting services.firebase.credentials",
+    "expected": "2026-12-28 10:00:00 app | no '-----BEGIN PRIVATE\u0020KEY-----' in the setting services.firebase.credentials"
   }
 ]

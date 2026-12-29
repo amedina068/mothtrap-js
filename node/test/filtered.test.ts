@@ -1,6 +1,7 @@
 // What the rules of @mothtrap/node never send. The values of 0.9.1 and of the server are together
 // here: a change of the rules must not open a place that a version before it closed.
 
+import { inspect } from "node:util";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { Rules } from "../../core/src/scrub/rules";
 import { withBudget } from "../../core/src/scrub/work";
@@ -165,8 +166,27 @@ describe("a private key", () => {
     }
   });
 
-  test("a text about the start line stays", async () => {
-    const note = "The file must start with -----BEGIN PRIVATE KEY-----. Look at the first line.";
+  test("with other text between its lines, and no end", async () => {
+    const parts = ["-----BEGIN RSA PRIVATE KEY-----", ...lines.slice(0, 5)];
+    const texts = {
+      inspect: inspect({ log: `${parts.join("\n")}\n` }),
+      quote: parts.map((line) => `> ${line}`).join("\n"),
+      log: parts.map((line) => `2026-12-28 18:00:00 [info] app: ${line}`).join("\n"),
+      number: parts.map((line, at) => `${at + 1} | ${line}`).join("\n"),
+      "lower case": [parts[0], "proc-type: 4,encrypted", "", ...parts.slice(1)].join("\n"),
+    };
+    for (const [name, log] of Object.entries(texts)) {
+      expect(JSON.stringify(await capture({ extra: { log } })), name).not.toContain("QUJDREVG");
+      const event = await capture({}, new Error(log));
+      expect(JSON.stringify(event), name).not.toContain("QUJDREVG");
+    }
+  });
+
+  test.each([
+    "The file must start with -----BEGIN PRIVATE KEY-----. Look at the first line.",
+    "No -----BEGIN RSA PRIVATE KEY----- in /usr/local/share/certificates/private/server.pem",
+    "Expected -----BEGIN PRIVATE KEY----- but found -----BEGIN CERTIFICATE-----",
+  ])("a text about the start line stays: %s", async (note) => {
     expect((await capture({ extra: { note } })).extra).toEqual({ note });
   });
 });
@@ -182,6 +202,31 @@ test("a sensitive word after the part of a text body that goes out", async () =>
   }
   const note = await post("text/plain", `bob\n${line.repeat(1000)}`);
   expect(note.request?.body).toMatch(/^bob\na line/);
+
+  for (const start of ["<note>bob hunter2</note>\n", "[info] bob hunter2\n", "{bob hunter2}\n"]) {
+    for (const end of ["the password is above", "<password/>"]) {
+      const event = await post("text/plain", `${start}${line.repeat(200)}${end}`);
+      expect(event.request?.body, start + end).toBe("[Filtered]");
+    }
+    const usual = await post("text/plain", `${start}${line.repeat(200)}`);
+    expect(usual.request?.body, start).toContain("a line of text");
+  }
+  // The word can be on the two sides of the cut.
+  for (let size = 1490; size < 1540; size++) {
+    const text = `[info] bob hunter2 ${"-".repeat(size - 19)}password ${line.repeat(9)}`;
+    const event = await post("text/plain", text);
+    expect(JSON.stringify(event.request?.body), String(size)).not.toContain("hunter2");
+  }
+});
+
+test("the path of a setting before its value", async () => {
+  const secret = "a1B2c3D4e5F6g7H8";
+  for (const name of ["/prod/db/password", "config/passphrase", "@refreshToken"]) {
+    const event = await capture({ extra: { line: `cannot read ${name}: ${secret}` } });
+    expect(event.extra, name).toEqual({ line: `cannot read ${name}: [Filtered]` });
+  }
+  const places = "http://db-password:8200a1/v1 /src/password:12ab34 ana@token:8080a1b2c3d4e5f6g7";
+  expect((await capture({ extra: { places } })).extra).toEqual({ places });
 });
 
 test("a URL that is the name of a parameter", async () => {
@@ -283,6 +328,24 @@ describe("the limit of the work for one event", () => {
       extra: { note: "mine" },
       request: { url: "http://h/orders", query: { page: "2" } },
     });
+  });
+
+  test("the URL and the headers cannot use the limit of the body", async () => {
+    const text = `:${"@".repeat(7000)}`;
+    const headers = {
+      host: "h",
+      "content-type": "application/json",
+      "user-agent": text,
+      referer: `http://r/${text}`,
+    };
+    const body = { order: "ord_1234567890", rows: Array.from({ length: 30 }, () => line) };
+    const [event] = await send((client) =>
+      client.withRequest({ method: "POST", url: `/p/${text}`, headers, body }, () =>
+        client.captureException(new Error("x")),
+      ),
+    );
+    expect(event?.request?.body).toMatchObject({ order: "ord_1234567890" });
+    expect(JSON.stringify(event?.request?.body)).not.toContain("[Truncated]");
   });
 
   test("a large event does not cost the data of the request", async () => {
