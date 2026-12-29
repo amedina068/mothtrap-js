@@ -4,6 +4,15 @@ All notable changes to `@mothtrap/vite` are in this file. The format is based on
 
 ## [Unreleased]
 
+### Security
+
+- With this plugin, `vite-plugin-pwa` wrote source maps for the service worker. If its `outDir` was not in the `outDir` of Vite, the maps stayed there, and the build did not tell it. This occurs in a Laravel app with `outDir: "public"`, and then each visitor can read the maps. Now `vite-plugin-pwa` writes no map.
+- CAUTION: The maps of an earlier build can still be in your `public` folder. Look for `public/sw.js.map` and `public/workbox-*.js.map`, and delete them.
+
+### Added
+
+- If a build writes a source map in `publicDir`, or in a folder between the app and the output, the build shows its path. The plugin deletes nothing outside the output.
+
 ### Fixed
 
 - If another program locks a source map, the plugin cannot read the map. Before, the map stayed in the output and the build did not tell it. The plugin now tries again after a short time. If it still cannot read the map, the build shows its name.

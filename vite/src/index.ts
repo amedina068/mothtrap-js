@@ -4,8 +4,9 @@
 import { dirname, relative, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Plugin, ResolvedConfig, Rollup, UserConfig } from "vite";
-import { isSourceMap, removeMaps } from "./clean";
+import { foldersNear, isSourceMap, newMaps, removeMaps } from "./clean";
 import { readDebugId, STATEMENT, withDebugId } from "./debug-id";
+import { hideFromServiceWorker } from "./service-worker";
 import { findSettings, type MothtrapOptions, Problem, type Settings } from "./settings";
 import { type MapFile, upload } from "./upload";
 
@@ -29,6 +30,7 @@ export default function mothtrap(options: MothtrapOptions = {}): Plugin[] {
   let written: Map<string, MapFile> | undefined;
   /** The output folders, and if the maps in them are ours. */
   const folders = new Map<string, boolean>();
+  let showAgain = () => {};
   /** The paths of the files that Vite wrote. */
   const built = new Set<string>();
   let start = 0;
@@ -86,6 +88,7 @@ export default function mothtrap(options: MothtrapOptions = {}): Plugin[] {
         order: "post",
         async handler(user, { mode }) {
           settings = problem = undefined;
+          showAgain();
           folders.clear();
           built.clear();
           start = Date.now();
@@ -97,12 +100,19 @@ export default function mothtrap(options: MothtrapOptions = {}): Plugin[] {
           const add: UserConfig = { worker: { plugins: () => [ids()] } };
           ours = user.build?.sourcemap === undefined;
           // With no login, the maps have no use, and they make the build slow.
-          if (ours && settings) add.build = { sourcemap: "hidden" };
+          if (ours && settings) {
+            add.build = { sourcemap: "hidden" };
+            showAgain = await hideFromServiceWorker(
+              user.plugins,
+              ({ build }) => build.sourcemap === "hidden",
+            );
+          }
           return add;
         },
       },
       configResolved(resolved) {
         config = resolved;
+        showAgain();
         if (resolved.build.sourcemap !== (settings ? "hidden" : false)) ours = false;
       },
       // After Vite wrote the final map of each file and the files of the workers.
@@ -145,8 +155,10 @@ export default function mothtrap(options: MothtrapOptions = {}): Plugin[] {
           // One output folder can be in another one.
           const left = new Set<string>();
           const others = new Set<string>();
+          const near = new Set<string>();
           for (const [folder, remove] of folders) {
             if (!remove) continue;
+            for (const path of foldersNear(folder, root, publicDir)) near.add(path);
             const remaining = () => {
               const result = removeMaps(folder, { since: start, publicDir, skip, built });
               removed += result.removed;
@@ -175,11 +187,23 @@ export default function mothtrap(options: MothtrapOptions = {}): Plugin[] {
             warn(
               `These source maps are still in the output (${left.size}): ${firstOf(left)}. Delete them before you deploy, because they show your source.`,
             );
+          showOutside([...near].filter((folder) => !folders.has(folder)));
           await send([...files]);
         },
       },
     },
   ];
+
+  /** Shows the maps outside the output. Another tool can write them, so the plugin deletes none. */
+  function showOutside(places: string[]): void {
+    const found = places.flatMap((folder) => newMaps(folder, start));
+    if (!found.length) return;
+    const names = found.map(({ file }) => relative(config?.root ?? "", file)).join(", ");
+    const text = `Source maps outside the output (${found.length}): ${names}. If one shows source that must be private, delete it before you deploy.`;
+    if (found.some(({ isOld }) => isOld))
+      warn(`${text} Maps of an earlier build can stay there. Look also for workbox-*.js.map.`);
+    else config?.logger.info(`[mothtrap] ${text}`);
+  }
 
   async function readSettings(user: UserConfig, mode: string): Promise<Settings> {
     const root = resolve(user.root ?? ".");

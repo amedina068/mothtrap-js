@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** True for a source map. A file such as `level.map` of a game is not a source map. */
@@ -11,6 +11,37 @@ export function isSourceMap(name: string, content: () => string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * The folders of the app where a plugin can write outside an output folder: `publicDir`, and the
+ * folders between the output and the app, for example `public` for `public/build`.
+ */
+export function foldersNear(output: string, root: string, publicDir: string): string[] {
+  const near = publicDir ? [resolve(publicDir)] : [];
+  for (let folder = dirname(output); ; folder = dirname(folder)) {
+    const path = relative(root, folder);
+    if (!path || path.startsWith("..") || isAbsolute(path)) return near;
+    near.push(folder);
+  }
+}
+
+/**
+ * The source maps in a folder, but not in the folders in it, that are new, or that are next to a new
+ * script. `isOld` is true for a map from before the build. The plugin never deletes them, because
+ * another tool can write there.
+ */
+export function newMaps(folder: string, since: number): { file: string; isOld: boolean }[] {
+  const isNew = (file: string) => attempt(() => statSync(file).mtimeMs >= since) === true;
+  return (attempt(() => readdirSync(folder)) ?? []).flatMap((name) => {
+    const file = join(folder, name);
+    if (!name.endsWith(".map")) return [];
+    const isOld = !isNew(file);
+    if (isOld && !isNew(file.slice(0, -4))) return [];
+    // A map that the plugin cannot read is also in the list.
+    const text = attempt(() => readFileSync(file, "utf8"));
+    return text === undefined || isSourceMap(name, () => text) ? [{ file, isOld }] : [];
+  });
 }
 
 interface Late {

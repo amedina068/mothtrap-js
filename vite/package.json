@@ -56,6 +56,7 @@
     "@jridgewell/trace-mapping": "^0.3.31",
     "laravel-vite-plugin": "^3.0.0",
     "vite": "^8.0.0",
+    "vite-plugin-pwa": "^2.0.0",
     "vite5": "npm:vite@^5.0.0",
     "vite6": "npm:vite@^6.0.0",
     "vite7": "npm:vite@^7.0.0"
