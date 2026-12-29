@@ -72,7 +72,7 @@ CAUTION: After an uncaught exception, the state of the process is not known. Use
 
 **An object with a sensitive name.** The full object becomes `[Filtered]`, for example `credentials`. An object with the name `auth`, `session` or `session_store` keeps its structure, and only its secret fields become `[Filtered]`.
 
-**The limit.** The rules read about 200,000 characters of one event, for all its texts together. So a large event does not stop your app. After the limit, a value becomes `[Truncated]`. The SDK reads `extra` last.
+**The limit.** The rules read about 200,000 characters of one event, for all its texts together. So a large event does not stop your app. After the limit, a value becomes `[Truncated]`. The SDK reads `extra` last. The request has a limit of its own, about 80,000 characters.
 
 In the user, the digits of `id` and `username` are never a card number. A phone number also stays. With `scrub: false`, the SDK still filters the credentials of the user, but the object `data` of the user goes out as it is.
 

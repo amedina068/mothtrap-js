@@ -27,9 +27,10 @@ const BASIC = /\b(basic\s+)([a-z\d+/]{2,}={0,2})/gi;
 const MORE_BASIC = /\b([Bb]asic\s+)(?=[\w+/-]*(?:\d|[+/=]|[a-z][A-Z]))[\w+/-]{8,}=*/g;
 // The hash of a password: bcrypt and Argon2.
 const HASH = /\$2[abxy]?\$\d{2}\$[./A-Za-z\d]{22,}|\$argon2(?:id|i|d)\$[A-Za-z\d=,$./+]+/g;
-const PEM_BEGIN = /-----BEGIN [A-Z\d ]{0,40}PRIVATE KEY(?: BLOCK)?-----/g;
-const PEM_LINE = /-----(?:END [A-Z\d ]{0,40}PRIVATE KEY(?: BLOCK)?-----|BEGIN )/g;
-const PEM_BODY = /^(?:\s|\\+[nr])*[A-Za-z\d+/=]{16}/;
+const PEM_BEGIN = /-----BEGIN [A-Z\d ]{0,80}PRIVATE KEY(?: BLOCK)?-----/g;
+const PEM_LINE = /-----(?:END [A-Z\d ]{0,80}PRIVATE KEY(?: BLOCK)?-----|BEGIN )/g;
+// An encrypted key and a PGP key have lines such as "DEK-Info: AES-256-CBC,0A1B" before the body.
+const PEM_BODY = /^(?:[\s:]|\\+[nr])*(?:[A-Z][A-Za-z-]{2,20}:[\s\S]*?)?[A-Za-z\d+/=]{16}/;
 const ENCODED_AT = /%(?:25)?40/;
 
 /** Applies the rules to free text. `parent` is the key that has the text. */
@@ -127,6 +128,12 @@ export function privateKeys(text: string): string {
     start = end;
   }
   return edits.finish();
+}
+
+/** The text up to the first private key with no end. It is for a text that is cut. */
+export function beforeKey(text: string): string {
+  const [before] = text.split(PEM_BEGIN, 1);
+  return before === text ? text : before + FILTERED;
 }
 
 /** The index of the path in a URL: after the scheme and the authority. */

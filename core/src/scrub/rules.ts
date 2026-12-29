@@ -23,7 +23,7 @@ import {
   type Secret,
 } from "./keys";
 import { routeParts } from "./route";
-import { isTokenLike, pathStart, privateKeys, values } from "./text";
+import { beforeKey, isTokenLike, pathStart, privateKeys, values } from "./text";
 import { hideUserInfo } from "./user-info";
 import { FILTERED, isSpent, parse, safely, spend, TRUNCATED } from "./work";
 
@@ -140,9 +140,8 @@ export class Rules {
   // The text with no end, if the text before the rules is cut. A secret with no end can have no known
   // form. The other secrets of the text can make it shorter, so its end can be before the next cut.
   private end(clean: string, from: string): string {
-    return clean !== FILTERED && from.length === this.place.cutAt
-      ? `${clean.slice(0, -CUT_END)}...`
-      : clean;
+    if (clean === FILTERED || from.length !== this.place.cutAt) return clean;
+    return `${beforeKey(clean.slice(0, -CUT_END))}...`;
   }
 
   private clean(text: string, parent: string, levels: number): string {
@@ -292,7 +291,13 @@ export class Rules {
         const name = input.part(key);
         if (value === undefined) return name;
         if (isPlainText(value)) return `${name}=${value}`;
-        if (input.isSecretPair(formText(key), value)) return `${name}=${FILTERED}`;
+        // The name can be a URL with its own query: ?https://a.test/x?sig=1.
+        const last = formText(key);
+        if (
+          input.isSecretPair(last, value) ||
+          input.isSecretPair(last.slice(last.lastIndexOf("?") + 1), value)
+        )
+          return `${name}=${FILTERED}`;
         return `${name}=${input.part(value)}`;
       })
       .join("&");
@@ -335,14 +340,15 @@ export class Rules {
   /**
    * The clean form of a body that is a text. JSON text gets the rules of `deep` and stays a text. A
    * form (`isForm`) or a text of pairs gets the rules of `query`. Another text with a sensitive word can
-   * have its secret in a form that no rule reads, for example CSV. Then no part of it goes out.
+   * have its secret in a form that no rule reads, for example CSV. Then no part of it goes out. `whole`
+   * is the body before a cut, because the word can come after the secret.
    */
-  body(body: string, isForm = false): string {
+  body(body: string, isForm = false, whole: string = body): string {
     if (!spend(body.length)) return TRUNCATED;
-    return this.end(this.with({ cutAt: 0 }).cleanBody(body, isForm), body);
+    return this.end(this.with({ cutAt: 0 }).cleanBody(body, isForm, whole), body);
   }
 
-  private cleanBody(body: string, isForm: boolean): string {
+  private cleanBody(body: string, isForm: boolean, whole: string): string {
     const input = this.ofInput();
     if (isJsonBody(body)) {
       const value = parse(body);
@@ -364,7 +370,7 @@ export class Rules {
     // In XML, the rules read the text of an element, but not its attributes.
     const rest = /^\s*</.test(body)
       ? clean.replace(CLEAN_TAG, "") + (body.match(ATTRIBUTES) ?? "")
-      : body;
+      : whole;
     return hasSensitiveWord(rest) ? FILTERED : clean;
   }
 

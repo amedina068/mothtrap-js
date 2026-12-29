@@ -20,7 +20,19 @@ export function withBudget<T>(characters: number, run: () => T): T {
   try {
     return run();
   } finally {
-    budget = before - (given - budget);
+    // The last text can be longer than the rest of the budget.
+    budget = before - Math.min(given, given - budget);
+  }
+}
+
+/** The same, but the characters are not a part of the budget around it. */
+export function withOwnBudget<T>(characters: number, run: () => T): T {
+  const before = budget;
+  budget = characters;
+  try {
+    return run();
+  } finally {
+    budget = before;
   }
 }
 

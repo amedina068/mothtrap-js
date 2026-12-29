@@ -79,6 +79,11 @@ const contextOf =
   (rules, context) =>
     rules.under(name).deep(context, name);
 
+// The characters of a template and the count of its {places} that the SDK reads. A message has 8,192
+// characters. In Node, the rules read more, so they need to see that the text is longer.
+const MAX_TEMPLATE = 16_385;
+const MAX_PLACES = 100;
+
 /** Replaces the secrets in the texts of a message, and in its values. */
 function cleanMessage(
   body: NonNullable<MothtrapEvent["message"]>,
@@ -460,11 +465,11 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
   }
 
   private message(message: string, params?: Record<string, unknown>) {
-    const text = safeText(message);
+    const text = safeText(message).slice(0, MAX_TEMPLATE);
     const values: unknown[] = [];
     const formatted = params
       ? text.replace(/\{([\w.]+)\}/g, (whole, name: string) => {
-          if (!(name in params)) return whole;
+          if (!(name in params) || values.length >= MAX_PLACES) return whole;
           const value = scrubbed(this.rule, name, params[name]);
           values.push(value);
           return textOf(value, this.rule);
@@ -676,7 +681,6 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
       request: this.request(scope),
       breadcrumbs: scope.breadcrumbs.slice(),
     } as MothtrapEvent;
-    if (!BROWSER) this.extend?.(base, scope);
     const contexts = this.contexts();
     const own = { ...scope.contexts, ...context.contexts };
     const fields = errorFields(original, options.sendErrorProperties, this.rule);
@@ -696,6 +700,7 @@ export abstract class BaseClient<O extends BaseOptions = BaseOptions> {
         ? fingerprint.map((part) => cutString(safeText(part), 200))
         : undefined,
     } as MothtrapEvent);
+    if (!BROWSER) this.extend?.(event, scope);
     const { beforeSend } = options;
     if (beforeSend) {
       const built = event;

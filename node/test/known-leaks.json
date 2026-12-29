@@ -7,7 +7,6 @@
   "kv-pass-arrow": "path",
   "kv-curl-u": "message, params, error, cause, property, extra, context, tag, crumb, crumb data, header, query, raw query, path, raw path, json, bad json, json text, text, xml, form, raw form",
   "kv-xml": "path",
-  "kv-query": "raw query",
   "path-reset": "message, params, error, cause, property, extra, context, tag, crumb, crumb data, query, raw query, json, form",
   "sql": "message, params, error, cause, property, extra, context, tag, crumb, crumb data, header, query, raw query, path, raw path, json, form",
   "pct3-kv": "path",
@@ -33,7 +32,6 @@
   "alpha-colon": "message, params, error, cause, property, extra, context, tag, crumb, crumb data, header, query, raw query, raw path, json, form",
   "alpha-token": "message, params, error, cause, property, extra, context, tag, crumb, crumb data, header, query, raw query, path, raw path, json, form",
   "upper-colon": "message, params, error, cause, property, extra, context, tag, crumb, crumb data, header, query, raw query, path, raw path, json, form",
-  "url-code": "raw query",
   "reset-url": "message, params, error, cause, property, extra, context, tag, crumb, crumb data, header, query, raw query, path, raw path, json, form",
   "magic-link": "message, params, error, cause, property, extra, context, tag, crumb, crumb data, header, query, raw query, path, raw path, json, form",
   "invite": "message, params, error, cause, property, extra, context, tag, crumb, crumb data, header, query, raw query, path, raw path, json, form",
@@ -47,6 +45,5 @@
   "ghp after \\n in JSON text": "message, params, error, cause, property, extra, context, tag, crumb, crumb data, header, query, raw query, path, raw path, json, bad json, json text, text, xml, form, raw form",
   "stripe short": "message, params, error, cause, property, extra, context, tag, crumb, crumb data, header, query, raw query, path, raw path, json, bad json, json text, text, xml, form, raw form",
   "bearer in JSON \\n": "message, params, error, cause, property, extra, context, tag, crumb, crumb data, header, query, raw query, path, raw path, json, form",
-  "callback url code": "raw query",
   "amqp url pwd with &": "raw query"
 }

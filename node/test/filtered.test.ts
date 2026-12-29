@@ -129,6 +129,77 @@ test.each([
   }
 });
 
+describe("a private key", () => {
+  const lines = Array.from(
+    { length: 40 },
+    (_, i) => `QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo0NTY3ODkw${i}`,
+  );
+  const key = (name: string, headers: string) =>
+    `-----BEGIN ${name}-----\n${headers}\n${lines.join("\n")}\n-----END ${name}-----\n`;
+  test.each([
+    [
+      "encrypted",
+      key("RSA PRIVATE KEY", "Proc-Type: 4,ENCRYPTED\nDEK-Info: AES-256-CBC,0A1B2C3D\n"),
+    ],
+    ["PGP", key("PGP PRIVATE KEY BLOCK", "Version: GnuPG v2\nComment: a backup\n")],
+    ["plain", key("PRIVATE KEY", "")],
+  ])("%s, complete, or with no end", async (_, pem) => {
+    // The last one has the first lines only, so the text is not cut.
+    for (const text of [pem, pem.slice(0, 1400), pem.slice(0, 400)]) {
+      for (const log of [text, text.replaceAll("\n", " "), JSON.stringify({ log: text })]) {
+        const [message, extra, body, crumb] = await send((client) => {
+          client.captureException(new Error(`cannot load the key: ${log}`));
+          client.captureException(new Error("x"), { extra: { log } });
+          const headers = { host: "h", "content-type": "text/plain" };
+          client.withRequest({ method: "POST", url: "/p", headers, body: log }, () =>
+            client.captureException(new Error("x")),
+          );
+          client.withScope(() => {
+            client.addBreadcrumb({ message: log });
+            client.captureException(new Error("x"));
+          });
+        });
+        for (const event of [message, extra, body, crumb])
+          expect(JSON.stringify(event), log.slice(0, 80)).not.toContain("QUJDREVG");
+      }
+    }
+  });
+
+  test("a text about the start line stays", async () => {
+    const note = "The file must start with -----BEGIN PRIVATE KEY-----. Look at the first line.";
+    expect((await capture({ extra: { note } })).extra).toEqual({ note });
+  });
+});
+
+test("a sensitive word after the part of a text body that goes out", async () => {
+  const line = "a line of text\n";
+  for (const count of [100, 1000]) {
+    const event = await post(
+      "text/plain",
+      `bob hunter2\n${line.repeat(count)}the password is above`,
+    );
+    expect(event.request?.body, String(count)).toBe("[Filtered]");
+  }
+  const note = await post("text/plain", `bob\n${line.repeat(1000)}`);
+  expect(note.request?.body).toMatch(/^bob\na line/);
+});
+
+test("a URL that is the name of a parameter", async () => {
+  for (const [url, secret] of [
+    ["https://x.environment.api.powerplatform.com/a?sig=a1B2c3D4e5F6g7H8", "a1B2c3D4"],
+    ["https://a.test/reset?token=a1B2c3D4e5F6g7H8", "a1B2c3D4"],
+    ["https://a.test/cb?code=a1B2c3D4", "a1B2c3D4"],
+  ] as const) {
+    const headers = { host: "h" };
+    const [event] = await send((client) =>
+      client.withRequest({ method: "GET", url: `/proxy?${url}`, headers }, () =>
+        client.captureException(new Error("x")),
+      ),
+    );
+    expect(JSON.stringify(event), url).not.toContain(secret);
+  }
+});
+
 describe("a fault or a hostile value never costs the event", () => {
   test("a rule that throws", async () => {
     for (const rule of ["isSecretPair", "textRule"] as const)
@@ -214,6 +285,54 @@ describe("the limit of the work for one event", () => {
     });
   });
 
+  test("a large event does not cost the data of the request", async () => {
+    const rows = Array.from({ length: 200 }, (_, i) => `${"--password x ".repeat(110)}${i}`);
+    const headers = { host: "h", "user-agent": "curl/8.9 (x86_64)" };
+    const [event] = await send((client) =>
+      client.withRequest({ method: "GET", url: "/orders?page=2", headers }, () =>
+        client.captureException(new Error("x"), { extra: { a: rows, b: rows } }),
+      ),
+    );
+    expect(JSON.stringify(event?.extra)).toContain("[Truncated]");
+    expect(event?.request).toMatchObject({
+      url: "http://h/orders",
+      query: { page: "2" },
+      headers: { "User-Agent": "curl/8.9 (x86_64)" },
+    });
+  });
+
+  test.each([":", "/:", "a@a:", "%40", "=@:"])(
+    "the URL and the headers cannot use the limit of the event: %s",
+    async (unit) => {
+      const text = `:${`${unit}@`.repeat(7000 / (unit.length + 1))}`;
+      const headers = { host: "h", "user-agent": text, referer: `http://r/${text}` };
+      const extra = {
+        rows: Array.from({ length: 90 }, () => line.repeat(20)),
+        id: "ord_1234567890",
+      };
+      const [event] = await send((client) =>
+        client.withRequest({ method: "GET", url: `/p/${text}?q=${text}`, headers }, () =>
+          client.captureException(Object.assign(new Error("x"), { code: "E_PAYMENT_502" }), {
+            extra,
+            contexts: { job: { name: "charge the card of order 5" } },
+          }),
+        ),
+      );
+      expect(JSON.stringify([event?.extra, event?.contexts])).not.toContain("[Truncated]");
+      expect(event?.extra?.id).toBe("ord_1234567890");
+    },
+  );
+
+  test("a template with many places", async () => {
+    const before = process.cpuUsage();
+    const [event] = await send((client) =>
+      client.captureMessage("{a}".repeat(3_000_000), "info", { params: { a: "a value" } }),
+    );
+    expect(process.cpuUsage(before).user / 1000).toBeLessThan(2000);
+    expect(event?.message?.formatted.startsWith("a valuea value")).toBe(true);
+    expect(event?.message?.params?.length).toBeLessThanOrEqual(100);
+  });
+
   test("a hostile event takes a short time", async () => {
     const rows = (text: string) => ({
       rows: Array.from({ length: 100 }, () => text.repeat(9000 / text.length)),
@@ -239,6 +358,11 @@ describe("the limit of the work for one event", () => {
     withBudget(25, () => {
       expect(withBudget(5, () => [read(), read()])).toEqual([text, "[Truncated]"]);
       expect([read(), read(), read()]).toEqual([text, text, "[Truncated]"]);
+    });
+    // A text can be longer than the rest of the limit. It costs only the rest.
+    withBudget(100, () => {
+      withBudget(5, () => rules.text("an order 5 ".repeat(50)));
+      expect(read()).toBe(text);
     });
     expect(read()).toBe(text);
   });
