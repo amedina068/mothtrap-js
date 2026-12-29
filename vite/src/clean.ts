@@ -13,10 +13,37 @@ export function isSourceMap(name: string, content: () => string): boolean {
   }
 }
 
+/** The maps in a folder, but not in the folders in it, with the time of the last change. */
+export function mapsIn(folder: string): Map<string, number> {
+  const maps = new Map<string, number>();
+  for (const name of attempt(() => readdirSync(folder)) ?? []) {
+    const file = join(folder, name);
+    const time = name.endsWith(".map") && attempt(() => statSync(file).mtimeMs);
+    if (time) maps.set(file, time);
+  }
+  return maps;
+}
+
+/**
+ * The folders near an output folder where a plugin can write, for example `public` for `public/build`.
+ * The folder of the app is not one of them.
+ */
+export function foldersNear(output: string, root: string, publicDir: string): string[] {
+  const near = publicDir ? [resolve(publicDir)] : [];
+  for (let folder = dirname(output); folder !== dirname(folder); folder = dirname(folder)) {
+    if (folder === resolve(root) || existsSync(join(folder, "package.json"))) return near;
+    near.push(folder);
+  }
+  // The output is not in a folder with an app.
+  return near.slice(0, publicDir ? 2 : 1);
+}
+
 interface Late {
   since: number;
   publicDir: string;
   skip: Set<string>;
+  /** The maps from before the build. With it, the search does not go into the folders in the folder. */
+  before?: Map<string, number> | undefined;
   /** The paths of the files that Vite wrote. */
   built: Set<string>;
 }
@@ -25,18 +52,29 @@ interface Late {
  * Removes the source maps of this build that a plugin wrote to the output folder by itself, for
  * example with a service worker. The other maps stay: the files of `publicDir`, the files from
  * before the build, and the maps that a plugin copied from a package. `left` has the maps that it
- * could not read or delete, and `others` has the maps that are not of this build.
+ * could not read or delete, and `others` has the maps that are not of this build. `old` has the maps
+ * from before the build, if the build wrote the map again, or only its script.
  */
 export function removeMaps(
   folder: string,
-  { since, publicDir, skip, built }: Late,
-): { removed: number; left: string[]; others: string[] } {
+  { since, publicDir, skip, built, before }: Late,
+): { removed: number; left: string[]; others: string[]; old: string[] } {
   let removed = 0;
+  const old: string[] = [];
   const left: string[] = [];
   const others: string[] = [];
 
   const clean = (file: string) => {
-    if (statSync(file).mtimeMs < since) return;
+    const time = statSync(file).mtimeMs;
+    const last = before?.get(file);
+    if (last !== undefined) {
+      const isNew = time !== last || statSync(file.slice(0, -4)).mtimeMs >= since;
+      // A map that the plugin cannot read is in the list too.
+      const text = isNew ? attempt(() => readFileSync(file, "utf8")) : "";
+      if (text === undefined || isSourceMap(file, () => text)) old.push(file);
+      return;
+    }
+    if (time < since) return;
     if (publicDir && existsSync(join(publicDir, relative(folder, file)))) return;
     const content = attempt(() => readFileSync(file, "utf8"));
     if (content === undefined) {
@@ -60,12 +98,12 @@ export function removeMaps(
     for (const entry of attempt(() => readdirSync(path, { withFileTypes: true })) ?? []) {
       const file = join(path, entry.name);
       if (entry.isDirectory()) {
-        if (!skip.has(file)) visit(file);
+        if (!before && !skip.has(file)) visit(file);
       } else if (entry.isFile() && entry.name.endsWith(".map")) attempt(() => clean(file));
     }
   };
   visit(folder);
-  return { removed, left, others };
+  return { removed, left, others, old };
 }
 
 /**
