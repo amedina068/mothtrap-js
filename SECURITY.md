@@ -24,7 +24,8 @@ One person maintains this project, so answers are not immediate. The maintainer 
 ## How the SDKs protect data
 
 - The browser key (`mtp_`) is public by design. The server key (`mts_`) must stay on the server.
-- The SDKs do not follow a redirect. `@mothtrap/node` needs `https://` for a public host.
+- The SDKs do not follow a redirect. The one exception is `sendBeacon`. The browser SDK uses it when a page closes and the browser refuses the usual request.
+- `@mothtrap/node` needs `https://` for a public host.
 - By default, `@mothtrap/node` sends no cookies and no request body. It sends the IP address of the client.
 - By default, `@mothtrap/browser` sends URLs with no query string, and no user until your code calls `setUser`.
 - `scrub` removes credentials before the event leaves the app. The privacy sections of [browser](browser/README.md#privacy) and [node](node/README.md#privacy) give its limits.
